@@ -7,6 +7,9 @@ For what the project does and how to set it up, see [README.md](README.md).
 
 `main` holds only reviewed, green code. Nobody commits to it directly.
 
+Every build stage from 2 on (see [docs/roadmap.md](docs/roadmap.md)) starts with a short
+design proposal that D discusses and approves before any code is written.
+
 1. Branch off `main`:
    - `feature/<short-name>` for new functionality, e.g. `feature/gmail-intake`
    - `fix/<short-name>` for bug fixes, e.g. `fix/duplicate-messages`
