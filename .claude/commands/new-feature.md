@@ -1,0 +1,28 @@
+---
+description: Build a feature on its own branch and open a PR into main
+argument-hint: <name> [what to build]
+---
+
+Build a new feature from a `feature/` branch to an open pull request.
+
+Arguments: `$ARGUMENTS`. The first word is the feature name; anything after it describes
+the work. If no description is given, ask what to build before writing code.
+
+1. **Check the name.** It must match `^[a-z0-9._-]+$` (CI rejects anything else). If it
+   does not, propose a fixed name and stop.
+2. **Branch.** Make sure the working tree is clean, then:
+   `git fetch origin main && git switch -c feature/<name> origin/main`.
+   If the branch exists already, switch to it instead of creating it.
+3. **Do the work.** Follow `CLAUDE.md`: money only in code, no sending emails without
+   approval, no MCA-specific logic in the core (it goes in `packs/mca/`), no secrets.
+   Add or update tests in `tests/` for every behaviour change.
+4. **Check.** Run `make check`. Fix every failure and run it again until it passes. Never
+   skip, delete or weaken a test to make it pass.
+5. **Commit and push.** Small commits with Conventional Commits messages, then
+   `git push -u origin feature/<name>`.
+6. **Open the PR** into `main`:
+   - title: `feat: <short summary>` (or `feat(scope): ...`), under 72 characters;
+   - body: fill every section of `.github/pull_request_template.md` (What, How to test,
+     Checklist) and tick only the checklist items that are actually true;
+   - `gh pr create --base main --head feature/<name> --title "..." --body-file <file>`.
+7. Reply with the PR link and a two-line summary of what changed.
