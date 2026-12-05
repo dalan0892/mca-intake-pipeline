@@ -1,6 +1,6 @@
 # mca-intake-pipeline
 
-MCA application intake: Gmail to Drive, Claude extraction, HubSpot and Sheets.
+MCA application intake: Gmail and other sources to Drive, Claude extraction, HubSpot and Sheets.
 
 ## Requirements
 

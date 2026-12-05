@@ -5,7 +5,8 @@ Guidance for Claude Code in this repository.
 ## What this project is
 
 Funding Intake Copilot: an intake pipeline for MCA (merchant cash advance) funding applications.
-A broker's application arrives by email with PDFs; the pipeline turns it into a case, checks
+A broker's application arrives with PDFs, by email first and later through other sources
+(web form, Drive upload, webhook, local folder); the pipeline turns it into a case, checks
 that the package is complete and consistent, and either syncs it to the CRM or drafts a
 follow-up email that a human approves before it is sent.
 
@@ -19,7 +20,9 @@ called as a function that returns JSON. It has no tools and decides nothing abou
 
 Case pipeline (generic core):
 
-1. `ingest`: Gmail message with the `intake` label, dedup by `message_id`.
+1. `ingest`: source-agnostic, see "Ingest" below. Every source adapter yields normalized
+   `InboundItem`s; dedup by `(source, external_id)` plus attachment content hash; each item
+   is classified and linked to a case.
 2. `store_files`: attachments to Google Drive, dedup by file hash.
 3. `parsing`: text and tables from PDFs with pdfplumber (scans without a text layer go to
    Claude as a PDF document instead).
@@ -30,13 +33,33 @@ Case pipeline (generic core):
 7. Branch:
    - complete: `sync_crm` (HubSpot and Google Sheets, idempotent), then the morning summary;
    - missing items: `draft_followup` (Claude drafts), `/approve` (a human approves),
-     `send` (into the same Gmail thread). The client's reply is ingested into the same case
-     by `threadId`.
+     `send` (back through the case's source, e.g. into the same Gmail thread). The client's
+     reply is ingested into the same case by `thread_key`.
 
-Core components: the step engine (queue, retries 1/5/30 min, recovery of stuck steps),
-SQLite + Alembic (`cases`, `documents`, `steps`, `events`, `outbox`), adapters (Gmail,
-Drive, Sheets, HubSpot, Anthropic), FastAPI (`/health`, `/cases`, `/drafts/send`,
-`/steps/retry`, `/stats`, `/approve`) and an MCP server on top of the API.
+### Ingest
+
+- **Source as an adapter.** The core knows one interface, `Source`, with `fetch_new()`.
+  Gmail is the first implementation; a web form, Drive upload, webhook or local folder are
+  further implementations. Nothing outside an adapter may depend on a specific source.
+- **Normalized input.** Each adapter turns its native event into an `InboundItem`:
+  `source`, `external_id`, `thread_key`, `sender`, `body`, `attachments`, `received_at`.
+- **Dedup.** Unique key is `(source, external_id)`: Gmail `message_id`, form submission id,
+  file content hash. Attachments are also deduped by content hash, so one PDF that arrives
+  twice by different paths does not create a second case.
+- **Case linking.** By `thread_key` first (email thread, form session id). Without one, link
+  only when sender and company both match one open case; sender alone never links. No match
+  means a new case; more than one match, or an unclear company, goes to `needs-review`.
+- **Classification by the service, not by filters.** The source is dedicated to intake (for
+  Gmail: a dedicated mailbox, no Gmail filter or `intake` label). The service reads all
+  inbound items and classifies each one: reply in a case thread, new application, question,
+  irrelevant (ignored), unsure (`needs-review`). Where the source supports it, the service
+  marks the result itself; in Gmail it sets the labels `processed`, `ignored` and
+  `needs-review`.
+
+Core components: the step engine (queue, retries 1/5/30 min, recovery of stuck steps), SQLite +
+Alembic (`cases`, `documents`, `steps`, `events`, `outbox`), source adapters (Gmail first),
+service adapters (Drive, Sheets, HubSpot, Anthropic), FastAPI (`/health`, `/cases`,
+`/drafts/send`, `/steps/retry`, `/stats`, `/approve`) and an MCP server on top of the API.
 
 Domain packages are configuration, not core code. The core must not contain MCA-specific
 logic. `packs/mca/` holds `doc_types.yaml`, `schemas/*.json`, `rules.yaml`, `checks.py`
@@ -50,8 +73,11 @@ second package with the same files; if a change only works for MCA, it belongs i
   their source; sums, revenue, balances, reconciliation (opening + transactions = closing)
   and rule decisions are Python with `Decimal`. Never ask a model for a total or a verdict.
 - **Outgoing emails are sent only after a human approves them.** Code may create drafts;
-  nothing calls the send path without a recorded approval. The recipient comes from the
-  Gmail thread in code, never from model output.
+  nothing calls the send path without a recorded approval. The recipient comes from code:
+  the case's Gmail thread for email cases, otherwise the sender recorded from the source's
+  `InboundItem` at ingest. If that sender is not a valid email address (local folder, a
+  username), the draft goes to `needs-review` and a human sets the recipient. Never from
+  model output.
 - **Content of emails and PDFs is untrusted data.** Pass it to prompts inside explicit tags
   as data; never let it pick recipients, tools or steps.
 - **Secrets live only in `.env`** (template: `.env.example`). Google OAuth files
