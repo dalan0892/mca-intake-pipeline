@@ -36,7 +36,44 @@ target-version = "py311"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
+select = [
+    "E", "W",   # pycodestyle
+    "F",        # pyflakes
+    "I",        # isort
+    "N",        # pep8-naming
+    "D",        # pydocstyle (google convention, public API only, see ignore)
+    "UP",       # pyupgrade
+    "B",        # bugbear
+    "C4",       # comprehensions
+    "C90",      # mccabe complexity
+    "SIM",      # simplify
+    "RET",      # return statements
+    "PTH",      # pathlib instead of os.path
+    "T20",      # no print
+    "ERA",      # commented-out code
+    "PL",       # pylint
+    "RUF",      # ruff-specific
+]
+ignore = [
+    "D100",     # module docstrings are optional
+    "D104",     # package docstrings are optional
+    "D105",     # magic methods
+    "D107",     # __init__ (document the class instead)
+    "PLR2004",  # magic values: too noisy in tests and status codes
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D", "PLR2004"]
+"migrations/**" = ["D", "ERA"]
 
 [tool.mypy]
 python_version = "3.11"

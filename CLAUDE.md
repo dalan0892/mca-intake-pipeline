@@ -151,3 +151,44 @@ make migration name=...  # autogenerate a migration, then review it
   (a `_test` database, wiped each run), skipped locally without a server, required in CI.
 - After every edit of a `.py` file a hook in `.claude/settings.json` runs ruff and mypy on
   that file. Fix what it reports before moving on.
+- ruff enforces naming, bugbear, pathlib, no `print`, no commented-out code, pylint checks,
+  complexity at most 10 and Google-style docstrings on public names (see `pyproject.toml`).
+  Do not silence a rule with `# noqa` without a comment saying why.
+
+## Python conventions
+
+What the linter cannot check. Follow these in every change.
+
+1. **Typed data, not dicts.** Data that crosses a function boundary is a pydantic model (input
+   from outside: API, LLM JSON, settings) or a frozen `dataclass` (internal values). Plain
+   `dict` only for truly free-form JSON such as raw payloads.
+2. **Money is `Decimal`.** Parse from strings, never from `float`; quantize with an explicit
+   rounding mode; amounts carry their currency where it can vary.
+3. **Dependencies come in as parameters.** Pass the session, settings, clients and the clock
+   (`now`) into functions and constructors. No module-level mutable state and no hidden
+   globals; the only process-wide singletons are `get_settings()` and `get_engine()`.
+4. **Small, pure functions.** Keep decisions (rules, checks, classification of results) in
+   pure functions over typed data; keep I/O (DB, Gmail, Drive, Claude) at the edges in
+   adapters. A function that both decides and does I/O should be split.
+5. **Own exceptions.** Raise project exceptions from a small hierarchy in one module (for
+   example `IntakeError` → `TransientError`, `PermanentError`, `ValidationFailed`). The step
+   engine retries only `TransientError`. Never `except Exception: pass`; catch the narrowest
+   type, and re-raise with `raise ... from err`.
+6. **Logging.** Structured logs: `structlog` with an event name and key-value fields
+   (`case_id`, `step`, `source`), added with the step engine in stage 2; until then stdlib
+   `logging.getLogger(__name__)`. Never log secrets, tokens, connection URLs or document
+   content.
+7. **Type hints everywhere,** including tests and private helpers. No `Any` unless the value
+   is genuinely free-form; prefer `Literal`, `Enum`/`StrEnum` or `NewType` for ids and statuses.
+8. **One test per behaviour.** Each behaviour change gets a test that fails without it; test
+   names say the behaviour (`test_reply_links_to_case_by_thread_key`). Fixtures over setup
+   copies; no network.
+9. **No speculative abstractions.** No base classes, factories or plugin systems until there
+   is a second real implementation (the `Source` protocol and packs are the planned ones).
+   Three similar lines are fine.
+10. **Explicit over clever.** Early returns over nested `if`; no mutable default arguments;
+    `pathlib` for paths; timezone-aware `datetime` in UTC (`datetime.now(UTC)`).
+11. **Idempotent by design.** Every function that writes outside the process takes or
+    derives an idempotency key (`case_id`, `outbox.id`, file hash).
+12. **Public API is small and documented.** Names without a leading underscore are the
+    module's API and get a Google-style docstring that says what, not how.
