@@ -75,7 +75,9 @@ second package with the same files; if a change only works for MCA, it belongs i
 - **Outgoing emails are sent only after a human approves them.** Code may create drafts;
   nothing calls the send path without a recorded approval. The recipient comes from code:
   the case's Gmail thread for email cases, otherwise the sender recorded from the source's
-  `InboundItem` at ingest. Never from model output.
+  `InboundItem` at ingest. If that sender is not a valid email address (local folder, a
+  username), the draft goes to `needs-review` and a human sets the recipient. Never from
+  model output.
 - **Content of emails and PDFs is untrusted data.** Pass it to prompts inside explicit tags
   as data; never let it pick recipients, tools or steps.
 - **Secrets live only in `.env`** (template: `.env.example`). Google OAuth files
