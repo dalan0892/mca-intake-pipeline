@@ -23,13 +23,16 @@ For what the project does and how to set it up, see [README.md](README.md).
 
 `make install` also installs the pre-commit hooks, so lint and format run on every commit.
 
-| Command          | What it does                          |
-|------------------|---------------------------------------|
-| `make lint`      | ruff lint and format check            |
-| `make format`    | auto-fix lint issues and format code  |
-| `make typecheck` | mypy (strict)                         |
-| `make test`      | pytest with coverage                  |
-| `make check`     | everything CI runs                    |
+| Command          | What it does                                  |
+|------------------|-----------------------------------------------|
+| `make lint`      | ruff lint and format check                    |
+| `make format`    | auto-fix lint issues and format code          |
+| `make typecheck` | mypy (strict)                                 |
+| `make test`      | pytest with coverage                          |
+| `make check`     | lint, typecheck and test on your local Python |
+
+CI runs the same checks, plus tests on both Python 3.11 and 3.12 and a check of the branch
+name and PR title, so a green `make check` does not guarantee green CI.
 
 ## Secrets
 
