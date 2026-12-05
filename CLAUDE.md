@@ -113,6 +113,22 @@ second package with the same files; if a change only works for MCA, it belongs i
 - External calls are idempotent (HubSpot upsert by `case_id`, Sheets row by `case_id`,
   email by `outbox.id`). Retry only transient errors (429, 5xx, timeouts).
 
+## Project docs
+
+Read these before planning a stage:
+
+- `docs/roadmap.md`: the 11 build stages and their status. D discusses every stage from 2
+  on in detail before it is built: start with a short design proposal, not code.
+- `docs/decisions.md`: decisions made so far and why (PostgreSQL, packs, ingest, review gates).
+  Add an entry when a decision is made or changed.
+- `docs/architecture.md`: architecture review against industry practice, with sources.
+- `docs/pipeline.png` (source `docs/pipeline.excalidraw`): the pipeline diagram; it predates
+  the switch to PostgreSQL and the dedicated mailbox.
+- `docs/sample-intake-emails.md`: 15 synthetic intake emails with expected outcomes, the
+  starting set of ingest fixtures.
+
+Project skills live in `.claude/skills/` (see `.claude/skills/README.md`).
+
 ## Workflow
 
 - Never commit to `main`. Branch off it as `feature/<name>` or `fix/<name>`

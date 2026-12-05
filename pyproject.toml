@@ -34,6 +34,7 @@ packages = ["src/mca_intake"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
+extend-exclude = [".claude/skills"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF"]
