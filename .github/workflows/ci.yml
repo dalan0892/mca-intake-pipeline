@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 permissions:
@@ -15,6 +16,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  conventions:
+    name: Branch & PR title
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Branch name is feature/* or fix/*
+        env:
+          BRANCH: ${{ github.head_ref }}
+        run: |
+          if [[ ! "$BRANCH" =~ ^(feature|fix)/[a-z0-9._-]+$ ]]; then
+            echo "::error::Branch '$BRANCH' must be feature/<name> or fix/<name> (lowercase, digits, . _ -)"
+            exit 1
+          fi
+      - name: PR title follows Conventional Commits
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          if [[ ! "$TITLE" =~ ^(feat|fix|chore|docs|refactor|test|ci|build|perf|style|revert)(\([a-z0-9._-]+\))?!?:\ .+ ]]; then
+            echo "::error::PR title '$TITLE' must look like 'feat: ...' or 'fix(scope): ...'"
+            exit 1
+          fi
+
   lint:
     name: Lint & type check
     runs-on: ubuntu-latest
