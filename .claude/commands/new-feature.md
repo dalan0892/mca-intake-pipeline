@@ -12,7 +12,9 @@ the work. If no description is given, ask what to build before writing code.
    does not, propose a fixed name and stop.
 2. **Branch.** Make sure the working tree is clean, then:
    `git fetch origin main && git switch -c feature/<name> origin/main`.
-   If the branch exists already, switch to it instead of creating it.
+   If the branch exists already, run `gh pr list --head feature/<name> --state open` first.
+   If it lists a PR, stop and ask whether to pick a new name or continue on that PR;
+   otherwise switch to the branch.
 3. **Do the work.** Follow `CLAUDE.md`: money only in code, no sending emails without
    approval, no MCA-specific logic in the core (it goes in `packs/mca/`), no secrets.
    Add or update tests in `tests/` for every behaviour change.
