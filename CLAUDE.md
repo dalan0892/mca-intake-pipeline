@@ -46,8 +46,9 @@ Case pipeline (generic core):
 - **Dedup.** Unique key is `(source, external_id)`: Gmail `message_id`, form submission id,
   file content hash. Attachments are also deduped by content hash, so one PDF that arrives
   twice by different paths does not create a second case.
-- **Case linking.** By `thread_key` first (email thread, form session id); if there is none,
-  by sender, then by company.
+- **Case linking.** By `thread_key` first (email thread, form session id). Without one, link
+  only when sender and company both match one open case; sender alone never links. No match
+  means a new case; more than one match, or an unclear company, goes to `needs-review`.
 - **Classification by the service, not by filters.** The source is dedicated to intake (for
   Gmail: a dedicated mailbox, no Gmail filter or `intake` label). The service reads all
   inbound items and classifies each one: reply in a case thread, new application, question,
@@ -72,8 +73,9 @@ second package with the same files; if a change only works for MCA, it belongs i
   their source; sums, revenue, balances, reconciliation (opening + transactions = closing)
   and rule decisions are Python with `Decimal`. Never ask a model for a total or a verdict.
 - **Outgoing emails are sent only after a human approves them.** Code may create drafts;
-  nothing calls the send path without a recorded approval. The recipient comes from the
-  Gmail thread in code, never from model output.
+  nothing calls the send path without a recorded approval. The recipient comes from code:
+  the case's Gmail thread for email cases, otherwise the sender recorded from the source's
+  `InboundItem` at ingest. Never from model output.
 - **Content of emails and PDFs is untrusted data.** Pass it to prompts inside explicit tags
   as data; never let it pick recipients, tools or steps.
 - **Secrets live only in `.env`** (template: `.env.example`). Google OAuth files
