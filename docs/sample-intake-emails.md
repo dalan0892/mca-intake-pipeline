@@ -281,8 +281,9 @@ Attachments:
   Sunrise_owner_ID.pdf
 ```
 ```expected
-type: stips_reply  links_to: E03  provided: [MTD statement, photo ID]
-missing: [payoff / balance letter from 2nd position]
+type: stips_reply  links_to: E03  provided: [MTD statement (December), photo ID]
+missing: [bank statement (November), payoff / balance letter from 2nd position]
+note: E03 promised November MTD; by 12/3 November is a full month and is still not provided
 ```
 
 ### E10. "Will send tomorrow"
@@ -301,7 +302,7 @@ type: status_update  links_to: E04  attachments: none
 action: keep deal in "docs pending", schedule reminder, do not re-send request today
 ```
 
-### E11. Merchant replies with wrong document (processing statement instead of bank statement)
+### E11. Merchant replies with wrong document (card processing summary instead of voided check)
 ```
 From: Priya Natarajan <priya@lotuspetgrooming.example>
 To: apply@harborlinecapital.example
