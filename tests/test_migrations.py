@@ -6,7 +6,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
-from sqlalchemy import CheckConstraint, Engine, inspect
+from sqlalchemy import CheckConstraint, Connection, Engine, inspect, text
 
 from mca_intake.db.models import Base
 
@@ -27,13 +27,38 @@ def test_models_match_migrations(migrated_engine: Engine) -> None:
     assert diff == []
 
 
+CONSTRAINT_DEFS = text(
+    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint "
+    "WHERE conrelid = CAST(:table AS regclass) AND contype = 'c'"
+)
+
+
+def _check_definitions(conn: Connection, table: str) -> dict[str, str]:
+    return {row[0]: row[1] for row in conn.execute(CONSTRAINT_DEFS, {"table": table})}
+
+
 def test_check_constraints_match_migrations(migrated_engine: Engine) -> None:
-    """Autogenerate ignores CHECK constraints, so compare their names table by table."""
-    inspector = inspect(migrated_engine)
-    for table in Base.metadata.sorted_tables:
-        expected = {c.name for c in table.constraints if isinstance(c, CheckConstraint) and c.name}
-        actual = {c["name"] for c in inspector.get_check_constraints(table.name)}
-        assert actual == expected, table.name
+    """Autogenerate ignores CHECK constraints, so compare names and definitions directly.
+
+    Each model CHECK is added to an empty copy of its table, so PostgreSQL normalizes both
+    sides the same way before `pg_get_constraintdef` output is compared.
+    """
+    with migrated_engine.connect() as conn, conn.begin() as trans:
+        for table in Base.metadata.sorted_tables:
+            copy = f"model_{table.name}"
+            conn.execute(text(f'CREATE TEMP TABLE "{copy}" (LIKE "{table.name}")'))
+            for constraint in table.constraints:
+                if isinstance(constraint, CheckConstraint):
+                    sql = str(constraint.sqltext.compile(dialect=conn.dialect))
+                    conn.execute(
+                        text(
+                            f'ALTER TABLE "{copy}" ADD CONSTRAINT "{constraint.name}" CHECK ({sql})'
+                        )
+                    )
+            assert _check_definitions(conn, table.name) == _check_definitions(conn, copy), (
+                f"CHECK constraints of {table.name} differ from the models: add a migration"
+            )
+        trans.rollback()
 
 
 def test_single_head(alembic_config: Config) -> None:
