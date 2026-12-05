@@ -1,0 +1,37 @@
+"""HTTP API. Stage 1 has only `/health`."""
+
+import logging
+from typing import Annotated
+
+from fastapi import Depends, FastAPI, Response, status
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from mca_intake import __version__
+from mca_intake.db.session import get_engine
+
+logger = logging.getLogger(__name__)
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="MCA intake pipeline", version=__version__)
+
+    @app.get("/health")
+    def health(
+        response: Response, engine: Annotated[Engine, Depends(get_engine)]
+    ) -> dict[str, str]:
+        """200 when the API and the database answer, 503 when the database does not."""
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            # The exception text can contain the connection URL, so it is not logged.
+            logger.warning("health check: database unavailable")
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+            return {"status": "error", "database": "unavailable", "version": __version__}
+        return {"status": "ok", "database": "ok", "version": __version__}
+
+    return app
+
+
+app = create_app()

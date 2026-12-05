@@ -30,9 +30,19 @@ For what the project does and how to set it up, see [README.md](README.md).
 | `make typecheck` | mypy (strict)                                 |
 | `make test`      | pytest with coverage                          |
 | `make check`     | lint, typecheck and test on your local Python |
+| `make up`        | start PostgreSQL, migrations and the API in Docker |
+| `make down`      | stop the Docker stack                         |
+| `make db`        | start only PostgreSQL (needed by the tests)   |
+| `make migrate`   | apply Alembic migrations                      |
+| `make migration name=...` | generate a migration; review it before committing |
 
-CI runs the same checks, plus tests on both Python 3.11 and 3.12 and a check of the branch
-name and PR title, so a green `make check` does not guarantee green CI.
+CI runs the same checks, plus tests on both Python 3.11 and 3.12 against PostgreSQL 16, a
+Docker build and a check of the branch name and PR title, so a green `make check` does not
+guarantee green CI. Run `make db` before `make check`: without PostgreSQL the database tests
+are skipped locally, while in CI they must pass.
+
+Every database change needs an Alembic migration in the same PR; a test fails if the models
+and the migrations differ.
 
 ## Secrets
 
