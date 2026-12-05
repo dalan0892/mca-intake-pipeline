@@ -10,8 +10,35 @@ A broker's application arrives with PDFs, by email first and later through other
 that the package is complete and consistent, and either syncs it to the CRM or drafts a
 follow-up email that a human approves before it is sent.
 
-The repository is at the initial setup stage: `src/mca_intake/` is a stub. The layout below
-is the target architecture; build it stage by stage.
+Stage 1 (skeleton) is in place: package layout, settings, PostgreSQL schema with Alembic,
+FastAPI `/health` and docker-compose. There is no pipeline logic yet. The architecture below
+is the target; build it stage by stage.
+
+## Layout
+
+```
+src/mca_intake/
+  config.py       Settings (pydantic-settings) from env and .env; get_settings()
+  core/           step engine and steps (empty until stage 2)
+  adapters/       base.py: Source protocol, InboundItem, Attachment; adapters go here
+  db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
+  api/app.py      FastAPI app; create_app() for tests
+packs/mca/, packs/construction/   domain packs (empty until classification/extraction)
+migrations/       Alembic env and versions/
+docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
+```
+
+## Database
+
+- PostgreSQL 16 via SQLAlchemy 2 and psycopg 3; URLs look like
+  `postgresql+psycopg://user:pass@host:5432/db`.
+- Every schema change is a model change plus an Alembic migration
+  (`make migration name=...`). Read the generated file: autogenerate misses renames and
+  server-default changes. `tests/test_migrations.py` fails if models and migrations differ.
+- Constraint names come from the naming convention in `db/models.py`; statuses are strings
+  with CHECK constraints, not enums.
+- `outbox` has a CHECK that a row cannot be `approved` or `sent` without `approved_at`.
+- The step queue will use `SELECT ... FOR UPDATE SKIP LOCKED` on `steps`.
 
 ## Architecture
 
@@ -56,8 +83,8 @@ Case pipeline (generic core):
   marks the result itself; in Gmail it sets the labels `processed`, `ignored` and
   `needs-review`.
 
-Core components: the step engine (queue, retries 1/5/30 min, recovery of stuck steps), SQLite +
-Alembic (`cases`, `documents`, `steps`, `events`, `outbox`), source adapters (Gmail first),
+Core components: the step engine (queue, retries 1/5/30 min, recovery of stuck steps), PostgreSQL +
+Alembic (`cases`, `inbound_items`, `documents`, `steps`, `events`, `outbox`), source adapters (Gmail first),
 service adapters (Drive, Sheets, HubSpot, Anthropic), FastAPI (`/health`, `/cases`,
 `/drafts/send`, `/steps/retry`, `/stats`, `/approve`) and an MCP server on top of the API.
 
@@ -95,6 +122,7 @@ second package with the same files; if a change only works for MCA, it belongs i
 - Run `make check` before opening a PR; it is what CI runs. Fill in
   `.github/pull_request_template.md`.
 - CI requires four checks: Lint & type check, Tests (3.11), Tests (3.12), Branch & PR title.
+  Tests run against a PostgreSQL 16 service container. CI also builds the Docker image.
   CodeRabbit reviews every PR.
 - Use `/new-feature <name>` to go from branch to PR.
 - The human-facing version of these rules is `CONTRIBUTING.md`; keep the two in step.
@@ -108,12 +136,18 @@ make lint       # ruff check + format check
 make typecheck  # mypy --strict on src/mca_intake
 make test       # pytest with coverage
 make check      # lint + typecheck + test, same as CI
+make up         # docker compose: Postgres, migrations, API on :8000
+make down       # stop the stack
+make db         # Postgres only (tests and host development need it)
+make migrate    # alembic upgrade head on DATABASE_URL
+make migration name=...  # autogenerate a migration, then review it
 ```
 
 ## Code conventions
 
 - Python 3.11+, `src/` layout, type hints everywhere (mypy strict), ruff line length 100.
 - Tests go in `tests/`, one file per module. External services are mocked; tests never hit
-  the network.
+  the network. PostgreSQL is not mocked: tests marked `db` run on `TEST_DATABASE_URL`
+  (a `_test` database, wiped each run), skipped locally without a server, required in CI.
 - After every edit of a `.py` file a hook in `.claude/settings.json` runs ruff and mypy on
   that file. Fix what it reports before moving on.

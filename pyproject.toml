@@ -5,10 +5,17 @@ build-backend = "hatchling.build"
 [project]
 name = "mca-intake-pipeline"
 version = "0.1.0"
-description = "MCA application intake: Gmail to Drive, Claude extraction, HubSpot and Sheets"
+description = "MCA application intake: email and other sources to Drive, Claude extraction, HubSpot and Sheets"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "sqlalchemy>=2.0.36",
+    "alembic>=1.14",
+    "psycopg[binary]>=3.2",
+    "pydantic-settings>=2.6",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+]
 
 [project.optional-dependencies]
 dev = [
@@ -17,6 +24,7 @@ dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "pre-commit>=4.0",
+    "httpx>=0.28",
 ]
 
 [tool.hatch.build.targets.wheel]
@@ -35,7 +43,9 @@ python_version = "3.11"
 strict = true
 packages = ["mca_intake"]
 mypy_path = "src"
+plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
+markers = ["db: needs a PostgreSQL server (TEST_DATABASE_URL)"]
