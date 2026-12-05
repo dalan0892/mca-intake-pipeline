@@ -15,4 +15,5 @@ def get_engine() -> Engine:
 
 
 def get_sessionmaker() -> sessionmaker[Session]:
+    """Session factory bound to the process engine; objects stay usable after commit."""
     return sessionmaker(bind=get_engine(), expire_on_commit=False)
