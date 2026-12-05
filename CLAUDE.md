@@ -71,6 +71,7 @@ second package with the same files; if a change only works for MCA, it belongs i
 - CI requires four checks: Lint & type check, Tests (3.11), Tests (3.12), Branch & PR title.
   CodeRabbit reviews every PR.
 - Use `/new-feature <name>` to go from branch to PR.
+- The human-facing version of these rules is `CONTRIBUTING.md`; keep the two in step.
 
 ## Commands
 
