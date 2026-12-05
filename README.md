@@ -5,7 +5,7 @@ MCA application intake: Gmail and other sources to Drive, Claude extraction, Hub
 ## Requirements
 
 - Python 3.11+
-- Docker with Compose v2.20+ (PostgreSQL 16 and the full stack run in containers)
+- Docker with Compose v2.24+ (PostgreSQL 16 and the full stack run in containers)
 
 ## Setup
 

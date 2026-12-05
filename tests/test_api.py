@@ -1,11 +1,13 @@
 """The /health endpoint."""
 
 from collections.abc import Iterator
+from typing import NoReturn
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, create_engine
+from sqlalchemy import Engine
+from sqlalchemy.exc import OperationalError
 
 from mca_intake.api.app import create_app
 from mca_intake.db.session import get_engine
@@ -27,10 +29,17 @@ def test_health_ok(app: FastAPI, migrated_engine: Engine) -> None:
     assert response.json()["database"] == "ok"
 
 
+class UnreachableEngine:
+    """Stands in for an Engine whose database refuses connections."""
+
+    def connect(self) -> NoReturn:
+        raise OperationalError(
+            "SELECT 1", {}, Exception("connection to postgresql://user:secret@db failed")
+        )
+
+
 def test_health_reports_unavailable_database(app: FastAPI) -> None:
-    # Nothing listens on port 1, so the connection is refused at once.
-    engine = create_engine("postgresql+psycopg://user:secret@127.0.0.1:1/none")
-    app.dependency_overrides[get_engine] = lambda: engine
+    app.dependency_overrides[get_engine] = UnreachableEngine
     response = TestClient(app).get("/health")
     assert response.status_code == 503
     assert response.json()["database"] == "unavailable"

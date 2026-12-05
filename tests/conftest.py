@@ -20,13 +20,17 @@ from mca_intake.config import DEFAULT_DATABASE_URL
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TEST_DATABASE_URL = DEFAULT_DATABASE_URL.rsplit("/", 1)[0] + "/mca_intake_test"
+DATABASE_SELECTING_OPTIONS = {"dbname", "database", "service", "options"}
 
 
 def _test_database_url() -> str:
     url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
-    name = make_url(url).database
-    if not name or not name.endswith("_test"):
+    parsed = make_url(url)
+    if not parsed.database or not parsed.database.endswith("_test"):
         raise pytest.UsageError("TEST_DATABASE_URL must name a database ending in _test")
+    # libpq query options such as ?dbname=... would silently pick another database.
+    if DATABASE_SELECTING_OPTIONS & {key.lower() for key in parsed.query}:
+        raise pytest.UsageError("TEST_DATABASE_URL must not choose the database in its query")
     return url
 
 
@@ -70,6 +74,9 @@ def clean_engine(database_url: str) -> Iterator[Engine]:
     """Engine on an empty test database: the public schema is dropped and recreated."""
     engine = create_engine(database_url)
     with engine.begin() as conn:
+        current = conn.execute(text("SELECT current_database()")).scalar_one()
+        if not current.endswith("_test"):
+            raise pytest.UsageError(f"refusing to wipe database {current!r}: not a _test database")
         conn.execute(text("DROP SCHEMA public CASCADE"))
         conn.execute(text("CREATE SCHEMA public"))
     yield engine

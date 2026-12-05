@@ -7,6 +7,7 @@ from mca_intake.config import DEFAULT_DATABASE_URL, Settings
 
 def test_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     assert settings.database_url == DEFAULT_DATABASE_URL
     assert settings.anthropic_api_key is None
