@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 
 def create_app() -> FastAPI:
+    """Build the FastAPI application; tests call it to get a fresh app."""
     app = FastAPI(title="MCA intake pipeline", version=__version__)
 
     @app.get("/health")

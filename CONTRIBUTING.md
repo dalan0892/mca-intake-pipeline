@@ -19,6 +19,13 @@ For what the project does and how to set it up, see [README.md](README.md).
 4. Merge with **Squash and merge**, so each PR becomes one commit on `main` named after the
    PR title.
 
+## Code style
+
+ruff enforces the mechanical rules (see `pyproject.toml`); the conventions it cannot check
+(typed data instead of dicts, `Decimal` for money, dependencies as parameters, own
+exceptions, structured logging, one test per behaviour) are listed under
+"Python conventions" in [CLAUDE.md](CLAUDE.md).
+
 ## Development commands
 
 `make install` also installs the pre-commit hooks, so lint and format run on every commit.
