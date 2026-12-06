@@ -36,3 +36,20 @@ def test_fake_source_satisfies_protocol() -> None:
     items = list(source.fetch_new())
     assert items[0].thread_key is None
     assert items[0].attachments[0].filename == "a.pdf"
+
+
+def test_attachment_size_is_content_length() -> None:
+    assert Attachment("a.pdf", "application/pdf", b"12345").size == 5
+
+
+def test_inbound_item_email_fields_default_to_empty() -> None:
+    item = InboundItem(
+        source="fake", external_id="1", sender="", received_at=datetime(2026, 12, 5, tzinfo=UTC)
+    )
+    assert (item.message_id, item.in_reply_to, item.references, item.subject, item.headers) == (
+        None,
+        None,
+        (),
+        "",
+        (),
+    )

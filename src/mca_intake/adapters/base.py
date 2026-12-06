@@ -25,6 +25,11 @@ class Attachment:
         """Content hash: attachments are deduplicated by it across all sources."""
         return hashlib.sha256(self.content).hexdigest()
 
+    @property
+    def size(self) -> int:
+        """Content size in bytes."""
+        return len(self.content)
+
 
 @dataclass(frozen=True, slots=True)
 class InboundItem:
@@ -32,7 +37,11 @@ class InboundItem:
 
     `(source, external_id)` is unique: a Gmail message id, a form submission id, a file
     content hash. `thread_key` links follow-ups to a case (email thread, form session id).
-    `sender` and `body` are untrusted data.
+    `sender`, `subject`, `body` and `headers` are untrusted data.
+
+    Email sources also fill `message_id`, `in_reply_to` and `references` (each id as
+    `<...>`, the format of `outbox.message_id_header`), `subject` and `headers` (all
+    top-level headers in order, for the noise filter). Other sources leave them empty.
     """
 
     source: str
@@ -42,6 +51,11 @@ class InboundItem:
     body: str = ""
     thread_key: str | None = None
     attachments: tuple[Attachment, ...] = ()
+    message_id: str | None = None
+    in_reply_to: str | None = None
+    references: tuple[str, ...] = ()
+    subject: str = ""
+    headers: tuple[tuple[str, str], ...] = ()
 
 
 @runtime_checkable
