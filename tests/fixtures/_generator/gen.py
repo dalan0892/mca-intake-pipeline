@@ -50,6 +50,8 @@ MID = {
     "reply": "<CAJ7kd9Wm4pT9xR1nQ6sL3vB8yH2cF5gK7uD0aE4zN9rM1jX6qS@mail.gmail.com>",
 }
 
+WATERMARK_FONT = "DejaVuSans-Bold.ttf"
+
 Transaction = tuple[date, str, Decimal, str]
 Quote = tuple[str, str, str]
 
@@ -57,15 +59,19 @@ Quote = tuple[str, str, str]
 # ---------------------------------------------------------------- PDF helpers
 @cache
 def _watermark_image() -> ImageReader:
-    """Watermark as an image, so its text stays out of pdfplumber's extraction."""
+    """Watermark as an image, so its text stays out of pdfplumber's extraction.
+
+    Always DejaVu Sans Bold: another font would change the PDF bytes, so a missing font is an
+    error rather than a silent fallback.
+    """
     img = Image.new("RGBA", (1900, 230), (255, 255, 255, 0))
     draw = ImageDraw.Draw(img)
     try:
-        font: ImageFont.FreeTypeFont | ImageFont.ImageFont = ImageFont.truetype(
-            "DejaVuSans-Bold.ttf", 150
-        )
-    except OSError:
-        font = ImageFont.load_default(150)
+        font = ImageFont.truetype(WATERMARK_FONT, 150)
+    except OSError as err:
+        raise SystemExit(
+            f"{WATERMARK_FONT} not found: install DejaVu fonts (e.g. fonts-dejavu-core)"
+        ) from err
     draw.text((20, 40), "SAMPLE / SYNTHETIC", font=font, fill=(200, 200, 200, 110))
     return ImageReader(img.rotate(0, expand=True))
 

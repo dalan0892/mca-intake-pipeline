@@ -223,6 +223,18 @@ class Db(Strict):
     case_flags: CaseFlags
     events: Events
 
+    def changes(self) -> int:
+        """How many rows are added or changed across all six tables."""
+        return (
+            len(self.inbound_items.added)
+            + len(self.cases.added)
+            + len(self.cases.changed)
+            + len(self.case_threads.added)
+            + len(self.documents.added)
+            + len(self.case_flags.added)
+            + len(self.events.added)
+        )
+
     def letters(self) -> set[str]:
         """Every case letter the expected rows mention."""
         found = {r.case for r in self.inbound_items.added}
@@ -250,13 +262,23 @@ class Expected(Strict):
             raise ValueError("a case cannot run after itself")
         return self
 
+    @model_validator(mode="after")
+    def _duplicate_writes_nothing(self) -> "Expected":
+        if self.decision.kind == "duplicate" and self.db.changes():
+            raise ValueError("a duplicate writes nothing: every table in db must stay empty")
+        return self
+
     def created(self) -> set[str]:
         """Case letters this case creates."""
         return {row.case for row in self.db.cases.added}
 
+    def given_letters(self) -> set[str]:
+        """Case letters the preconditions need before the case runs."""
+        return set(self.given.case_status) | {seed.case for seed in self.given.outbox}
+
     def used(self) -> set[str]:
         """Case letters this case refers to anywhere."""
-        used = self.db.letters() | set(self.given.case_status) | {s.case for s in self.given.outbox}
+        used = self.db.letters() | self.given_letters()
         if self.decision.case is not None:
             used.add(self.decision.case)
         return used
@@ -292,9 +314,14 @@ def run_order(catalogue: Mapping[str, Expected], case: str) -> list[str]:
     return order[:-1]
 
 
-def known_letters(catalogue: Mapping[str, Expected], case: str) -> set[str]:
-    """Letters a case may use: created by itself or by a case that runs before it."""
-    known = set(catalogue[case].created())
+def letters_before(catalogue: Mapping[str, Expected], case: str) -> set[str]:
+    """Letters created by the cases that run before `case`: what its `given` may use."""
+    known: set[str] = set()
     for dep in run_order(catalogue, case):
         known |= catalogue[dep].created()
     return known
+
+
+def known_letters(catalogue: Mapping[str, Expected], case: str) -> set[str]:
+    """Letters a case may use: created by itself or by a case that runs before it."""
+    return letters_before(catalogue, case) | catalogue[case].created()

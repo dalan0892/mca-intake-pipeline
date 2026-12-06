@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from exam.expected import Expected, known_letters, load_expected, run_order
+from exam.expected import Expected, known_letters, letters_before, load_expected, run_order
 
 MID = "<a1@mail.gmail.com>"
 
@@ -192,3 +192,43 @@ def test_known_letters_come_from_earlier_cases() -> None:
     }
     assert known_letters(catalogue, "02") == {"A", "B"}
     assert known_letters(catalogue, "03") == set()
+
+
+def _empty_db() -> dict[str, Any]:
+    return {
+        "inbound_items": {"added": []},
+        "cases": {"added": [], "changed": []},
+        "case_threads": {"added": []},
+        "documents": {"added": []},
+        "case_flags": {"added": []},
+        "events": {"added": []},
+    }
+
+
+def test_duplicate_with_empty_db_is_valid() -> None:
+    data = _with("decision", {"by": "filter", "kind": "duplicate"})
+    data["db"] = _empty_db()
+    assert Expected.model_validate(data).db.changes() == 0
+
+
+@pytest.mark.parametrize(
+    ("table", "rows"),
+    [
+        ("inbound_items", [{"message_id_header": MID}]),
+        ("events", [{"type": "inbound_received"}]),
+    ],
+)
+def test_duplicate_that_writes_is_rejected(table: str, rows: list[dict[str, Any]]) -> None:
+    data = _with("decision", {"by": "filter", "kind": "duplicate"})
+    data["db"] = _empty_db()
+    data["db"][table]["added"] = rows
+    with pytest.raises(ValidationError, match="duplicate writes nothing"):
+        Expected.model_validate(data)
+
+
+def test_given_may_only_use_letters_of_earlier_cases() -> None:
+    data = _with("given", {"case_status": {"A": "new"}})
+    expected = Expected.model_validate(data)
+    catalogue = {"01": expected}
+    assert expected.given_letters() == {"A"}
+    assert not expected.given_letters() <= letters_before(catalogue, "01")

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from exam.expected import Expected, known_letters, load_expected, run_order
+from exam.expected import Expected, known_letters, letters_before, load_expected, run_order
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CASE_DIRS = sorted(p for p in FIXTURES.glob("case_*") if p.is_dir())
@@ -102,6 +102,12 @@ def test_run_order_has_known_cases_and_no_cycle(case_dir: Path) -> None:
 def test_case_letters_are_declared_before_use(case_dir: Path) -> None:
     name = _name(case_dir)
     assert CATALOGUE[name].used() <= known_letters(CATALOGUE, name)
+
+
+@case_dirs
+def test_given_uses_only_letters_of_earlier_cases(case_dir: Path) -> None:
+    name = _name(case_dir)
+    assert CATALOGUE[name].given_letters() <= letters_before(CATALOGUE, name)
 
 
 @case_dirs
