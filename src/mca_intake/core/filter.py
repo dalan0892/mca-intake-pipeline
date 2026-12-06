@@ -1,0 +1,113 @@
+"""Code filter: stores every email through the API and decides only duplicates and noise.
+
+Noise is judged by headers alone. Everything else stays undecided for the agent, with its
+candidate cases: a thread or a reference never decides by itself.
+"""
+
+import logging
+import re
+import uuid
+from dataclasses import dataclass
+from typing import Literal
+
+from mca_intake.adapters.base import InboundItem, Source
+from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
+
+logger = logging.getLogger(__name__)
+
+Outcome = Literal["duplicate", "noise", "agent"]
+
+_AUTO_REPLY_ANY_VALUE = {"x-autoreply", "x-autorespond"}
+_BULK_ANY_VALUE = {"list-id", "list-unsubscribe"}
+_BULK_PRECEDENCE = {"bulk", "junk", "list"}
+_DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
+
+
+@dataclass(frozen=True, slots=True)
+class FilterResult:
+    """What the filter did with one email."""
+
+    external_id: str
+    inbound_item_id: uuid.UUID
+    outcome: Outcome
+    reason: str
+    candidate_case_ids: tuple[uuid.UUID, ...]
+
+
+Signal = Literal["auto_reply", "bulk"]
+
+
+def _signal(name: str, value: str) -> Signal | None:
+    key = name.strip().lower()
+    token = value.strip().lower()
+    if key == "auto-submitted":
+        return "auto_reply" if token.split(";", 1)[0].strip() != "no" else None
+    if key in _AUTO_REPLY_ANY_VALUE:
+        return "auto_reply"
+    if key in _BULK_ANY_VALUE:
+        return "bulk"
+    if key == "precedence":
+        if token == "auto_reply":
+            return "auto_reply"
+        return "bulk" if token in _BULK_PRECEDENCE else None
+    return None
+
+
+def _is_delivery_report(name: str, value: str) -> bool:
+    if name.strip().lower() != "content-type":
+        return False
+    content_type = value.strip().lower()
+    media_type = content_type.split(";", 1)[0].strip()
+    return media_type == "multipart/report" and bool(_DELIVERY_STATUS.search(content_type))
+
+
+def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
+    """Why the email is noise, or `None` when it is not.
+
+    Noise is an auto-reply, or a mailing when no case is a candidate, judged by headers only.
+    An email with attachments or a delivery report is never noise. The reason lists every
+    auto-reply and mailing header as `Name: value`, in header order, joined by `; `.
+    """
+    if item.attachments or any(_is_delivery_report(n, v) for n, v in item.headers):
+        return None
+    found = [(_signal(n, v), f"{n}: {v}") for n, v in item.headers]
+    signals = {signal for signal, _ in found if signal is not None}
+    if "auto_reply" not in signals and (has_candidate or "bulk" not in signals):
+        return None
+    return "; ".join(label for signal, label in found if signal is not None)
+
+
+def _filter_one(item: InboundItem, api: IntakeApiClient) -> FilterResult:
+    stored = api.store(item)
+    if stored.duplicate and api.classification(stored.id) is not None:
+        return FilterResult(item.external_id, stored.id, "duplicate", "duplicate", ())
+    candidates = api.candidates(stored.id)
+    case_ids = tuple(candidate.case_id for candidate in candidates)
+    reason = noise_reason(item, has_candidate=bool(case_ids))
+    if reason is None:
+        return FilterResult(item.external_id, stored.id, "agent", "", case_ids)
+    api.record_noise(stored.id, case_ids[0] if case_ids else None, reason)
+    return FilterResult(item.external_id, stored.id, "noise", reason, case_ids)
+
+
+def run_filter(source: Source, api: IntakeApiClient) -> list[FilterResult]:
+    """Store every email of the source and decide duplicates and noise, in source order.
+
+    Raises:
+        IntakeApiError: the API failed; emails before it are done, and a re-run of the same
+            source creates nothing twice.
+    """
+    results: list[FilterResult] = []
+    for item in source.fetch_new():
+        try:
+            result = _filter_one(item, api)
+        except IntakeApiError as err:
+            raise IntakeApiError(f"{err} (external_id={item.external_id})") from err
+        logger.info(
+            "filter outcome=%s inbound_item_id=%s external_id=%s",
+            result.outcome,
+            result.inbound_item_id,
+            result.external_id,
+        )
+        results.append(result)
+    return results

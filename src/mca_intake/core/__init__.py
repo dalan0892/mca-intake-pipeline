@@ -1,1 +1,1 @@
-"""Generic pipeline core: step engine and steps (stage 2+)."""
+"""Intake logic that is not tied to a source: the code filter."""
