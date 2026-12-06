@@ -139,7 +139,7 @@ def test_invalid_case_is_rejected(path: str, value: object) -> None:
         {"by": "filter", "kind": "link", "case": "A"},
         {"by": "filter", "kind": "noise", "min_confidence": 0.8},
         {"by": "filter", "kind": "noise", "company": "Acme"},
-        {"by": "agent", "kind": "noise", "min_confidence": 0.8},
+        {"by": "agent", "kind": "duplicate", "min_confidence": 0.8},
         {"by": "agent", "kind": "link", "company": "Acme", "min_confidence": 0.8},
     ],
 )
@@ -148,8 +148,9 @@ def test_decision_must_fit_who_decides(decision: dict[str, Any]) -> None:
         Expected.model_validate(_with("decision", decision))
 
 
-def test_agent_flag_needs_no_case() -> None:
-    decision = {"by": "agent", "kind": "flag", "min_confidence": 0.8}
+@pytest.mark.parametrize("kind", ["flag", "noise"])
+def test_agent_flag_or_noise_needs_no_case(kind: str) -> None:
+    decision = {"by": "agent", "kind": kind, "min_confidence": 0.8}
     assert Expected.model_validate(_with("decision", decision)).decision.case is None
 
 

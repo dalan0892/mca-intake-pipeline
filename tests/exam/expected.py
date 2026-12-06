@@ -2,8 +2,8 @@
 
 One file per case folder in `tests/fixtures/case_NN/`. It says what has to be true before the
 case runs (`given`), which emails go in (`input`), who decides and what (`decision`), and which
-rows appear in each of the six intake tables (`db`). The exam runner (stage 5.2) compares a run
-with it; until then the tests check that every file is valid and agrees with its emails.
+rows appear in each of the six intake tables (`db`). `tests/test_exam_fixtures.py` checks that
+every file is valid and agrees with its emails.
 
 Rules of the format:
 - Cases are named by letters (`A`, `B`), never by uuid: the runner maps a letter to the id it
@@ -25,13 +25,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from mca_intake.db.models import CASE_STATUSES, FLAG_AUTHORS, FLAG_SEVERITIES, OUTBOX_STATUSES
 
-# The vocabulary below is agreed with the API lane; a rename there is a one-line change here.
+# The vocabulary below must match the values the API writes.
 Classification = Literal["new_application", "reply", "noise"]
 EventType = Literal[
     "inbound_received", "case_created", "case_linked", "noise_received", "flag_raised"
 ]
 FilterKind = Literal["duplicate", "noise"]
-AgentKind = Literal["link", "new_case", "flag"]
+AgentKind = Literal["link", "new_case", "noise", "flag"]
 
 CaseLetter = Annotated[str, Field(pattern=r"^[A-Z]$")]
 CaseId = Annotated[str, Field(pattern=r"^\d{2}$")]
@@ -95,7 +95,7 @@ class Decision(Strict):
             if self.min_confidence is not None or self.company is not None:
                 raise ValueError("the filter has no confidence and names no company")
             return self
-        _check_in(self.kind, ("link", "new_case", "flag"), "agent decision")
+        _check_in(self.kind, ("link", "new_case", "noise", "flag"), "agent decision")
         if self.min_confidence is None:
             raise ValueError("an agent decision needs min_confidence")
         if self.kind in {"link", "new_case"} and (self.case is None or self.company is None):

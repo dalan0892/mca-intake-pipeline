@@ -28,7 +28,7 @@
           "case": "A",
           "sender": "mike@summitbridgefunding.example",
           "company_name": "Marbleton Deli Corp",
-          "status": "new"
+          "status": "in_progress"
         }
       ],
       "changed": []

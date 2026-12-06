@@ -1,2 +1,2 @@
-# Exam emails are byte-exact fixtures: no line-ending conversion, no text diffs.
+# Exam emails are byte-exact fixtures: store them as binary, never convert line endings.
 tests/fixtures/**/*.eml -text
