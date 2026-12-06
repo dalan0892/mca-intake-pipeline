@@ -12,6 +12,7 @@ from mca_intake.db.models import (
     CaseFlag,
     CaseThread,
     Document,
+    InboundAttachment,
     InboundItemRecord,
     Outbox,
 )
@@ -285,3 +286,71 @@ def test_outbox_message_id_is_unique(db_conn: Connection) -> None:
 def test_outbox_drafts_without_message_id_are_allowed(db_conn: Connection) -> None:
     _sent(db_conn, None)
     _sent(db_conn, None)
+
+
+# inbound_items Message-ID and attachments
+
+
+def test_same_message_id_twice_is_rejected(db_conn: Connection) -> None:
+    """One email that reached two mailboxes is stored once (case 18)."""
+    db_conn.execute(insert(InboundItemRecord).values(**_inbound("g-105"), message_id="<m5@x>"))
+    with pytest.raises(IntegrityError, match="uq_inbound_items_message_id"):
+        db_conn.execute(
+            insert(InboundItemRecord).values(
+                **_inbound("g-206", source="gmail-2"), message_id="<m5@x>"
+            )
+        )
+
+
+def test_inbound_items_without_message_id_are_allowed(db_conn: Connection) -> None:
+    db_conn.execute(insert(InboundItemRecord).values(**_inbound("sha256:a")))
+    db_conn.execute(insert(InboundItemRecord).values(**_inbound("sha256:b")))
+
+
+def test_inbound_item_defaults(db_conn: Connection) -> None:
+    item_id = _inbound_item(db_conn)
+    row = db_conn.execute(select(InboundItemRecord).where(InboundItemRecord.id == item_id)).one()
+    assert (row.references, row.headers, row.subject) == ([], [], "")
+
+
+def _attachment(conn: Connection, item_id: uuid.UUID, **overrides: object) -> None:
+    values: dict[str, object] = {
+        "id": uuid.uuid4(),
+        "inbound_item_id": item_id,
+        "position": 0,
+        "filename": "statement.pdf",
+        "content_type": "application/pdf",
+        "size": 100,
+        "sha256": SHA,
+    }
+    values.update(overrides)
+    conn.execute(insert(InboundAttachment).values(**values))
+
+
+@pytest.mark.parametrize(
+    ("column", "value", "constraint"),
+    [
+        ("sha256", SHA.upper(), "ck_inbound_attachments_sha256_hex"),
+        ("size", -1, "ck_inbound_attachments_size_non_negative"),
+        ("position", -1, "ck_inbound_attachments_position_non_negative"),
+    ],
+)
+def test_attachment_with_bad_value_is_rejected(
+    db_conn: Connection, column: str, value: object, constraint: str
+) -> None:
+    with pytest.raises(IntegrityError, match=constraint):
+        _attachment(db_conn, _inbound_item(db_conn), **{column: value})
+
+
+def test_two_attachments_at_one_position_are_rejected(db_conn: Connection) -> None:
+    item_id = _inbound_item(db_conn)
+    _attachment(db_conn, item_id)
+    with pytest.raises(IntegrityError, match="uq_inbound_attachments_inbound_item_id_position"):
+        _attachment(db_conn, item_id)
+
+
+def test_deleting_inbound_item_deletes_its_attachments(db_conn: Connection) -> None:
+    item_id = _inbound_item(db_conn)
+    _attachment(db_conn, item_id)
+    db_conn.execute(delete(InboundItemRecord).where(InboundItemRecord.id == item_id))
+    assert db_conn.execute(select(func.count()).select_from(InboundAttachment)).scalar_one() == 0

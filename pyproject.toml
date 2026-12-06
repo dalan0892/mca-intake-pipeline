@@ -26,6 +26,11 @@ dev = [
     "pre-commit>=4.0",
     "httpx>=0.28",
 ]
+# Only to rebuild the exam emails (tests/fixtures/_generator); CI does not need it.
+fixtures = [
+    "reportlab>=4.2",
+    "pillow>=10.4",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mca_intake"]

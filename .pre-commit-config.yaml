@@ -1,3 +1,5 @@
+# Exam emails are byte-exact fixtures (CRLF, sha256 of attachments): never rewrite them.
+exclude: '^tests/fixtures/.*\.eml$'
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0

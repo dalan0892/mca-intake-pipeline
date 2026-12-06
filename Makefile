@@ -17,7 +17,7 @@ typecheck:
 
 # Database tests need PostgreSQL: `make db` starts it in Docker.
 test:
-	pytest --cov=mca_intake --cov-report=term-missing
+	pytest --cov=mca_intake --cov=exam --cov-report=term-missing
 
 check: lint typecheck test
 

@@ -10,8 +10,11 @@ from mca_intake.config import get_settings
 
 @lru_cache
 def get_engine() -> Engine:
-    """One engine per process, built from `DATABASE_URL`."""
-    return create_engine(get_settings().database_url, pool_pre_ping=True)
+    """One engine per process, built from `DATABASE_URL`.
+
+    SQL parameters are left out of error messages: they can hold email content.
+    """
+    return create_engine(get_settings().database_url, pool_pre_ping=True, hide_parameters=True)
 
 
 def get_sessionmaker() -> sessionmaker[Session]:

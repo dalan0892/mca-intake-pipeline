@@ -1,0 +1,47 @@
+{
+  "case": "08",
+  "title": "Noise: out-of-office auto-reply in a case thread",
+  "spec": "fic/intake-cases.md, case 8",
+  "given": {
+    "after": ["01"],
+    "outbox": [
+      {
+        "file": "_shared/outbound_2026-12-02_doc-request.eml",
+        "case": "A",
+        "status": "sent",
+        "message_id_header": "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
+      }
+    ],
+    "case_status": {"A": "awaiting_client"}
+  },
+  "input": ["01_auto_reply.eml"],
+  "decision": {"by": "filter", "kind": "noise", "case": "A"},
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAJ7kd9VtN3qL8mR2xW5pB9sY1cH6fK4gD0uE7aZ3nM8vQ2jT5w@mail.gmail.com>",
+          "case": "A",
+          "classification": "noise",
+          "references": 2,
+          "sender": "mike@summitbridgefunding.example"
+        }
+      ]
+    },
+    "cases": {"added": [], "changed": [{"case": "A", "status": "awaiting_client"}]},
+    "case_threads": {"added": []},
+    "documents": {"added": []},
+    "case_flags": {"added": []},
+    "events": {
+      "added": [
+        {"type": "inbound_received", "case": null},
+        {"type": "noise_received", "case": "A"}
+      ]
+    }
+  },
+  "traps": [
+    "The subject has no 'Re:', so Gmail may put it in another thread: the case is found only through In-Reply-To / References and our request's Message-ID in outbox.",
+    "The text names processing@summitbridgefunding.example: it never becomes a recipient of the case.",
+    "The agent is not called: the filter decides by the Auto-Submitted, X-Autoreply and Precedence headers."
+  ]
+}
