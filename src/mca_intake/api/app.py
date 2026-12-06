@@ -1,13 +1,15 @@
-"""HTTP API. Stage 1 has only `/health`."""
+"""HTTP API: `/health` and the intake routers."""
 
 import logging
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mca_intake import __version__
+from mca_intake.api.inbound import router as inbound_router
 from mca_intake.db.session import get_engine
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,21 @@ def create_app() -> FastAPI:
             return {"status": "error", "database": "unavailable", "version": __version__}
         return {"status": "ok", "database": "ok", "version": __version__}
 
+    @app.exception_handler(SQLAlchemyError)
+    def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        """A database error answers 500 without its text, which can hold email content."""
+        logger.error(
+            "database error on %s %s: %s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "database error"},
+        )
+
+    app.include_router(inbound_router)
     return app
 
 

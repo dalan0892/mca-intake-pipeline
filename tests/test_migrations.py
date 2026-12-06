@@ -12,7 +12,16 @@ from mca_intake.db.models import Base
 
 pytestmark = pytest.mark.db
 
-TABLES = {"cases", "case_flags", "case_threads", "documents", "events", "inbound_items", "outbox"}
+TABLES = {
+    "cases",
+    "case_flags",
+    "case_threads",
+    "documents",
+    "events",
+    "inbound_attachments",
+    "inbound_items",
+    "outbox",
+}
 
 
 def test_upgrade_creates_all_tables(migrated_engine: Engine) -> None:

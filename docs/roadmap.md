@@ -6,8 +6,8 @@ step engine, a code filter plus an agent that works through tools over our API. 
 
 The working plan, with every sub-step and its status, is kept with D outside the repository;
 this file is the summary. **One sub-step is one PR.** Before each sub-step D gets a short
-design proposal (tables, interfaces, tests, open questions); code starts after agreement,
-and nothing is merged without D's "yes".
+design proposal (tables, interfaces, tests, open questions); code starts after D's "yes".
+A PR is merged once its review is done, CI is green and every CodeRabbit comment is handled.
 
 | # | Stage | Status |
 |---|---|---|
