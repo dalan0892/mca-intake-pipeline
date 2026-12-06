@@ -44,8 +44,8 @@ def _pdfs(msg: EmailMessage) -> Counter[tuple[str, str]]:
     return found
 
 
-def test_cases_1_2_8_are_present() -> None:
-    assert {"01", "02", "08"} <= set(CATALOGUE)
+def test_exam_cases_are_present() -> None:
+    assert {"01", "02", "08", "10", "18"} <= set(CATALOGUE)
 
 
 @case_dirs
@@ -171,4 +171,7 @@ def test_second_mailbox_copy_is_the_case_1_email() -> None:
         .partition(b"\r\n\r\n")
     )
     assert copy_body[2] == original_body[2]
-    assert CATALOGUE["18"].decision.kind == "duplicate"
+    expected = CATALOGUE["18"]
+    assert expected.given.after == ["01"]
+    assert (expected.decision.by, expected.decision.kind) == ("filter", "duplicate")
+    assert expected.db.changes() == 0

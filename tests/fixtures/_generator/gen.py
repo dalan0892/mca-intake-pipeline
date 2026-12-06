@@ -1,4 +1,4 @@
-"""Generate the exam emails for cases 1, 2 and 8 (one story: Marbleton Deli Corp).
+"""Generate the exam emails (one story around Marbleton Deli Corp; see tests/fixtures/README.md).
 
 Everything is fictional: people, companies, bank, `.example` domains; every PDF is marked
 SAMPLE / SYNTHETIC. The output is deterministic (fixed seed and dates, reportlab invariant
@@ -553,7 +553,7 @@ def write(m: EmailMessage, path: Path, boundary_from: str | None = None) -> None
     MIME boundaries derive from the file name, or from `boundary_from` for a copy of an
     email that must keep the original's boundaries.
     """
-    # md5 is not security here: it only derives stable MIME boundaries from the file name.
+    # md5 is not security here: it only derives stable MIME boundaries from a name.
     seed_name = boundary_from or path.name
     _gmailize(m, int(hashlib.md5(seed_name.encode()).hexdigest()[:6], 16))
     path.parent.mkdir(parents=True, exist_ok=True)
