@@ -11,6 +11,7 @@ import pytest
 
 from mca_intake.adapters import FolderSource, InboundItem, MalformedEmailError, Source
 from mca_intake.adapters.folder import thread_key
+from mca_intake.errors import IntakeError
 
 ROOT_ID = "<CAJ7kd9Xq3@mail.gmail.com>"
 OUR_ID = "<CAKw2Rp8sJ5@mail.gmail.com>"
@@ -446,8 +447,9 @@ def test_file_without_headers_raises_with_its_name(
 ) -> None:
     write_eml("broken.eml", content)
 
-    with pytest.raises(MalformedEmailError, match=r"broken\.eml"):
+    with pytest.raises(MalformedEmailError, match=r"broken\.eml") as error:
         read_one(folder)
+    assert isinstance(error.value, IntakeError)
 
 
 # Submission, auto-reply and reply of one thread share its thread_key.

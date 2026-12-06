@@ -16,6 +16,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from mca_intake.adapters.base import Attachment, InboundItem
+from mca_intake.errors import IntakeError
 
 _MESSAGE_ID = re.compile(r"<[^<>]+>")
 _BLANK_LINES = re.compile(r"\n{3,}")
@@ -24,7 +25,7 @@ _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"
 _HTML_SKIPPED = {"script", "style", "head"}
 
 
-class MalformedEmailError(ValueError):
+class MalformedEmailError(IntakeError):
     """An `.eml` file that is not an email; the message names the file."""
 
 
