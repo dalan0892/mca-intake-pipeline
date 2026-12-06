@@ -10,3 +10,10 @@ indent_size = 4
 
 [*.{yml,yaml,toml,json,md}]
 indent_size = 2
+
+# Exam emails are byte-exact fixtures: keep CRLF and every byte as generated.
+[tests/fixtures/**.eml]
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+charset = unset

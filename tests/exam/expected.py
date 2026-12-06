@@ -1,0 +1,300 @@
+"""The exam's expected outcome of one intake case: the `expected.json` format.
+
+One file per case folder in `tests/fixtures/case_NN/`. It says what has to be true before the
+case runs (`given`), which emails go in (`input`), who decides and what (`decision`), and which
+rows appear in each of the six intake tables (`db`). The exam runner (stage 5.2) compares a run
+with it; until then the tests check that every file is valid and agrees with its emails.
+
+Rules of the format:
+- Cases are named by letters (`A`, `B`), never by uuid: the runner maps a letter to the id it
+  gets from the API. A letter is declared by the case that creates it (`db.cases.added`) or by
+  a case in `given.after`.
+- `db` lists all six tables, always. The number of added rows is compared exactly; a row is
+  compared only on the fields it names.
+- For the agent, `kind`, `case`, `company` (case and spacing ignored) and
+  `confidence >= min_confidence` are checked; its free-text reason is not.
+- A duplicate is caught by the API itself: it writes nothing, so the whole `db` stays empty.
+"""
+
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from mca_intake.db.models import CASE_STATUSES, FLAG_AUTHORS, FLAG_SEVERITIES, OUTBOX_STATUSES
+
+# The vocabulary below is agreed with the API lane; a rename there is a one-line change here.
+Classification = Literal["new_application", "reply", "noise"]
+EventType = Literal[
+    "inbound_received", "case_created", "case_linked", "noise_received", "flag_raised"
+]
+FilterKind = Literal["duplicate", "noise"]
+AgentKind = Literal["link", "new_case", "flag"]
+
+CaseLetter = Annotated[str, Field(pattern=r"^[A-Z]$")]
+CaseId = Annotated[str, Field(pattern=r"^\d{2}$")]
+MessageId = Annotated[str, Field(pattern=r"^<[^<>\s]+@[^<>\s]+>$")]
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+FileName = Annotated[str, Field(pattern=r"^[^/\\]+$")]
+
+
+class Strict(BaseModel):
+    """Base of every part of the format: frozen, and an unknown field is an error."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+def _check_in(value: str | None, allowed: tuple[str, ...], what: str) -> None:
+    if value is not None and value not in allowed:
+        raise ValueError(f"{what} {value!r} is not one of {allowed}")
+
+
+class OutboxSeed(Strict):
+    """An email of ours that is already in `outbox` before the case runs."""
+
+    file: str = Field(pattern=r"^_shared/[^/\\]+\.eml$")
+    case: CaseLetter
+    status: str
+    message_id_header: MessageId
+
+    @model_validator(mode="after")
+    def _known_status(self) -> "OutboxSeed":
+        _check_in(self.status, OUTBOX_STATUSES, "outbox status")
+        return self
+
+
+class Given(Strict):
+    """What must be true before the case runs."""
+
+    after: list[CaseId] = []
+    outbox: list[OutboxSeed] = []
+    case_status: dict[CaseLetter, str] = {}
+
+    @model_validator(mode="after")
+    def _known_statuses(self) -> "Given":
+        for status in self.case_status.values():
+            _check_in(status, CASE_STATUSES, "case status")
+        return self
+
+
+class Decision(Strict):
+    """Who decides about the input and what: the code filter or the agent."""
+
+    by: Literal["filter", "agent"]
+    kind: FilterKind | AgentKind
+    case: CaseLetter | None = None
+    company: str | None = None
+    min_confidence: float | None = Field(default=None, ge=0, le=1)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "Decision":
+        if self.by == "filter":
+            _check_in(self.kind, ("duplicate", "noise"), "filter decision")
+            if self.min_confidence is not None or self.company is not None:
+                raise ValueError("the filter has no confidence and names no company")
+            return self
+        _check_in(self.kind, ("link", "new_case", "flag"), "agent decision")
+        if self.min_confidence is None:
+            raise ValueError("an agent decision needs min_confidence")
+        if self.kind in {"link", "new_case"} and (self.case is None or self.company is None):
+            raise ValueError(f"{self.kind!r} needs a case and a company")
+        return self
+
+
+class InboundItemRow(Strict):
+    """A row expected in `inbound_items`; `references` counts Message-IDs in References."""
+
+    message_id_header: MessageId
+    case: CaseLetter | None = None
+    classification: Classification | None = None
+    references: int | None = Field(default=None, ge=0)
+    sender: str | None = None
+
+
+class CaseRow(Strict):
+    """A new row expected in `cases`."""
+
+    case: CaseLetter
+    sender: str | None = None
+    company_name: str | None = None
+    status: str | None = None
+
+    @model_validator(mode="after")
+    def _known_status(self) -> "CaseRow":
+        _check_in(self.status, CASE_STATUSES, "case status")
+        return self
+
+
+class CaseChange(Strict):
+    """A case from an earlier step whose status must end up as given."""
+
+    case: CaseLetter
+    status: str
+
+    @model_validator(mode="after")
+    def _known_status(self) -> "CaseChange":
+        _check_in(self.status, CASE_STATUSES, "case status")
+        return self
+
+
+class CaseThreadRow(Strict):
+    """A new row expected in `case_threads`."""
+
+    case: CaseLetter
+    thread_key: str = Field(min_length=1)
+
+
+class DocumentRow(Strict):
+    """A new row expected in `documents`."""
+
+    case: CaseLetter
+    filename: FileName
+    sha256: Sha256
+
+
+class FlagRow(Strict):
+    """A new row expected in `case_flags`."""
+
+    case: CaseLetter | None = None
+    kind: str = Field(min_length=1)
+    severity: str
+    created_by: str
+
+    @model_validator(mode="after")
+    def _known_values(self) -> "FlagRow":
+        _check_in(self.severity, FLAG_SEVERITIES, "flag severity")
+        _check_in(self.created_by, FLAG_AUTHORS, "flag author")
+        return self
+
+
+class EventRow(Strict):
+    """A new row expected in `events`."""
+
+    type: EventType
+    case: CaseLetter | None = None
+
+
+class InboundItems(Strict):
+    """Rows added to `inbound_items`."""
+
+    added: list[InboundItemRow]
+
+
+class Cases(Strict):
+    """Rows added to `cases` and status changes of earlier cases."""
+
+    added: list[CaseRow]
+    changed: list[CaseChange]
+
+
+class CaseThreads(Strict):
+    """Rows added to `case_threads`."""
+
+    added: list[CaseThreadRow]
+
+
+class Documents(Strict):
+    """Rows added to `documents`."""
+
+    added: list[DocumentRow]
+
+
+class CaseFlags(Strict):
+    """Rows added to `case_flags`."""
+
+    added: list[FlagRow]
+
+
+class Events(Strict):
+    """Rows added to `events`."""
+
+    added: list[EventRow]
+
+
+class Db(Strict):
+    """Expected changes in all six intake tables; none may be left out."""
+
+    inbound_items: InboundItems
+    cases: Cases
+    case_threads: CaseThreads
+    documents: Documents
+    case_flags: CaseFlags
+    events: Events
+
+    def letters(self) -> set[str]:
+        """Every case letter the expected rows mention."""
+        found = {r.case for r in self.inbound_items.added}
+        found |= {r.case for r in self.cases.added} | {r.case for r in self.cases.changed}
+        found |= {r.case for r in self.case_threads.added} | {r.case for r in self.documents.added}
+        found |= {r.case for r in self.case_flags.added} | {r.case for r in self.events.added}
+        return {letter for letter in found if letter is not None}
+
+
+class Expected(Strict):
+    """The whole `expected.json` of one case."""
+
+    case: CaseId
+    title: str = Field(min_length=1)
+    spec: str = Field(min_length=1)
+    given: Given = Given()
+    input: list[FileName] = Field(min_length=1)
+    decision: Decision
+    db: Db
+    traps: list[str] = []
+
+    @model_validator(mode="after")
+    def _not_after_itself(self) -> "Expected":
+        if self.case in self.given.after:
+            raise ValueError("a case cannot run after itself")
+        return self
+
+    def created(self) -> set[str]:
+        """Case letters this case creates."""
+        return {row.case for row in self.db.cases.added}
+
+    def used(self) -> set[str]:
+        """Case letters this case refers to anywhere."""
+        used = self.db.letters() | set(self.given.case_status) | {s.case for s in self.given.outbox}
+        if self.decision.case is not None:
+            used.add(self.decision.case)
+        return used
+
+
+def load_expected(path: Path) -> Expected:
+    """Read and validate one `expected.json`."""
+    return Expected.model_validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+def run_order(catalogue: Mapping[str, Expected], case: str) -> list[str]:
+    """Cases to run before `case`, dependencies first, each once.
+
+    Raises:
+        KeyError: `given.after` names a case that is not in the catalogue.
+        ValueError: the `given.after` chain has a cycle.
+    """
+    order: list[str] = []
+    visiting: set[str] = set()
+
+    def visit(name: str) -> None:
+        if name in order:
+            return
+        if name in visiting:
+            raise ValueError(f"cycle in given.after through case {name}")
+        visiting.add(name)
+        for dep in catalogue[name].given.after:
+            visit(dep)
+        visiting.discard(name)
+        order.append(name)
+
+    visit(case)
+    return order[:-1]
+
+
+def known_letters(catalogue: Mapping[str, Expected], case: str) -> set[str]:
+    """Letters a case may use: created by itself or by a case that runs before it."""
+    known = set(catalogue[case].created())
+    for dep in run_order(catalogue, case):
+        known |= catalogue[dep].created()
+    return known
