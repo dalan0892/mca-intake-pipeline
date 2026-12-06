@@ -360,8 +360,6 @@ def create_flag(session: Session, flag_in: FlagIn) -> FlagOut:
     ):
         raise NotFoundError(ITEM_NOT_FOUND)
     flag, created = raise_flag(session, flag_in)
-    # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
-    flag.severity = "hard"
     if created:
         session.add(_flag_event(flag))
     session.flush()

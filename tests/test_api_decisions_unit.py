@@ -209,7 +209,12 @@ class TestFlags:
         other_case = new_case(client, session)
         item_id = post_email(client)
         soft = {"case_id": case_id, "inbound_item_id": item_id, "kind": "company_mismatch"}
-        client.post("/flags", json={**soft, "severity": "soft", "created_by": "human"})
+        standalone = {**soft, "severity": "soft", "created_by": "human"}
+        assert client.post("/flags", json=standalone).json()["severity"] == "soft"
+        assert (
+            client.post("/flags", json={**standalone, "severity": "hard"}).json()["severity"]
+            == "soft"
+        )
         decision = {
             "kind": "flag",
             "decided_by": "agent",
