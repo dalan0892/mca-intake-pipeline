@@ -126,8 +126,8 @@ The approved spec is the only thing the test writer and the implementer share.
 - The coordinator runs the acceptance tests on the implementer's branch. A failure is either
   a bug in the code (back to the implementer) or a wrong reading of the spec (back to the
   test writer); if the spec itself is unclear, D clarifies it.
-- The test branch is merged into `feature/<step>`, and the step goes into `main` as one PR
-  once everything is green.
+- The `tests/<step>` branch is never opened as its own PR: the coordinator merges it into
+  `feature/<step>`, and the step goes into `main` as one PR once everything is green.
 
 If you are given one of these roles, do not look for, read or ask for the other side's
 work.

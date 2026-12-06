@@ -47,9 +47,9 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   headers (`Message-ID`, `In-Reply-To`, `References`).
 - `FolderSource` reads a folder of `.eml` files: `external_id` is the Message-ID, or
   `sha256:<hex>` of the file when there is none; `thread_key` comes from the References chain.
-- `GmailSource` reads a mailbox dedicated to intake, including Spam once an hour. There are
-  no Gmail filters and no intake label: the service reads all mail and sets the labels
-  `processed`, `ignored` and `needs-review` itself.
+- `GmailSource` reads all mail of a mailbox dedicated to intake, and its Spam folder once an
+  hour. The service classifies every email itself and sets the labels `processed`,
+  `ignored` and `needs-review`.
 - A web form, a Drive upload or a webhook are further adapters. Nothing outside `adapters/`
   depends on a specific source.
 

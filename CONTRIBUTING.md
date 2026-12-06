@@ -47,8 +47,9 @@ code on `feature/<step>` and does not see these tests (their own unit tests do n
 acceptance tests); the test writer does not see the code. They do not talk directly: the
 coordinator runs the tests on the implementer's branch and passes on only "test N (rule N)
 fails: expected X, got Y". A failure goes back to the implementer (bug) or the test writer
-(wrong reading of the spec); an unclear spec goes to D. The test branch is merged into
-`feature/<step>`, and the step reaches `main` as one PR.
+(wrong reading of the spec); an unclear spec goes to D. The `tests/<step>` branch is
+never opened as its own PR: it is merged into `feature/<step>`, and the step reaches `main`
+as one PR.
 
 ### Definition of done
 

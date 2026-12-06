@@ -18,8 +18,9 @@ ask for it before writing code.
    otherwise switch to the branch.
 3. **Do the work.** Build exactly the spec and follow `CLAUDE.md` ("What is forbidden"):
    change only files of your lane, money only in code, no sending without approval, no
-   MCA-specific logic in the core, no secrets. Every rule of the spec gets a test in
-   `tests/`; keep coverage of new code at 90% or more.
+   MCA-specific logic in the core, no secrets. Write only your own unit tests; the
+   acceptance tests come from the isolated test writer, and you do not look for or read
+   them. Keep coverage of new code at 90% or more.
 4. **Check.** Run `make check`. Fix every failure and run it again until it passes. Never
    skip, delete or weaken a test to make it pass.
 5. **Commit and push.** Small commits with Conventional Commits messages, then
@@ -29,6 +30,6 @@ ask for it before writing code.
    - body: fill every section of `.github/pull_request_template.md` (What, How to test,
      Checklist) and tick only the checklist items that are actually true;
    - `gh pr create --base main --head feature/<name> --title "..." --body-file <file>`.
-7. Reply with the PR link and a two-line summary of what changed. Do not merge: the PR is
-   merged after the coordinator's review, the CodeRabbit comments are handled and D says
-   "yes".
+7. Reply with the PR link and a two-line summary of what changed. Do not merge yourself:
+   the PR is merged once the coordinator review is passed, CI is green and every CodeRabbit
+   comment is handled.
