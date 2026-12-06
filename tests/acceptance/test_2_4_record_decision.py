@@ -930,9 +930,10 @@ class TestFlagDecision:
         assert created.case_id is None
         assert str(created.inbound_item_id) == item_id
 
-    def test_f2_b6_open_flag_that_exists_is_reused(
+    def test_f2_f4_open_flag_that_exists_is_hardened_and_reported(
         self, client: TestClient, session: Session
     ) -> None:
+        """F2, F4: a flag decision hardens an open flag of the same kind and reports it once."""
         case_id = add_case(session)
         item_id = post_email(client)
         existing = client.post(
@@ -948,14 +949,50 @@ class TestFlagDecision:
         ).json()
         events_before = len(decision_events(session))
 
-        response = decide(client, item_id, **flag(case_id=case_id, reason="second"))
+        response = decide(client, item_id, **flag(case_id=case_id, confidence=0.6, reason="second"))
 
         assert response.status_code == 201, response.text
         assert response.json()["flag_id"] == existing["id"]
         [only] = flags(session)
-        assert only.severity == "soft"
-        assert only.reason == "first"
-        assert len(decision_events(session)) == events_before
+        assert str(only.id) == existing["id"]
+        assert only.severity == "hard"
+        events = decision_events(session)
+        assert len(events) == events_before + 1
+        event = events[-1]
+        assert event.type == "flag_raised"
+        assert str(event.case_id) == case_id
+        assert event.payload["flag_id"] == existing["id"]
+        assert event.payload["inbound_item_id"] == item_id
+        assert event.payload["kind"] == "company_mismatch"
+        assert event.payload["decided_by"] == "agent"
+        assert event.payload["confidence"] == pytest.approx(0.6)
+        assert event.payload["reason"] == "second"
+
+    def test_f4_repeated_flag_decision_on_a_found_flag_writes_nothing(
+        self, client: TestClient, session: Session
+    ) -> None:
+        """F4, R9: the repeat of a decision that hardened a found flag is a duplicate."""
+        case_id = add_case(session)
+        item_id = post_email(client)
+        client.post(
+            "/flags",
+            json={
+                "case_id": case_id,
+                "inbound_item_id": item_id,
+                "kind": "company_mismatch",
+                "severity": "soft",
+                "created_by": "filter",
+            },
+        )
+        first = decide(client, item_id, **flag(case_id=case_id))
+        assert first.status_code == 201, first.text
+        before = snapshot(session)
+
+        second = decide(client, item_id, **flag(case_id=case_id))
+
+        assert second.status_code == 200, second.text
+        assert second.json() == {**first.json(), "duplicate": True}
+        assert snapshot(session) == before
 
     def test_f3_flag_changes_no_status_thread_or_document(
         self, client: TestClient, session: Session
