@@ -44,7 +44,8 @@ small steps, and **one step is one PR**.
 ### Acceptance tests
 
 Acceptance tests are written by a separate, isolated test writer from the approved spec
-alone, on a `tests/<step>` branch, one or more per numbered rule. The implementer writes the
+alone, on a `tests/<step>` branch, one or more per numbered rule; they pass `make lint`
+before they are merged. The implementer writes the
 code on `feature/<step>` and does not see these tests (their own unit tests do not count as
 acceptance tests); the test writer does not see the code. They do not talk directly: the
 coordinator runs the tests on the implementer's branch and passes on only "test N (rule N)

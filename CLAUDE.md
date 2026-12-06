@@ -122,7 +122,8 @@ The approved spec is the only thing the test writer and the implementer share.
 
 - **Test writer:** an isolated agent that writes the step's acceptance tests from the spec
   alone, one or more per numbered rule, only in `tests/`, on a branch `tests/<step>`. It never
-  sees the implementer's code.
+  sees the implementer's code. Its tests pass `make lint` before the coordinator merges them,
+  so no lint output ever shows their source to the implementer.
 - **Implementer:** writes the code from the spec in its lane on `feature/<step>`. It never
   sees the acceptance tests. It may write its own unit tests; they do not count as
   acceptance tests.
