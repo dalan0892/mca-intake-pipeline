@@ -291,13 +291,13 @@ def _flag(session: Session, item: InboundItemRecord, decision: DecisionIn) -> uu
         created_by=decision.decided_by,
         reason=decision.reason,
     )
-    flag, created = raise_flag(session, flag_in)
+    flag, _ = raise_flag(session, flag_in)
     # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
+    # The decision is recorded once, so its event is written whether the flag is new or not.
     flag.severity = "hard"
-    if created:
-        event = _decision_event(flag.case_id, "flag_raised", item.id, decision)
-        event.payload = {**event.payload, "flag_id": str(flag.id), "kind": flag.kind}
-        session.add(event)
+    event = _decision_event(flag.case_id, "flag_raised", item.id, decision)
+    event.payload = {**event.payload, "flag_id": str(flag.id), "kind": flag.kind}
+    session.add(event)
     return flag.id
 
 
@@ -352,13 +352,21 @@ def create_flag(session: Session, flag_in: FlagIn) -> FlagOut:
     Raises:
         NotFoundError: the case or the email it names does not exist.
     """
-    if flag_in.case_id is not None and session.get(Case, flag_in.case_id) is None:
-        raise NotFoundError(CASE_NOT_FOUND)
+    # Lock in the decision path's order (email, then case) before the insert, so a
+    # concurrent flag decision on the same email cannot deadlock with this call.
+    # KEY SHARE is the lock the foreign-key check would take anyway.
+    key_share = {"read": True, "key_share": True}
     if (
         flag_in.inbound_item_id is not None
-        and session.get(InboundItemRecord, flag_in.inbound_item_id) is None
+        and session.get(InboundItemRecord, flag_in.inbound_item_id, with_for_update=key_share)
+        is None
     ):
         raise NotFoundError(ITEM_NOT_FOUND)
+    if (
+        flag_in.case_id is not None
+        and session.get(Case, flag_in.case_id, with_for_update=key_share) is None
+    ):
+        raise NotFoundError(CASE_NOT_FOUND)
     flag, created = raise_flag(session, flag_in)
     if created:
         session.add(_flag_event(flag))

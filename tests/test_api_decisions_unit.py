@@ -1,15 +1,26 @@
 """Implementer's own checks of decisions and flags; the acceptance tests live elsewhere."""
 
+import threading
+import time
 import uuid
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
-from mca_intake.api.decisions import DecisionIn, StoredDecision, is_same_decision
-from mca_intake.db.models import Case, CaseFlag, CaseThread, Document, Event
+from mca_intake.api.decisions import (
+    DecisionIn,
+    FlagIn,
+    FlagOut,
+    StoredDecision,
+    create_flag,
+    is_same_decision,
+    record_decision,
+)
+from mca_intake.api.inbound import InboundIn, store_inbound
+from mca_intake.db.models import Case, CaseFlag, CaseThread, Document, Event, InboundItemRecord
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -236,6 +247,30 @@ class TestFlags:
         assert decide(client, item_id, **decision) == (200, {**body, "duplicate": True})
         assert decide(client, item_id, **{**decision, "case_id": other_case})[0] == 409
 
+    def test_flag_decision_on_existing_flag_writes_its_event_once(
+        self, client: TestClient, session: Session
+    ) -> None:
+        item_id = post_email(client)
+        standalone = {"inbound_item_id": item_id, "kind": "x", "severity": "soft"}
+        client.post("/flags", json={**standalone, "created_by": "human"})
+        decision = {
+            "kind": "flag",
+            "decided_by": "agent",
+            "confidence": 0.6,
+            "reason": "unsure",
+            "flag_kind": "x",
+            "classification": "reply",
+        }
+
+        decide(client, item_id, **decision)
+        decide(client, item_id, **decision)
+
+        payloads = session.scalars(
+            select(Event.payload).where(Event.type == "flag_raised").order_by(Event.id)
+        ).all()
+        assert [p.get("decided_by") for p in payloads] == [None, "agent"]
+        assert (payloads[1]["confidence"], payloads[1]["reason"]) == (0.6, "unsure")
+
     def test_same_open_flag_is_not_doubled(self, client: TestClient, session: Session) -> None:
         case_id = new_case(client, session)
         flag = {"case_id": case_id, "kind": "x", "severity": "soft", "created_by": "human"}
@@ -275,3 +310,87 @@ def test_repeat_needs_same_kind_and_case_except_for_new_case() -> None:
     assert not is_same_decision(flag, StoredDecision("flag", uuid.uuid4()))
     assert not is_same_decision(flag, StoredDecision("link", case_id))
     assert is_same_decision(new_case, StoredDecision("new_case", uuid.uuid4()))
+
+
+def _wait_until_blocked_by(engine: Engine, blocker_pid: int, waiter_pids: list[int]) -> None:
+    deadline = time.monotonic() + 10
+    with engine.connect() as conn:
+        while time.monotonic() < deadline:
+            if waiter_pids:
+                blocked = conn.execute(
+                    text("SELECT :blocker = ANY(pg_blocking_pids(:waiter))"),
+                    {"blocker": blocker_pid, "waiter": waiter_pids[0]},
+                ).scalar_one()
+                conn.rollback()
+                if blocked:
+                    return
+            time.sleep(0.02)
+    pytest.fail("the standalone flag never waited for the decision")
+
+
+def _backend_pid(session: Session) -> int:
+    pid: int = session.execute(text("SELECT pg_backend_pid()")).scalar_one()
+    return pid
+
+
+@pytest.mark.db
+def test_standalone_flag_waits_for_concurrent_flag_decision_without_deadlock(
+    migrated_engine: Engine,
+) -> None:
+    """POST /flags locks the email first, so a flag decision on it finishes, then a duplicate."""
+    message_id = f"<lock-{uuid.uuid4()}@x>"
+    with Session(migrated_engine) as setup:
+        item_id = store_inbound(
+            setup,
+            InboundIn.model_validate(
+                {
+                    "source": "folder",
+                    "external_id": message_id,
+                    "message_id": message_id,
+                    "sender": "mike@broker.example",
+                    "received_at": "2026-12-04T13:47:00Z",
+                }
+            ),
+        ).id
+        setup.commit()
+    flag_in = FlagIn(
+        inbound_item_id=item_id, kind="company_mismatch", severity="soft", created_by="human"
+    )
+    results: list[FlagOut] = []
+    waiter_pids: list[int] = []
+    try:
+        with Session(migrated_engine) as deciding:
+            assert deciding.get(InboundItemRecord, item_id, with_for_update=True) is not None
+
+            def standalone() -> None:
+                with Session(migrated_engine) as other:
+                    waiter_pids.append(_backend_pid(other))
+                    results.append(create_flag(other, flag_in))
+                    other.commit()
+
+            thread = threading.Thread(target=standalone)
+            thread.start()
+            _wait_until_blocked_by(migrated_engine, _backend_pid(deciding), waiter_pids)
+            decision = record_decision(
+                deciding,
+                item_id,
+                DecisionIn(
+                    kind="flag",
+                    decided_by="agent",
+                    flag_kind="company_mismatch",
+                    classification="new_application",
+                ),
+            )
+            deciding.commit()
+            thread.join(timeout=10)
+
+        assert [(r.id, r.severity, r.duplicate) for r in results] == [
+            (decision.flag_id, "hard", True)
+        ]
+    finally:
+        with migrated_engine.begin() as conn:
+            conn.execute(delete(CaseFlag).where(CaseFlag.inbound_item_id == item_id))
+            conn.execute(
+                delete(Event).where(Event.payload["inbound_item_id"].astext == str(item_id))
+            )
+            conn.execute(delete(InboundItemRecord).where(InboundItemRecord.id == item_id))

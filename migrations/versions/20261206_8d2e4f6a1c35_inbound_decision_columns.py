@@ -40,6 +40,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Without these columns a decided email looks undecided, and a retried decision would
+    # apply its effects a second time; refuse rather than lose that.
+    decided = op.get_bind().execute(
+        sa.text("SELECT count(*) FROM inbound_items WHERE decision IS NOT NULL")
+    )
+    if decided.scalar_one():
+        raise RuntimeError("inbound_items holds recorded decisions; downgrade would lose them")
     op.drop_constraint(op.f("ck_inbound_items_decision"), "inbound_items", type_="check")
     op.drop_constraint(
         op.f("fk_inbound_items_decision_case_id_cases"), "inbound_items", type_="foreignkey"
