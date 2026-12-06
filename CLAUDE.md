@@ -49,21 +49,22 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 - **The rules live in the API.** Dedup by Message-ID (else by `source + external_id`), the
   References lookup, file dedup by `case_id + sha256`, the open-case check (a closed case
   gives 409). A repeated call never creates anything twice.
-- **The code filter decides only duplicates and noise** (auto-replies by headers such as
+- **The code filter (not built yet) decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
   candidate case.
-- **The agent decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
+- **The agent (not built yet) decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
   a fixed model, only our tools (`list_new_emails`, `get_email`, `find_case`,
   `record_decision`, `flag_for_review`), which are thin wrappers over the API called from
   code. With a candidate case it confirms the company is the same; if not, or below ~0.8
   confidence, it raises a flag and the email stays out of the case. It runs in shadow mode
   until the owner says otherwise; every decision of the filter and the agent goes to `events`.
-- **Export is plain code, no LLM.** An outbox with retries of transient errors (1 / 5 /
+- **Export (not built yet) is plain code, no LLM.** An outbox with retries of transient errors (1 / 5 /
   30 min), idempotent by `case_id` (Drive, HubSpot, Sheets, summary) and by `outbox.id`
   (emails a human approved).
-- **Exam.** The intake cases are evals: each case has `.eml` fixtures and an
-  `expected.json` with the decisions and database changes.
-- **MCP** is a separate thin wrapper over the same API for other clients. The intake agent
+- **Exam.** Each intake case has `.eml` fixtures and an `expected.json` with the decisions
+  and database changes. Today the tests check the format and that fixtures agree with their
+  emails; the exam script that runs cases through the pipeline is not built yet.
+- **MCP** (not built yet) is a separate thin wrapper over the same API for other clients. The intake agent
   does not use it.
 
 Details, tables and data flow: `docs/architecture.md`.
@@ -98,7 +99,9 @@ finished work; a test writer writes the acceptance tests; a lane implements the 
 2. **Branch** off `main`: `feature/<name>` or `fix/<name>` (lowercase, digits, `.`, `_`, `-`).
 3. **Build** the spec, touching only your lane's files. In parallel the test writer writes
    the acceptance tests (see below).
-4. **Check** with `make db && make check` until green, acceptance tests included.
+4. **Check** with `make db && make check` until green. The implementer runs only its own
+   tests; the coordinator runs the acceptance tests on the branch and reports failures as
+   "test N (rule N) fails: expected X, got Y".
 5. **PR** into `main`: Conventional Commits title, every section of
    `.github/pull_request_template.md` filled in, link to the spec.
 6. **Coordinator review:** the PR is compared with the spec point by point, an independent
@@ -189,7 +192,8 @@ the coordinator; do not edit it yourself. New lanes are added to this table when
 - Secrets in the repository, logs or PRs. Secrets live only in `.env` (template
   `.env.example`); `credentials.json` and `token.json` are git-ignored. Do not read `.env`,
   `credentials.json` or `token.json`.
-- Network access in tests, and mocking PostgreSQL.
+- Network access in tests (the only exception is the PostgreSQL connection of `db`-marked
+  tests), and mocking PostgreSQL.
 - History in repository docs (rule zero).
 
 ## Database

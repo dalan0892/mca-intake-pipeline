@@ -94,7 +94,8 @@ Shared files (docs, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`, Docker
 - MCA-specific logic in the core (it goes in `packs/mca/`).
 - Secrets in commits, PR descriptions or logs. `.env`, `credentials.json` and `token.json`
   are git-ignored; only `.env.example` with empty values is committed.
-- Network access in tests; mocking PostgreSQL.
+- Network access in tests (except the PostgreSQL connection of `db`-marked tests); mocking
+  PostgreSQL.
 
 ## Code style
 

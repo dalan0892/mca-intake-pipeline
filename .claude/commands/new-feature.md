@@ -21,7 +21,8 @@ ask for it before writing code.
    MCA-specific logic in the core, no secrets. Write only your own unit tests; the
    acceptance tests come from the isolated test writer, and you do not look for or read
    them. Keep coverage of new code at 90% or more.
-4. **Check.** Run `make check`. Fix every failure and run it again until it passes. Never
+4. **Check.** Run `make db`, then `make check` (without PostgreSQL the database tests are
+   skipped). Fix every failure and run it again until it passes. Never
    skip, delete or weaken a test to make it pass.
 5. **Commit and push.** Small commits with Conventional Commits messages, then
    `git push -u origin feature/<name>`.

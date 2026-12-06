@@ -156,4 +156,6 @@ Alembic migration; a test fails if the two differ.
 Each intake case is a folder in `tests/fixtures/` with its `.eml` files and an
 `expected.json`: the decisions of the filter and the agent and the expected database rows.
 Cases are described by letters (A, B), row counts are compared exactly, fields as a subset.
-The exam script runs the cases through the pipeline, and the evals run in CI.
+Today CI checks that every `expected.json` is valid and agrees with its emails
+(`tests/test_exam_fixtures.py`). The exam script that runs the cases through the pipeline and
+the evals in CI are not built yet; until then a green CI says nothing about the decisions.
