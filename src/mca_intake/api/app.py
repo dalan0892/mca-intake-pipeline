@@ -1,4 +1,4 @@
-"""HTTP API. Stage 1 has only `/health`."""
+"""HTTP API: `/health` and the intake routers."""
 
 import logging
 from typing import Annotated
@@ -8,6 +8,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mca_intake import __version__
+from mca_intake.api.inbound import router as inbound_router
 from mca_intake.db.session import get_engine
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,7 @@ def create_app() -> FastAPI:
             return {"status": "error", "database": "unavailable", "version": __version__}
         return {"status": "ok", "database": "ok", "version": __version__}
 
+    app.include_router(inbound_router)
     return app
 
 

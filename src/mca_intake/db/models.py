@@ -14,6 +14,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Integer,
     MetaData,
     String,
     Text,
@@ -21,7 +22,7 @@ from sqlalchemy import (
     func,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 # Deterministic constraint names, so Alembic can find and drop them later.
@@ -34,6 +35,11 @@ NAMING_CONVENTION = {
 }
 
 CASE_STATUSES = ("new", "in_progress", "complete", "awaiting_client", "needs_review", "closed")
+# Message-IDs and ids derived from them (thread keys, external ids) can be as long as an email
+# header line allows.
+HEADER_LENGTH = 998
+
+
 FLAG_SEVERITIES = ("soft", "hard")
 FLAG_AUTHORS = ("filter", "agent", "human")
 OUTBOX_STATUSES = ("draft", "approved", "sent", "failed", "cancelled")
@@ -69,29 +75,62 @@ class Case(TimestampMixin, Base):
     pack: Mapped[str] = mapped_column(String(50), server_default="mca")
     status: Mapped[str] = mapped_column(String(30), server_default="new", index=True)
     source: Mapped[str] = mapped_column(String(50))
-    thread_key: Mapped[str | None] = mapped_column(String(255), index=True)
+    thread_key: Mapped[str | None] = mapped_column(String(HEADER_LENGTH), index=True)
     sender: Mapped[str | None] = mapped_column(String(320))
     company_name: Mapped[str | None] = mapped_column(String(255))
 
 
 class InboundItemRecord(Base):
-    """A stored `adapters.base.InboundItem`; `(source, external_id)` is the dedup key."""
+    """A stored `adapters.base.InboundItem`.
+
+    An email is a duplicate when its `message_id` is already stored (one email can reach two
+    mailboxes) or, without one, when `(source, external_id)` is. `classification` stays empty
+    until a decision is recorded.
+    """
 
     __tablename__ = "inbound_items"
     __table_args__ = (UniqueConstraint("source", "external_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     source: Mapped[str] = mapped_column(String(50))
-    external_id: Mapped[str] = mapped_column(String(255))
-    thread_key: Mapped[str | None] = mapped_column(String(255), index=True)
+    external_id: Mapped[str] = mapped_column(String(HEADER_LENGTH))
+    message_id: Mapped[str | None] = mapped_column(String(HEADER_LENGTH), unique=True)
+    in_reply_to: Mapped[str | None] = mapped_column(String(HEADER_LENGTH))
+    references: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))
+    thread_key: Mapped[str | None] = mapped_column(String(HEADER_LENGTH), index=True)
     sender: Mapped[str] = mapped_column(String(320))
+    subject: Mapped[str] = mapped_column(Text, server_default="")
     body: Mapped[str] = mapped_column(Text, server_default="")
+    # All top-level headers in order, as [name, value] pairs: the noise filter reads them.
+    headers: Mapped[list[list[str]]] = mapped_column(JSONB, server_default=text("'[]'::jsonb"))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     classification: Mapped[str | None] = mapped_column(String(30))
     case_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("cases.id", ondelete="SET NULL"), index=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class InboundAttachment(Base):
+    """What is known about a file that came with an inbound item; the bytes are not stored here."""
+
+    __tablename__ = "inbound_attachments"
+    __table_args__ = (
+        UniqueConstraint("inbound_item_id", "position"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
+        CheckConstraint("size >= 0", name="size_non_negative"),
+        CheckConstraint("position >= 0", name="position_non_negative"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    inbound_item_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("inbound_items.id", ondelete="CASCADE")
+    )
+    position: Mapped[int] = mapped_column(Integer)
+    filename: Mapped[str] = mapped_column(String(255))
+    content_type: Mapped[str] = mapped_column(String(255))
+    size: Mapped[int] = mapped_column(BigInteger)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
 
 
 class CaseThread(Base):
@@ -111,7 +150,7 @@ class CaseThread(Base):
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"))
     source: Mapped[str] = mapped_column(String(50))
-    thread_key: Mapped[str] = mapped_column(String(255))
+    thread_key: Mapped[str] = mapped_column(String(HEADER_LENGTH))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -225,4 +264,4 @@ class Outbox(TimestampMixin, Base):
     external_id: Mapped[str | None] = mapped_column(String(255))
     # Message-ID header of the sent email: replies and auto-replies point at it in
     # In-Reply-To/References even when they land in another provider thread.
-    message_id_header: Mapped[str | None] = mapped_column(String(998), unique=True)
+    message_id_header: Mapped[str | None] = mapped_column(String(HEADER_LENGTH), unique=True)

@@ -22,7 +22,8 @@ src/mca_intake/
   core/           intake logic: filter, agent tools (empty until stage 3)
   adapters/       base.py: Source protocol, InboundItem, Attachment; adapters go here
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
-  api/app.py      FastAPI app; create_app() for tests
+  api/            app.py (create_app() for tests), deps.py (get_session), inbound.py
+                  (POST /inbound with dedup, GET /inbound/new, GET /inbound/{id})
 packs/mca/, packs/construction/   domain packs (empty until classification/extraction)
 migrations/       Alembic env and versions/
 docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
@@ -148,6 +149,9 @@ Project skills live in `.claude/skills/` (see `.claude/skills/README.md`).
 - CI requires four checks: Lint & type check, Tests (3.11), Tests (3.12), Branch & PR title.
   Tests run against a PostgreSQL 16 service container. CI also builds the Docker image.
   CodeRabbit reviews every PR.
+- Before a merge, wait for the CodeRabbit review and work through every comment: fix what is
+  right, answer the rest on its thread with the reason, and tell D briefly what was fixed and
+  what was not. Merge only after D's "yes".
 - Use `/new-feature <name>` to go from branch to PR.
 - The human-facing version of these rules is `CONTRIBUTING.md`; keep the two in step.
 

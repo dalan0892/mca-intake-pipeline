@@ -19,7 +19,10 @@ design proposal that D discusses and approves before any code is written.
    CI checks the branch name, the PR title, lint, types and tests; CodeRabbit reviews the diff.
 3. The PR title follows [Conventional Commits](https://www.conventionalcommits.org/):
    `feat: add Gmail polling`, `fix(sheets): handle empty rows`.
-4. Merge with **Squash and merge**, so each PR becomes one commit on `main` named after the
+4. Before merging, wait for the CodeRabbit review and work through every comment: fix what is
+   right, and answer the rest on its thread with the reason. Tell D what was fixed and what
+   was not; D gives the final "yes".
+5. Merge with **Squash and merge**, so each PR becomes one commit on `main` named after the
    PR title.
 
 ## Code style
