@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from mca_intake.api.deps import get_session
 from mca_intake.db.models import (
@@ -227,11 +227,29 @@ def load_case_detail(session: Session, case: Case) -> CaseDetail:
     )
     emails = session.scalars(
         select(InboundItemRecord)
+        .options(
+            load_only(
+                InboundItemRecord.sender,
+                InboundItemRecord.subject,
+                InboundItemRecord.received_at,
+                InboundItemRecord.classification,
+            )
+        )
         .where(InboundItemRecord.case_id == case.id)
         .order_by(InboundItemRecord.received_at, InboundItemRecord.id)
     )
     documents = session.scalars(
         select(Document)
+        .options(
+            load_only(
+                Document.inbound_item_id,
+                Document.filename,
+                Document.content_type,
+                Document.sha256,
+                Document.doc_type,
+                Document.created_at,
+            )
+        )
         .where(Document.case_id == case.id)
         .order_by(Document.created_at, Document.id)
     )

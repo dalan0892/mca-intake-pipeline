@@ -350,6 +350,42 @@ class TestCaseDetail:
         assert "storage_uri" not in document
         assert [f["kind"] for f in body["flags"]] == ["hard_one", "soft_one"]
 
+    def test_threads_and_documents_come_oldest_first(
+        self, client: TestClient, session: Session
+    ) -> None:
+        case_id = add_case(session, thread=None)
+        session.add_all(
+            [
+                CaseThread(
+                    case_id=case_id,
+                    source="folder",
+                    thread_key="<new@x>",
+                    created_at=T0 + timedelta(hours=1),
+                ),
+                CaseThread(case_id=case_id, source="folder", thread_key="<old@x>", created_at=T0),
+                Document(
+                    case_id=case_id,
+                    filename="new.pdf",
+                    content_type="application/pdf",
+                    sha256="b" * 64,
+                    created_at=T0 + timedelta(hours=1),
+                ),
+                Document(
+                    case_id=case_id,
+                    filename="old.pdf",
+                    content_type="application/pdf",
+                    sha256="c" * 64,
+                    created_at=T0,
+                ),
+            ]
+        )
+        session.flush()
+
+        body = client.get(f"/cases/{case_id}").json()
+
+        assert [t["thread_key"] for t in body["threads"]] == ["<old@x>", "<new@x>"]
+        assert [d["filename"] for d in body["documents"]] == ["old.pdf", "new.pdf"]
+
     def test_reading_a_case_writes_nothing(self, client: TestClient, session: Session) -> None:
         case_id = add_case(session)
         before = session.execute(select(func.count()).select_from(Event)).scalar_one()
