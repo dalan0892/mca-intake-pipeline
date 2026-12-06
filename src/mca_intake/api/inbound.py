@@ -165,12 +165,16 @@ def _existing_id(session: Session, email: InboundIn) -> uuid.UUID:
 
 
 def list_new(session: Session, limit: int) -> list[InboundItemRecord]:
-    """Emails without a decision, oldest first."""
+    """Emails without a decision: by `received_at`, then by arrival (`created_at`, then id)."""
     return list(
         session.scalars(
             select(InboundItemRecord)
             .where(InboundItemRecord.classification.is_(None))
-            .order_by(InboundItemRecord.received_at, InboundItemRecord.created_at)
+            .order_by(
+                InboundItemRecord.received_at,
+                InboundItemRecord.created_at,
+                InboundItemRecord.id,
+            )
             .limit(limit)
         )
     )

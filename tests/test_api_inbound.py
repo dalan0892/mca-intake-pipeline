@@ -19,7 +19,7 @@ from mca_intake.db.models import Event, InboundAttachment, InboundItemRecord
 
 pytestmark = pytest.mark.db
 
-# Case 2 of test-emails/: Mike's reply with the November statement.
+# The reply of intake case 2 (tests/fixtures/case_02): the broker sends the November statement.
 SUBMISSION_ID = "<CAJ7kd9Xq3vR8nT2wL5pY1mK6hF4sD9gB3cZ7xA0eJ2uN8rQ5M4rT@mail.gmail.com>"
 REQUEST_ID = "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
 REPLY_ID = "<CAJ7kd9Wm4pT9xR1nQ6sL3vB8yH2cF5gK7uD0aE4zN9rM1jX6qS@mail.gmail.com>"
@@ -90,6 +90,16 @@ def test_new_email_is_stored_with_all_fields(client: TestClient, session: Sessio
     assert stored["attachments"] == email()["attachments"]
     assert stored["classification"] is None
     assert stored["case_id"] is None
+
+
+def test_attachments_keep_their_order(client: TestClient) -> None:
+    files = [
+        {"filename": name, "content_type": "application/pdf", "size": size, "sha256": sha * 64}
+        for name, size, sha in [("c.pdf", 3, "c"), ("a.pdf", 1, "a"), ("b.pdf", 2, "b")]
+    ]
+    item_id = client.post("/inbound", json=email(attachments=files)).json()["id"]
+    stored = client.get(f"/inbound/{item_id}").json()
+    assert [a["filename"] for a in stored["attachments"]] == ["c.pdf", "a.pdf", "b.pdf"]
 
 
 def test_new_email_writes_one_received_event(client: TestClient, session: Session) -> None:
@@ -171,6 +181,26 @@ def test_new_list_shows_only_emails_without_a_decision(
     assert "body" not in listed[0]
 
 
+def test_new_list_orders_emails_received_at_the_same_time_by_arrival(
+    client: TestClient, session: Session
+) -> None:
+    same_time = "2026-12-03T09:00:00Z"
+    ids = [
+        client.post(
+            "/inbound", json=email(message_id=f"<{n}@x>", external_id=n, received_at=same_time)
+        ).json()["id"]
+        for n in ("first", "second")
+    ]
+    # One test transaction gives both rows the same now(); set their arrival apart.
+    for offset, item_id in enumerate(reversed(ids)):
+        session.execute(
+            update(InboundItemRecord)
+            .where(InboundItemRecord.id == uuid.UUID(item_id))
+            .values(created_at=func.now() + func.make_interval(0, 0, 0, 0, 0, 0, offset))
+        )
+    assert [row["id"] for row in client.get("/inbound/new").json()] == list(reversed(ids))
+
+
 def test_unknown_email_is_404(client: TestClient) -> None:
     assert client.get(f"/inbound/{uuid.uuid4()}").status_code == 404
 
@@ -190,6 +220,19 @@ def test_email_id_must_be_a_uuid(client: TestClient) -> None:
         pytest.param({"external_id": ""}, id="empty-external-id"),
         pytest.param({"sender": "a" * 321}, id="sender-too-long"),
         pytest.param({"unexpected": 1}, id="unknown-field"),
+        pytest.param({"subject": "s" * 10_001}, id="subject-too-long"),
+        pytest.param({"external_id": "e" * 999}, id="external-id-too-long"),
+        pytest.param({"references": [f"<r{n}@x>" for n in range(501)]}, id="too-many-references"),
+        pytest.param({"headers": [["X-N", "v"]] * 1001}, id="too-many-headers"),
+        pytest.param({"attachments": [email()["attachments"][0]] * 201}, id="too-many-attachments"),
+        pytest.param(
+            {"attachments": [{**email()["attachments"][0], "filename": "f" * 256}]},
+            id="filename-too-long",
+        ),
+        pytest.param(
+            {"attachments": [{**email()["attachments"][0], "filename": ""}]},
+            id="empty-filename",
+        ),
         pytest.param(
             {
                 "attachments": [
@@ -232,18 +275,44 @@ def test_email_without_required_field_is_rejected(client: TestClient, field: str
     assert client.post("/inbound", json=body).status_code == 422
 
 
-def test_concurrent_posts_of_one_email_store_it_once(migrated_engine: Engine) -> None:
+def _received_events(engine: Engine, item_id: uuid.UUID) -> int:
+    with Session(engine) as check:
+        return check.execute(
+            select(func.count())
+            .select_from(Event)
+            .where(
+                Event.type == "inbound_received",
+                Event.payload["inbound_item_id"].astext == str(item_id),
+            )
+        ).scalar_one()
+
+
+@pytest.mark.parametrize(
+    "second_source",
+    [
+        pytest.param("folder", id="same-mailbox"),
+        pytest.param("gmail-2", id="second-mailbox-case-18"),
+    ],
+)
+def test_concurrent_posts_of_one_email_store_it_once(
+    migrated_engine: Engine, second_source: str
+) -> None:
     """The second insert waits for the first to commit, then sees a duplicate."""
     message_id = f"<race-{uuid.uuid4()}@x>"
-    data = InboundIn.model_validate(email(message_id=message_id, external_id=message_id))
+    first_data = InboundIn.model_validate(
+        email(source="folder", message_id=message_id, external_id=message_id)
+    )
+    second_data = InboundIn.model_validate(
+        email(source=second_source, message_id=message_id, external_id=f"other-{message_id}")
+    )
     results: list[StoreResult] = []
     try:
         with Session(migrated_engine) as first:
-            first_result = store_inbound(first, data)
+            first_result = store_inbound(first, first_data)
 
             def second() -> None:
                 with Session(migrated_engine) as other:
-                    results.append(store_inbound(other, data))
+                    results.append(store_inbound(other, second_data))
                     other.commit()
 
             thread = threading.Thread(target=second)
@@ -252,8 +321,7 @@ def test_concurrent_posts_of_one_email_store_it_once(migrated_engine: Engine) ->
             first.commit()
             thread.join(timeout=10)
 
-        assert results[0].duplicate is True
-        assert results[0].id == first_result.id
+        assert results == [StoreResult(id=first_result.id, duplicate=True)]
         with Session(migrated_engine) as check:
             stored = check.scalar(
                 select(func.count())
@@ -261,6 +329,7 @@ def test_concurrent_posts_of_one_email_store_it_once(migrated_engine: Engine) ->
                 .where(InboundItemRecord.message_id == message_id)
             )
         assert stored == 1
+        assert _received_events(migrated_engine, first_result.id) == 1
     finally:
         with migrated_engine.begin() as conn:
             rows = select(InboundItemRecord.id).where(InboundItemRecord.message_id == message_id)
