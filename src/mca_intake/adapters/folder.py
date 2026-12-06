@@ -22,7 +22,7 @@ _MESSAGE_ID = re.compile(r"<[^<>]+>")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _NEWLINES = re.compile(r"\r\n?")
 _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
-_HTML_SKIPPED = {"script", "style", "head"}
+_HTML_SKIPPED = {"script", "style"}
 
 
 class MalformedEmailError(IntakeError):
@@ -169,20 +169,33 @@ class _TextExtractor(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.chunks: list[str] = []
         self._skipping = 0
+        self._in_head = False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in _HTML_SKIPPED:
             self._skipping += 1
+        elif tag == "head":
+            self._in_head = True
+        elif tag == "body":
+            self._in_head = False  # </head> may be omitted
         elif tag in _HTML_BREAKS:
-            self.chunks.append("\n")
+            self._line_break()
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HTML_SKIPPED and self._skipping:
             self._skipping -= 1
+        elif tag == "head":
+            self._in_head = False
+        elif tag in _HTML_BREAKS:
+            self._line_break()
 
     def handle_data(self, data: str) -> None:
-        if not self._skipping:
+        if not self._skipping and not self._in_head:
             self.chunks.append(data)
+
+    def _line_break(self) -> None:
+        if self.chunks and not self.chunks[-1].endswith("\n"):
+            self.chunks.append("\n")
 
 
 def _html_to_text(html: str) -> str:

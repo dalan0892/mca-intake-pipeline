@@ -329,6 +329,24 @@ def test_related_root_follows_start_parameter(folder: Path, write_eml: WriteEml)
     assert read_one(folder).body == "resource text"
 
 
+def html_email(html: str) -> EmailMessage:
+    message = make_email()
+    message.set_content(html, subtype="html")
+    return message
+
+
+def test_html_body_survives_omitted_head_end_tag(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", html_email("<html><head><title>T</title><body>Need 50000</body></html>"))
+
+    assert read_one(folder).body == "Need 50000"
+
+
+def test_html_block_end_tag_separates_values(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", html_email("<p>100</p>200"))
+
+    assert read_one(folder).body == "100\n200"
+
+
 def test_body_is_empty_without_text_parts(folder: Path, write_eml: WriteEml) -> None:
     message = make_email()
     message.set_content(PDF, maintype="application", subtype="pdf")
