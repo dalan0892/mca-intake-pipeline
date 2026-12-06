@@ -9,6 +9,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mca_intake import __version__
+from mca_intake.api.cases import router as cases_router
 from mca_intake.api.inbound import router as inbound_router
 from mca_intake.db.session import get_engine
 
@@ -49,6 +50,7 @@ def create_app() -> FastAPI:
         )
 
     app.include_router(inbound_router)
+    app.include_router(cases_router)
     return app
 
 

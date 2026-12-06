@@ -4,18 +4,14 @@ import logging
 import threading
 import time
 import uuid
-from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, Engine, delete, func, select, text, update
+from sqlalchemy import Engine, delete, func, select, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from mca_intake.api.app import create_app
-from mca_intake.api.deps import get_session
 from mca_intake.api.inbound import InboundIn, StoreResult, store_inbound
 from mca_intake.db.models import Event, InboundAttachment, InboundItemRecord
 
@@ -53,21 +49,6 @@ def email(**overrides: Any) -> dict[str, Any]:
     }
     body.update(overrides)
     return body
-
-
-@pytest.fixture
-def session(db_conn: Connection) -> Iterator[Session]:
-    """A session inside the test's transaction: its commits only release a savepoint."""
-    with Session(bind=db_conn, join_transaction_mode="create_savepoint") as s:
-        yield s
-
-
-@pytest.fixture
-def client(session: Session) -> Iterator[TestClient]:
-    app: FastAPI = create_app()
-    app.dependency_overrides[get_session] = lambda: session
-    yield TestClient(app)
-    app.dependency_overrides.clear()
 
 
 def count(session: Session, model: type[Any]) -> int:
