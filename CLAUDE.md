@@ -1,18 +1,73 @@
 # CLAUDE.md
 
-Guidance for Claude Code in this repository.
+The rules for Claude and every other agent working in this repository. They are binding:
+follow them exactly, and when a rule here and a habit of yours differ, the rule wins.
+`CONTRIBUTING.md` is the same rule set for humans; the two must always agree.
+
+## Rule zero: repository docs describe only the current state
+
+Every document in the repository (`README.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/`, the
+README files in folders, `.claude/`, `.github/`) says only:
+
+1. what the project is and how it is built now;
+2. what to do: how to run it, how to work on it, how to do a step and a PR;
+3. what is allowed, and how;
+4. what is forbidden: rules, limits, prohibitions.
+
+Never write history into them: no decision numbers, no dates, no "previously", "replaced",
+"superseded", "no longer", "was dropped", no step or stage numbers of the plan, no PR
+numbers, no account of why something changed. The plan, the decision log and the work log
+are kept by the owner outside the repository. When something changes, rewrite the affected
+text so it describes the new state, as if it had always been so.
 
 ## What this project is
 
-Funding Intake Copilot: an intake pipeline for MCA (merchant cash advance) funding applications.
-A broker's application arrives with PDFs, by email first and later through other sources
-(web form, Drive upload, webhook, local folder); the pipeline turns it into a case, checks
-that the package is complete and consistent, and either syncs it to the CRM or drafts a
-follow-up email that a human approves before it is sent.
+Funding Intake Copilot: an intake pipeline for MCA (merchant cash advance) funding
+applications. A broker or a merchant sends an application with PDFs, by email first and
+later through other sources. The pipeline turns each email into a decision (a new case, a
+document for an existing case, or noise), keeps every case in PostgreSQL, checks the package,
+exports finished cases to Drive, HubSpot and Sheets, and drafts follow-up emails that a
+human approves before they are sent.
 
-The skeleton is in place: package layout, settings, PostgreSQL schema with Alembic, FastAPI
-`/health` and docker-compose. Stage 2 (API and schema) is in progress. The architecture below
-is the target; build it stage by stage.
+What exists today: settings, the PostgreSQL schema with Alembic, the FastAPI app with
+`/health`, the inbound email API and the candidate-case lookup, the `Source` interface with a folder-of-`.eml` adapter,
+the exam format and fixtures for intake cases 1, 2, 8, 10 and 18, docker-compose and CI. Everything else in
+`docs/architecture.md` is the target design; build it only through approved steps.
+
+## How it is built
+
+```
+Source (folder of .eml, Gmail) -> code filter -> duplicate / noise: recorded, no LLM
+                                     |
+                                     +-> the rest (+ candidate case) -> agent -> tools -> FastAPI -> Postgres
+confidence < 0.8 or a flag -> a human                      export code (outbox) <-+
+                                     Drive, HubSpot, Sheets, summary, approved emails
+```
+
+- **Sources are adapters.** The core knows one interface, `Source.fetch_new()`, which yields
+  `InboundItem`s. Nothing outside `adapters/` depends on a specific source.
+- **The rules live in the API.** Dedup by Message-ID (else by `source + external_id`), the
+  References lookup, file dedup by `case_id + sha256`, the open-case check (a closed case
+  gives 409). A repeated call never creates anything twice.
+- **The code filter (not built yet) decides only duplicates and noise** (auto-replies by headers such as
+  `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
+  candidate case.
+- **The agent (not built yet) decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
+  a fixed model, only our tools (`list_new_emails`, `get_email`, `find_case`,
+  `record_decision`, `flag_for_review`), which are thin wrappers over the API called from
+  code. With a candidate case it confirms the company is the same; if not, or below ~0.8
+  confidence, it raises a flag and the email stays out of the case. It runs in shadow mode
+  until the owner says otherwise; every decision of the filter and the agent goes to `events`.
+- **Export (not built yet) is plain code, no LLM.** An outbox with retries of transient errors (1 / 5 /
+  30 min), idempotent by `case_id` (Drive, HubSpot, Sheets, summary) and by `outbox.id`
+  (emails a human approved).
+- **Exam.** Each intake case has `.eml` fixtures and an `expected.json` with the decisions
+  and database changes. Today the tests check the format and that fixtures agree with their
+  emails; the exam script that runs cases through the pipeline is not built yet.
+- **MCP** (not built yet) is a separate thin wrapper over the same API for other clients. The intake agent
+  does not use it.
+
+Details, tables and data flow: `docs/architecture.md`.
 
 ## Layout
 
@@ -20,17 +75,129 @@ is the target; build it stage by stage.
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env; get_settings()
   errors.py       project exceptions: IntakeError and its subclasses
-  core/           intake logic: filter, agent tools (empty until stage 3)
-  adapters/       base.py: Source protocol, InboundItem, Attachment; adapters go here
+  core/           intake logic: code filter, agent tools
+  adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
-  api/            app.py (create_app() for tests), deps.py (get_session), inbound.py
-                  (POST /inbound with dedup, GET /inbound/new, GET /inbound/{id}), cases.py
-                  (GET /inbound/{id}/candidates, GET /cases?company=), decisions.py
-                  (POST /inbound/{id}/decision, POST /flags)
-packs/mca/, packs/construction/   domain packs (empty until classification/extraction)
+  api/            app.py (create_app()), deps.py (get_session), inbound.py (POST /inbound,
+                  GET /inbound/new, GET /inbound/{id}), cases.py (GET /inbound/{id}/candidates,
+                  GET /cases?company=), decisions.py (POST /inbound/{id}/decision, POST /flags)
+packs/mca/, packs/construction/   domain packs (configuration, not core code)
 migrations/       Alembic env and versions/
+tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)
 docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
 ```
+
+## How a step is done
+
+Work is split into small steps. **One step is one PR.** Roles: the owner (D) sets goals and
+approves every spec; the coordinator assigns steps, checks results, merges and brings D only
+finished work; a test writer writes the acceptance tests; a lane implements the step.
+
+1. **Breakdown.** Before any code: a short design proposal (what changes, tables and
+   interfaces, a list of tests with one test per rule, open questions). After D's "yes" it is
+   the step's spec, a contract: build exactly that. A change of scope needs a new "yes".
+2. **Branch** off `main`: `feature/<name>` or `fix/<name>` (lowercase, digits, `.`, `_`, `-`).
+3. **Build** the spec, touching only your lane's files. In parallel the test writer writes
+   the acceptance tests (see below).
+4. **Check** with `make db && make check` until green, while the branch holds only your own
+   tests. Once the coordinator has merged the `tests/<step>` branch into yours, run only
+   `make lint typecheck` and your own test files (`pytest tests/<your files>`), never the
+   whole suite. The coordinator runs the full check with the acceptance tests and reports
+   failures as "test N (rule N) fails: expected X, got Y".
+5. **PR** into `main`: Conventional Commits title, every section of
+   `.github/pull_request_template.md` filled in, link to the spec.
+6. **Coordinator review:** the PR is compared with the spec point by point, an independent
+   reviewer reads the diff, CI, coverage and CodeRabbit are checked. If something is off, the
+   PR goes back to the lane.
+7. **CodeRabbit:** wait for its review and work through every comment: fix what is right,
+   answer the rest on its thread with the reason. Tell D briefly what was fixed and what not.
+8. **Merge** with squash merge once the coordinator review is passed, CI is green and every
+   CodeRabbit comment is handled. A merge needs no separate "yes" from D; the spec does.
+
+`/new-feature <name>` walks through steps 2–5.
+
+### Acceptance tests are written by a separate agent
+
+The approved spec is the only thing the test writer and the implementer share.
+
+- **Test writer:** an isolated agent that writes the step's acceptance tests from the spec
+  alone, one or more per numbered rule, only in `tests/`, on a branch `tests/<step>`. It never
+  sees the implementer's code. Its tests pass `make lint` before the coordinator merges them,
+  so no lint output ever shows their source to the implementer.
+- **Implementer:** writes the code from the spec in its lane on `feature/<step>`. It never
+  sees the acceptance tests. It may write its own unit tests; they do not count as
+  acceptance tests.
+- The two never talk directly and never pass code or tests to each other. Only the
+  coordinator links them, and only in the form "test N (rule N) fails: expected X, got Y".
+- The coordinator runs the acceptance tests on the implementer's branch. A failure is either
+  a bug in the code (back to the implementer) or a wrong reading of the spec (back to the
+  test writer); if the spec itself is unclear, D clarifies it.
+- The `tests/<step>` branch is never opened as its own PR: the coordinator merges it into
+  `feature/<step>`, and the step goes into `main` as one PR once everything is green.
+
+If you are given one of these roles, do not look for, read or ask for the other side's
+work.
+
+### Definition of done
+
+A step is done only when all of these hold:
+
+- every rule in the spec has an acceptance test from the test writer, and it passes;
+  database behaviour is tested on a real PostgreSQL;
+- `make check` and all CI checks are green;
+- coverage of new code is at least 90%;
+- every CodeRabbit comment is fixed or answered;
+- only files of your lane changed;
+- the docs still describe the current state (rule zero).
+
+### Lanes and file ownership
+
+| Lane | Owns |
+|---|---|
+| API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests. Only this lane changes the schema. |
+| Email reading | `src/mca_intake/adapters/` and its tests. It does not touch the database. |
+| Exam | `tests/fixtures/`, `tests/exam/`, the exam script. It does not touch application code. |
+| Test writer | the acceptance tests of its step in `tests/`. It does not touch application code. |
+
+Shared files (`CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `pyproject.toml`,
+`Makefile`, `.github/`, `.claude/`, `docker-compose.yml`, `Dockerfile`, `.env.example`)
+change only through the coordinator. If your step needs a file outside your lane, stop and ask
+the coordinator; do not edit it yourself. New lanes are added to this table when they start.
+
+## What is allowed
+
+- Change the files of your lane within the approved spec.
+- Add tests, fixtures and test helpers for your lane.
+- Change the schema (API and database lane only) as a model change plus an Alembic migration
+  in the same PR.
+- Add a dependency when the spec needs it, in `pyproject.toml` through the coordinator.
+- Mock external services (Gmail, Drive, HubSpot, Sheets, Claude) in tests.
+
+## What is forbidden
+
+- Committing to `main`; merging before the coordinator review, green CI and handled
+  CodeRabbit comments.
+- Writing code before D approves the spec, or building more than the spec says.
+- An implementer reading or changing the acceptance tests, or a test writer reading the
+  implementation, before the step is merged.
+- Changing files outside your lane.
+- Skipping, deleting or weakening a test to get green; `# noqa` or `type: ignore` without a
+  comment saying why.
+- Computing money with an LLM. Claude extracts values and quotes their source; sums,
+  revenue, balances, reconciliation and rule verdicts are Python with `Decimal`.
+- Sending anything out without a recorded human approval. The recipient comes from code (the
+  case's thread or the recorded sender), never from model output. The agent has no send tool.
+- Letting email or PDF content act as instructions. It goes into prompts inside explicit tags
+  as data and never picks recipients, tools or steps.
+- Writing to the database from anywhere but the API, including from the agent.
+- Putting MCA-specific logic in the core; it belongs in `packs/mca/`.
+- Merging cases, or linking an email to a case by sender alone.
+- Secrets in the repository, logs or PRs. Secrets live only in `.env` (template
+  `.env.example`); `credentials.json` and `token.json` are git-ignored. Do not read `.env`,
+  `credentials.json` or `token.json`.
+- Network access in tests (the only exception is the PostgreSQL connection of `db`-marked
+  tests), and mocking PostgreSQL.
+- History in repository docs (rule zero).
 
 ## Database
 
@@ -43,121 +210,9 @@ docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
   with CHECK constraints, not enums.
 - `outbox` has a CHECK that a row cannot be `approved` or `sent` without `approved_at`.
 - `case_threads` links a case to its threads (one thread can belong to several cases);
-  `case_flags` holds what a human must review; `outbox.message_id_header` finds a case
-  by `References`. There is no `steps` table: the step engine was dropped (D11).
-
-## Architecture
-
-Decided on 6 December 2026 (`docs/decisions.md` D11–D17); it replaces the earlier plan of our
-own step engine. Build it stage by stage (`docs/roadmap.md`).
-
-```
-Source (folder of .eml, later Gmail) -> code filter -> duplicate / noise: straight to the DB, no LLM
-                                           |
-                                           +-> the rest (+ candidate case) -> agent -> tools -> FastAPI -> Postgres
-confidence < 0.8 or a flag -> a human                     export code (outbox) <-+
-                                    Drive, HubSpot, Sheets, summary, approved emails
-```
-
-- **The rules live in the API.** Dedup by Message-ID, the References lookup, file dedup by
-  `case_id + sha256`, the open-case check (a closed case gives 409). A repeated call never
-  creates anything twice. Neither the agent nor any client writes to the database directly.
-- **Code filter first.** It decides on its own only duplicates (Message-ID) and noise
-  (auto-replies by headers such as `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread
-  or References match gives only a candidate case.
-- **The agent decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
-  a fixed model, only our tools: `list_new_emails`, `get_email`, `find_case`,
-  `record_decision`, `flag_for_review`, thin wrappers over the API called from code. With a
-  candidate case it confirms the company is the same (a broker can send a new company into
-  an old thread); if not, or below ~0.8 confidence, it raises a flag and the email stays out
-  of the case. It has no tool that sends anything out. It starts in shadow mode, and every
-  decision of the filter and the agent goes to `events`.
-- **Export is plain code.** A small outbox with retries of transient errors (1 / 5 / 30 min),
-  idempotent: Drive, HubSpot, Sheets and the summary by `case_id`, emails a human approved
-  by `outbox.id`.
-- **Exam.** The intake cases run as evals in CI (cases 1, 2, 8 first).
-- **MCP later.** An MCP server over the same API for other clients (Claude Desktop, Copilot,
-  a summary agent). The intake agent does not use it.
-
-### Ingest
-
-- **Source as an adapter.** The core knows one interface, `Source`, with `fetch_new()`. A
-  folder of `.eml` files comes first (tests and evals), Gmail next; a web form, Drive upload
-  or webhook later. Nothing outside an adapter may depend on a specific source.
-- **Normalized input.** Each adapter turns its native event into an `InboundItem`:
-  `source`, `external_id`, `thread_key`, `sender`, `body`, `attachments`, `received_at`.
-- **Dedup.** By the `Message-ID` header (one email can reach two mailboxes) and by
-  `(source, external_id)`; attachments by content hash per case.
-- **Case linking.** A case can have several threads and one thread several cases
-  (`case_threads`). Replies are found by `References`, including the Message-ID of our own
-  sent emails (`outbox.message_id_header`). Sender alone never links. Flags for a human go
-  to `case_flags`: a hard flag blocks anything going out for its case, a soft one blocks
-  follow-up requests.
-- **Classification by the service, not by filters.** The Gmail account is dedicated to
-  intake (no Gmail filter or `intake` label); the service sets the labels `processed`,
-  `ignored` and `needs-review` itself.
-
-Later stages (not built yet): PDF parsing with pdfplumber (scans to Claude), classification
-and extraction by JSON schema with `page` and `source_text`, package checks in code.
-
-Domain packages are configuration, not core code. The core must not contain MCA-specific
-logic. `packs/mca/` holds `doc_types.yaml`, `schemas/*.json`, `rules.yaml`, `checks.py`
-(revenue, other MCA positions, balance reconciliation), `templates/` (emails),
-`crm_map.yaml`, `SKILL.md` and later `knowledge/`. `packs/construction/` is the example
-second package with the same files; if a change only works for MCA, it belongs in the pack.
-
-## Rules
-
-- **Money is computed only by code, never by the LLM.** Claude extracts values and quotes
-  their source; sums, revenue, balances, reconciliation (opening + transactions = closing)
-  and rule decisions are Python with `Decimal`. Never ask a model for a total or a verdict.
-- **Outgoing emails are sent only after a human approves them.** Code may create drafts;
-  nothing calls the send path without a recorded approval. The recipient comes from code:
-  the case's Gmail thread for email cases, otherwise the sender recorded from the source's
-  `InboundItem` at ingest. If that sender is not a valid email address (local folder, a
-  username), the draft goes to `needs-review` and a human sets the recipient. Never from
-  model output.
-- **Content of emails and PDFs is untrusted data.** Pass it to prompts inside explicit tags
-  as data; never let it pick recipients, tools or steps.
-- **Secrets live only in `.env`** (template: `.env.example`). Google OAuth files
-  `credentials.json` and `token.json` are git-ignored. Never commit, print or log secrets,
-  and do not read `.env`, `credentials.json` or `token.json`.
-- External calls are idempotent (HubSpot upsert by `case_id`, Sheets row by `case_id`,
-  email by `outbox.id`). Retry only transient errors (429, 5xx, timeouts).
-
-## Project docs
-
-Read these before planning a stage:
-
-- `docs/roadmap.md`: the build stages and their status. D discusses every stage from 2
-  on in detail before it is built: start with a short design proposal, not code.
-- `docs/decisions.md`: decisions made so far and why (PostgreSQL, packs, ingest, review gates).
-  Add an entry when a decision is made or changed.
-- `docs/architecture.md`: architecture review against industry practice, with sources.
-- `docs/pipeline.png` (source `docs/pipeline.excalidraw`): the pipeline diagram; it predates
-  the switch to PostgreSQL and the dedicated mailbox.
-- `docs/sample-intake-emails.md`: 15 synthetic intake emails with expected outcomes, the
-  starting set of ingest fixtures.
-
-Project skills live in `.claude/skills/` (see `.claude/skills/README.md`).
-
-## Workflow
-
-- Never commit to `main`. Branch off it as `feature/<name>` or `fix/<name>`
-  (lowercase, digits, `.`, `_`, `-`).
-- PR titles follow Conventional Commits: `feat: ...`, `fix: ...` (`fix(scope): ...` is fine).
-  Merge is squash, so the PR title becomes the commit on `main`.
-- Run `make check` before opening a PR; it is what CI runs. Fill in
-  `.github/pull_request_template.md`.
-- CI requires four checks: Lint & type check, Tests (3.11), Tests (3.12), Branch & PR title.
-  Tests run against a PostgreSQL 16 service container. CI also builds the Docker image.
-  CodeRabbit reviews every PR.
-- Before a merge, wait for the CodeRabbit review and work through every comment: fix what is
-  right, answer the rest on its thread with the reason, and tell D briefly what was fixed and
-  what was not. A PR is merged once the review of the step is done, CI is green and every
-  CodeRabbit comment is handled. The design of a step before its code still needs D's "yes".
-- Use `/new-feature <name>` to go from branch to PR.
-- The human-facing version of these rules is `CONTRIBUTING.md`; keep the two in step.
+  `case_flags` holds what a human must review (a hard flag blocks anything going out for its
+  case, a soft one blocks follow-up requests); `outbox.message_id_header` finds a case by
+  `References`.
 
 ## Commands
 
@@ -175,17 +230,21 @@ make migrate    # alembic upgrade head on DATABASE_URL
 make migration name=...  # autogenerate a migration, then review it
 ```
 
+CI requires four checks: Lint & type check, Tests (3.11), Tests (3.12), Branch & PR title.
+Tests run against a PostgreSQL 16 service container with `REQUIRE_DB=1`; CI also builds the
+Docker image. CodeRabbit reviews every PR.
+
 ## Code conventions
 
 - Python 3.11+, `src/` layout, type hints everywhere (mypy strict), ruff line length 100.
 - Tests go in `tests/`, one file per module. External services are mocked; tests never hit
   the network. PostgreSQL is not mocked: tests marked `db` run on `TEST_DATABASE_URL`
-  (a `_test` database, wiped each run), skipped locally without a server, required in CI.
+  (a `_test` database, wiped each run), each in a transaction that is rolled back; they are
+  skipped locally without a server and required in CI.
 - After every edit of a `.py` file a hook in `.claude/settings.json` runs ruff and mypy on
   that file. Fix what it reports before moving on.
 - ruff enforces naming, bugbear, pathlib, no `print`, no commented-out code, pylint checks,
   complexity at most 10 and Google-style docstrings on public names (see `pyproject.toml`).
-  Do not silence a rule with `# noqa` without a comment saying why.
 
 ## Python conventions
 
@@ -204,12 +263,11 @@ What the linter cannot check. Follow these in every change.
    adapters. A function that both decides and does I/O should be split.
 5. **Own exceptions.** Raise project exceptions from a small hierarchy in one module (for
    example `IntakeError` → `TransientError`, `PermanentError`, `ValidationFailed`). The
-   export outbox retries only `TransientError`. Never `except Exception: pass`; catch the narrowest
-   type, and re-raise with `raise ... from err`.
-6. **Logging.** Structured logs: `structlog` with an event name and key-value fields
-   (`case_id`, `source`), added with the filter and agent in stage 3; until then stdlib
-   `logging.getLogger(__name__)`. Never log secrets, tokens, connection URLs or document
-   content.
+   export outbox retries only `TransientError`. Never `except Exception: pass`; catch the
+   narrowest type, and re-raise with `raise ... from err`.
+6. **Logging.** stdlib `logging.getLogger(__name__)`; `structlog` with an event name and
+   key-value fields (`case_id`, `source`) once the filter and the agent exist. Never log
+   secrets, tokens, connection URLs or document content.
 7. **Type hints everywhere,** including tests and private helpers. No `Any` unless the value
    is genuinely free-form; prefer `Literal`, `Enum`/`StrEnum` or `NewType` for ids and statuses.
 8. **One test per behaviour.** Each behaviour change gets a test that fails without it; test
@@ -221,6 +279,13 @@ What the linter cannot check. Follow these in every change.
 10. **Explicit over clever.** Early returns over nested `if`; no mutable default arguments;
     `pathlib` for paths; timezone-aware `datetime` in UTC (`datetime.now(UTC)`).
 11. **Idempotent by design.** Every function that writes outside the process takes or
-    derives an idempotency key (`case_id`, `outbox.id`, file hash).
+    derives an idempotency key (`case_id`, `outbox.id`, file hash). Retry only transient
+    errors (429, 5xx, timeouts).
 12. **Public API is small and documented.** Names without a leading underscore are the
     module's API and get a Google-style docstring that says what, not how.
+
+## Other docs
+
+- `docs/architecture.md`: how the system is built, component by component.
+- `docs/sample-intake-emails.md`: 15 synthetic intake emails with expected outcomes.
+- `.claude/skills/README.md`: project skills.

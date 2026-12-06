@@ -11,7 +11,8 @@
     "case_threads": {"added": []},
     "documents": {"added": []},
     "case_flags": {"added": []},
-    "events": {"added": []}
+    "events": {"added": []},
+    "outbox": {"added": []}
   },
   "traps": [
     "The copy reached another mailbox (underwriting@, Bcc): in Gmail it has another message id, but its Message-ID is the submission's from case 1.",

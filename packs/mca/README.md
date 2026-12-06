@@ -1,3 +1,3 @@
 # packs/mca
 
-Empty until the classification and extraction stages. See [../README.md](../README.md) for the layout.
+Empty for now: the pack files are added by the classification and extraction code that uses them. See [../README.md](../README.md) for the layout.

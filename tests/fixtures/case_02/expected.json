@@ -51,7 +51,8 @@
         {"type": "inbound_received", "case": null},
         {"type": "case_linked", "case": "A"}
       ]
-    }
+    },
+    "outbox": {"added": []}
   },
   "traps": [
     "The body quotes the whole submission ('New deal for review...'): it is a reply, not a new application, and no new case is created."

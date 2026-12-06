@@ -1,6 +1,7 @@
 """case threads, case flags, outbox message id, sha256 check; drop steps
 
-The step engine was dropped (the agent works through the API), so `steps` goes too.
+Adds case_threads, case_flags, outbox.message_id_header and the documents.sha256 format
+check; removes the steps table.
 
 Revision ID: 0703b83ab214
 Revises: c205ad1cf969

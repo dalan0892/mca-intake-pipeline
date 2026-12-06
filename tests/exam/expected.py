@@ -2,14 +2,15 @@
 
 One file per case folder in `tests/fixtures/case_NN/`. It says what has to be true before the
 case runs (`given`), which emails go in (`input`), who decides and what (`decision`), and which
-rows appear in each of the six intake tables (`db`). `tests/test_exam_fixtures.py` checks that
+rows appear in each of the seven intake tables (`db`). `tests/test_exam_fixtures.py` checks that
 every file is valid and agrees with its emails.
 
 Rules of the format:
 - Cases are named by letters (`A`, `B`), never by uuid: the runner maps a letter to the id it
   gets from the API. A letter is declared by the case that creates it (`db.cases.added`) or by
   a case in `given.after`.
-- `db` lists all six tables, always. The number of added rows is compared exactly; a row is
+- `db` lists all seven tables, always (`outbox` too: an empty one means nothing was
+  prepared to go out). The number of added rows is compared exactly; a row is
   compared only on the fields it names.
 - For the agent, `kind`, `case`, `company` (case and spacing ignored) and
   `confidence >= min_confidence` are checked; its free-text reason is not. A `flag` is the
@@ -217,8 +218,26 @@ class Events(Strict):
     added: list[EventRow]
 
 
+class OutboxRow(Strict):
+    """A new row expected in `outbox`: an email of ours prepared for a case."""
+
+    case: CaseLetter
+    status: str
+
+    @model_validator(mode="after")
+    def _known_status(self) -> "OutboxRow":
+        _check_in(self.status, OUTBOX_STATUSES, "outbox status")
+        return self
+
+
+class Outbox(Strict):
+    """Rows added to `outbox`; empty means nothing was prepared to go out."""
+
+    added: list[OutboxRow]
+
+
 class Db(Strict):
-    """Expected changes in all six intake tables; none may be left out."""
+    """Expected changes in all seven intake tables; none may be left out."""
 
     inbound_items: InboundItems
     cases: Cases
@@ -226,9 +245,10 @@ class Db(Strict):
     documents: Documents
     case_flags: CaseFlags
     events: Events
+    outbox: Outbox
 
     def changes(self) -> int:
-        """How many rows are added or changed across all six tables."""
+        """How many rows are added or changed across all seven tables."""
         return (
             len(self.inbound_items.added)
             + len(self.cases.added)
@@ -237,6 +257,7 @@ class Db(Strict):
             + len(self.documents.added)
             + len(self.case_flags.added)
             + len(self.events.added)
+            + len(self.outbox.added)
         )
 
     def letters(self) -> set[str]:
@@ -245,6 +266,7 @@ class Db(Strict):
         found |= {r.case for r in self.cases.added} | {r.case for r in self.cases.changed}
         found |= {r.case for r in self.case_threads.added} | {r.case for r in self.documents.added}
         found |= {r.case for r in self.case_flags.added} | {r.case for r in self.events.added}
+        found |= {r.case for r in self.outbox.added}
         return {letter for letter in found if letter is not None}
 
 
