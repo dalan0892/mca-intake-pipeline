@@ -20,6 +20,9 @@ Outcome = Literal["duplicate", "noise", "agent"]
 _AUTO_REPLY_ANY_VALUE = {"x-autoreply", "x-autorespond"}
 _BULK_ANY_VALUE = {"list-id", "list-unsubscribe"}
 _BULK_PRECEDENCE = {"bulk", "junk", "list"}
+REASON_LIMIT = 2000
+"""The longest reason the Intake API accepts for a decision."""
+_ELLIPSIS = "…"
 _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
 
 
@@ -66,7 +69,8 @@ def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
 
     Noise is an auto-reply, or a mailing when no case is a candidate, judged by headers only.
     An email with attachments or a delivery report is never noise. The reason lists every
-    auto-reply and mailing header as `Name: value`, in header order, joined by `; `.
+    auto-reply and mailing header as `Name: value`, in header order, joined by `; `, cut to
+    `REASON_LIMIT` characters with a trailing `…` when longer.
     """
     if item.attachments or any(_is_delivery_report(n, v) for n, v in item.headers):
         return None
@@ -74,7 +78,10 @@ def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
     signals = {signal for signal, _ in found if signal is not None}
     if "auto_reply" not in signals and (has_candidate or "bulk" not in signals):
         return None
-    return "; ".join(label for signal, label in found if signal is not None)
+    reason = "; ".join(label for signal, label in found if signal is not None)
+    if len(reason) <= REASON_LIMIT:
+        return reason
+    return reason[: REASON_LIMIT - len(_ELLIPSIS)] + _ELLIPSIS
 
 
 def _filter_one(item: InboundItem, api: IntakeApiClient) -> FilterResult:

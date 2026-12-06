@@ -13,7 +13,7 @@ import httpx
 import pytest
 
 from mca_intake.adapters import Attachment, InboundItem, IntakeApiClient, IntakeApiError
-from mca_intake.core.filter import FilterResult, noise_reason, run_filter
+from mca_intake.core.filter import REASON_LIMIT, FilterResult, noise_reason, run_filter
 
 CASE = uuid.UUID("11111111-1111-1111-1111-111111111111")
 OTHER_CASE = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -106,6 +106,21 @@ def test_auto_reply_reason_lists_signal_headers_in_order() -> None:
     assert noise_reason(item(headers=AUTO_REPLY), has_candidate=True) == (
         "Auto-Submitted: auto-replied; Precedence: bulk; X-Autoreply: yes"
     )
+
+
+def test_long_reason_is_cut_to_the_api_limit() -> None:
+    headers = (("Auto-Submitted", "auto-replied"), ("X-Autoreply", "y" * 5000))
+    reason = noise_reason(item(headers=headers), has_candidate=False)
+    assert reason is not None
+    assert len(reason) == REASON_LIMIT
+    assert reason.startswith("Auto-Submitted: auto-replied; X-Autoreply: yyy")
+    assert reason.endswith("y…")
+
+
+def test_reason_at_the_limit_is_kept_whole() -> None:
+    value = "y" * (REASON_LIMIT - len("X-Autoreply: "))
+    reason = noise_reason(item(headers=(("X-Autoreply", value),)), has_candidate=False)
+    assert reason == f"X-Autoreply: {value}"
 
 
 @pytest.mark.parametrize(
