@@ -80,8 +80,9 @@ class IntakeApiClient:
         """Decision class of a stored email (`GET /inbound/{id}`); `None` while undecided."""
         path = f"/inbound/{item_id}"
         body = self._call("GET", path)
-        value = body.get("classification") if isinstance(body, dict) else None
-        return self._parse(_CLASSIFICATION, value, f"GET {path}")
+        if not isinstance(body, dict) or "classification" not in body:
+            raise IntakeApiError(f"GET {path}: unexpected response")
+        return self._parse(_CLASSIFICATION, body["classification"], f"GET {path}")
 
     def candidates(self, item_id: uuid.UUID) -> list[Candidate]:
         """Candidate cases of a stored email, strongest first (`GET /inbound/{id}/candidates`)."""

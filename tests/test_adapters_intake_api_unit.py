@@ -91,6 +91,14 @@ def test_bad_answers_raise_intake_api_error(response: httpx.Response, message: s
         api.store(ITEM)
 
 
+@pytest.mark.parametrize("response", [httpx.Response(200, json={}), httpx.Response(200, json=[])])
+def test_classification_without_the_field_is_an_error(response: httpx.Response) -> None:
+    api = client(httpx.MockTransport(lambda r: response))
+
+    with pytest.raises(IntakeApiError, match="unexpected response"):
+        api.classification(uuid.uuid4())
+
+
 def test_unreachable_api_raises_intake_api_error() -> None:
     def refuse(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("refused", request=request)
