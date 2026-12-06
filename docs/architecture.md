@@ -29,9 +29,10 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | `Source` interface, `FolderSource` | `src/mca_intake/adapters/` | built |
 | Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py` | built |
 | Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py` | built |
-| Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18 |
-| Decisions and flags (`record_decision`, `flag_for_review`, `GET /cases/{id}`) | `src/mca_intake/api/` | not built |
-| Code filter | `src/mca_intake/core/` | not built |
+| Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18, 22 |
+| Decisions and flags (`POST /inbound/{id}/decision`, `POST /flags`) | `src/mca_intake/api/decisions.py` | built |
+| Case detail (`GET /cases/{id}`) | `src/mca_intake/api/cases.py` | built |
+| Code filter, intake API client | `src/mca_intake/core/filter.py`, `src/mca_intake/adapters/intake_api.py` | built |
 | Agent and its tools | `src/mca_intake/core/` | not built |
 | Exam script and evals in CI | `tests/exam/` | not built |
 | Polling on a schedule and `POST /poll` | | not built |
