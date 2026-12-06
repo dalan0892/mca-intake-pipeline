@@ -30,10 +30,12 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # Longer values would not fit the narrower column; they are cut to its length.
     op.alter_column(
         "documents",
         "content_type",
         existing_type=sa.String(length=255),
         type_=sa.String(length=100),
         existing_nullable=False,
+        postgresql_using="left(content_type, 100)",
     )
