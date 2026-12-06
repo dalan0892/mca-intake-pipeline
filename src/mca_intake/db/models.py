@@ -44,6 +44,7 @@ HEADER_LENGTH = 998
 
 FLAG_SEVERITIES = ("soft", "hard")
 FLAG_AUTHORS = ("filter", "agent", "human")
+DECISION_KINDS = ("link", "new_case", "noise", "flag")
 OUTBOX_STATUSES = ("draft", "approved", "sent", "failed", "cancelled")
 
 
@@ -91,7 +92,10 @@ class InboundItemRecord(Base):
     """
 
     __tablename__ = "inbound_items"
-    __table_args__ = (UniqueConstraint("source", "external_id"),)
+    __table_args__ = (
+        UniqueConstraint("source", "external_id"),
+        CheckConstraint(_in("decision", DECISION_KINDS), name="decision"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     source: Mapped[str] = mapped_column(String(50))
@@ -110,6 +114,13 @@ class InboundItemRecord(Base):
     case_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("cases.id", ondelete="SET NULL"), index=True
     )
+    # The decision recorded for this email, kept apart from flags and events that other calls
+    # can add, so a repeat is recognised by what was decided, not by what exists around it.
+    decision: Mapped[str | None] = mapped_column(String(20))
+    decision_case_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("cases.id", ondelete="SET NULL")
+    )
+    decision_flag_id: Mapped[uuid.UUID | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 

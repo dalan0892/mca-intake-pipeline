@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mca_intake.api.decisions import DecisionIn, StoredDecision, is_same_decision, stored_decision
+from mca_intake.api.decisions import DecisionIn, StoredDecision, is_same_decision
 from mca_intake.db.models import Case, CaseFlag, CaseThread, Document, Event
 
 SHA_A = "a" * 64
@@ -202,6 +202,35 @@ class TestDecisions:
 
 @pytest.mark.db
 class TestFlags:
+    def test_flag_decision_hardens_an_open_soft_flag_and_ignores_later_flags(
+        self, client: TestClient, session: Session
+    ) -> None:
+        case_id = new_case(client, session)
+        other_case = new_case(client, session)
+        item_id = post_email(client)
+        soft = {"case_id": case_id, "inbound_item_id": item_id, "kind": "company_mismatch"}
+        client.post("/flags", json={**soft, "severity": "soft", "created_by": "human"})
+        decision = {
+            "kind": "flag",
+            "decided_by": "agent",
+            "case_id": case_id,
+            "flag_kind": "company_mismatch",
+            "classification": "reply",
+        }
+
+        code, body = decide(client, item_id, **decision)
+        client.post(
+            "/flags",
+            json={**soft, "case_id": other_case, "severity": "hard", "created_by": "human"},
+        )
+
+        flag = session.get(CaseFlag, uuid.UUID(body["flag_id"]))
+        assert flag is not None
+        session.refresh(flag)
+        assert (code, flag.severity) == (201, "hard")
+        assert decide(client, item_id, **decision) == (200, {**body, "duplicate": True})
+        assert decide(client, item_id, **{**decision, "case_id": other_case})[0] == 409
+
     def test_same_open_flag_is_not_doubled(self, client: TestClient, session: Session) -> None:
         case_id = new_case(client, session)
         flag = {"case_id": case_id, "kind": "x", "severity": "soft", "created_by": "human"}
@@ -226,21 +255,18 @@ class TestFlags:
         )
 
 
-def test_stored_flag_decision_matches_its_case() -> None:
+def test_repeat_needs_same_kind_and_case_except_for_new_case() -> None:
     case_id = uuid.uuid4()
-    stored = stored_decision("reply", None, [case_id])
-    request = DecisionIn(
+    flag = DecisionIn(
         kind="flag",
         decided_by="agent",
         case_id=case_id,
         flag_kind="company_mismatch",
         classification="reply",
     )
+    new_case = DecisionIn(kind="new_case", decided_by="human", company="X")
 
-    assert stored == [StoredDecision("flag", case_id)]
-    assert is_same_decision(request, stored)
-    assert not is_same_decision(request.model_copy(update={"case_id": None}), stored)
-
-
-def test_new_items_have_no_stored_decision() -> None:
-    assert stored_decision(None, None, []) == []
+    assert is_same_decision(flag, StoredDecision("flag", case_id))
+    assert not is_same_decision(flag, StoredDecision("flag", uuid.uuid4()))
+    assert not is_same_decision(flag, StoredDecision("link", case_id))
+    assert is_same_decision(new_case, StoredDecision("new_case", uuid.uuid4()))

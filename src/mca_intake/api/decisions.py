@@ -132,33 +132,17 @@ class FlagOut(BaseModel):
 
 @dataclass(frozen=True, slots=True)
 class StoredDecision:
-    """What an email's stored state says was decided about it."""
+    """The decision recorded for an email: its kind and the case it named."""
 
-    kind: DecisionKind
+    kind: str
     case_id: uuid.UUID | None
 
 
-def stored_decision(
-    classification: str | None, case_id: uuid.UUID | None, flag_case_ids: list[uuid.UUID | None]
-) -> list[StoredDecision]:
-    """Decisions the stored state of an email matches; empty when it has none.
-
-    A flagged email has no case, so its target is the case of one of its flags.
-    """
-    if classification is None:
-        return []
-    if classification == "noise":
-        return [StoredDecision("noise", case_id)]
-    if case_id is not None:
-        kind: DecisionKind = "link" if classification == "reply" else "new_case"
-        return [StoredDecision(kind, case_id if kind == "link" else None)]
-    return [StoredDecision("flag", flag_case) for flag_case in flag_case_ids]
-
-
-def is_same_decision(request: DecisionIn, stored: list[StoredDecision]) -> bool:
-    """Whether the request repeats the stored decision: same kind and same case."""
-    target = None if request.kind == "new_case" else request.case_id
-    return StoredDecision(request.kind, target) in stored
+def is_same_decision(request: DecisionIn, stored: StoredDecision) -> bool:
+    """Whether the request repeats the stored decision: same kind, and same case unless new."""
+    if request.kind != stored.kind:
+        return False
+    return request.kind == "new_case" or request.case_id == stored.case_id
 
 
 def _decision_event(
@@ -254,36 +238,13 @@ def _flag_event(flag: CaseFlag) -> Event:
     )
 
 
-def _flag_case_ids(session: Session, item_id: uuid.UUID) -> list[uuid.UUID | None]:
-    return list(
-        session.scalars(
-            select(CaseFlag.case_id)
-            .where(CaseFlag.inbound_item_id == item_id)
-            .order_by(CaseFlag.created_at, CaseFlag.id)
-        )
-    )
-
-
-def _flag_of(session: Session, item_id: uuid.UUID, case_id: uuid.UUID | None) -> uuid.UUID:
-    return session.scalars(
-        select(CaseFlag.id)
-        .where(
-            CaseFlag.inbound_item_id == item_id,
-            CaseFlag.case_id.is_not_distinct_from(case_id),
-        )
-        .order_by(CaseFlag.created_at, CaseFlag.id)
-        .limit(1)
-    ).one()
-
-
-def _repeat(session: Session, item: InboundItemRecord, decision: DecisionIn) -> DecisionOut:
-    flag_id = _flag_of(session, item.id, decision.case_id) if decision.kind == "flag" else None
+def _repeat(item: InboundItemRecord, decision: DecisionIn) -> DecisionOut:
     return DecisionOut(
         inbound_item_id=item.id,
         kind=decision.kind,
         classification=item.classification or "",
         case_id=item.case_id,
-        flag_id=flag_id,
+        flag_id=item.decision_flag_id,
         duplicate=True,
     )
 
@@ -331,6 +292,8 @@ def _flag(session: Session, item: InboundItemRecord, decision: DecisionIn) -> uu
         reason=decision.reason,
     )
     flag, created = raise_flag(session, flag_in)
+    # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
+    flag.severity = "hard"
     if created:
         event = _decision_event(flag.case_id, "flag_raised", item.id, decision)
         event.payload = {**event.payload, "flag_id": str(flag.id), "kind": flag.kind}
@@ -350,10 +313,9 @@ def record_decision(session: Session, item_id: uuid.UUID, decision: DecisionIn) 
         raise NotFoundError(ITEM_NOT_FOUND)
     case = _require_case(session, decision.case_id)
     _require_case(session, decision.previous_case_id)
-    stored = stored_decision(item.classification, item.case_id, _flag_case_ids(session, item.id))
-    if stored:
-        if is_same_decision(decision, stored):
-            return _repeat(session, item, decision)
+    if item.decision is not None:
+        if is_same_decision(decision, StoredDecision(item.decision, item.decision_case_id)):
+            return _repeat(item, decision)
         raise ConflictError("inbound item already has another decision")
     flag_id = None
     if decision.kind == "link":
@@ -370,6 +332,9 @@ def record_decision(session: Session, item_id: uuid.UUID, decision: DecisionIn) 
         session.add(_decision_event(decision.case_id, "noise_received", item.id, decision))
     else:
         flag_id = _flag(session, item, decision)
+    item.decision = decision.kind
+    item.decision_case_id = item.case_id if decision.kind == "new_case" else decision.case_id
+    item.decision_flag_id = flag_id
     session.flush()
     return DecisionOut(
         inbound_item_id=item.id,
@@ -395,6 +360,8 @@ def create_flag(session: Session, flag_in: FlagIn) -> FlagOut:
     ):
         raise NotFoundError(ITEM_NOT_FOUND)
     flag, created = raise_flag(session, flag_in)
+    # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
+    flag.severity = "hard"
     if created:
         session.add(_flag_event(flag))
     session.flush()
