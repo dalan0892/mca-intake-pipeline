@@ -19,6 +19,7 @@ is the target; build it stage by stage.
 ```
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env; get_settings()
+  errors.py       project exceptions: IntakeError and its subclasses
   core/           intake logic: filter, agent tools (empty until stage 3)
   adapters/       base.py: Source protocol, InboundItem, Attachment; adapters go here
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)

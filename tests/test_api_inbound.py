@@ -215,6 +215,18 @@ def test_source_key_reused_with_another_message_id_is_a_conflict(
     assert count(session, InboundItemRecord) == 1
 
 
+def test_source_key_of_another_email_is_a_conflict_even_if_message_id_is_known(
+    client: TestClient, session: Session
+) -> None:
+    client.post("/inbound", json=email(source="gmail", external_id="g-1", message_id="<a@x>"))
+    client.post("/inbound", json=email(source="gmail", external_id="g-2", message_id="<b@x>"))
+    response = client.post(
+        "/inbound", json=email(source="gmail", external_id="g-1", message_id="<b@x>")
+    )
+    assert response.status_code == 409
+    assert count(session, InboundItemRecord) == 2
+
+
 def test_unknown_email_is_404(client: TestClient) -> None:
     assert client.get(f"/inbound/{uuid.uuid4()}").status_code == 404
 
@@ -267,6 +279,9 @@ def test_database_error_text_stays_out_of_response_and_logs(
         ),
         pytest.param({"subject": "s" * 10_001}, id="subject-too-long"),
         pytest.param({"external_id": "e" * 999}, id="external-id-too-long"),
+        pytest.param({"external_id": "€" * 333}, id="external-id-over-998-bytes"),
+        pytest.param({"thread_key": "€" * 333}, id="thread-key-over-998-bytes"),
+        pytest.param({"message_id": "<" + "€" * 333 + ">"}, id="message-id-over-998-bytes"),
         pytest.param({"references": [f"<r{n}@x>" for n in range(501)]}, id="too-many-references"),
         pytest.param({"headers": [["X-N", "v"]] * 1001}, id="too-many-headers"),
         pytest.param({"attachments": [email()["attachments"][0]] * 201}, id="too-many-attachments"),
@@ -320,19 +335,28 @@ def test_email_without_required_field_is_rejected(client: TestClient, field: str
     assert client.post("/inbound", json=body).status_code == 422
 
 
-def _wait_until_a_lock_is_awaited(engine: Engine, timeout: float = 10.0) -> None:
-    """Return once some connection waits for a lock: the second insert is blocked."""
+def _wait_until_blocked_by(
+    engine: Engine, blocker_pid: int, waiter_pids: list[int], timeout: float = 10.0
+) -> None:
+    """Return once the waiter's backend waits for a lock held by the blocker's backend."""
     deadline = time.monotonic() + timeout
     with engine.connect() as conn:
         while time.monotonic() < deadline:
-            waiting = conn.execute(
-                text("SELECT count(*) FROM pg_locks WHERE NOT granted")
-            ).scalar_one()
-            conn.rollback()
-            if waiting:
-                return
+            if waiter_pids:
+                blocked = conn.execute(
+                    text("SELECT :blocker = ANY(pg_blocking_pids(:waiter))"),
+                    {"blocker": blocker_pid, "waiter": waiter_pids[0]},
+                ).scalar_one()
+                conn.rollback()
+                if blocked:
+                    return
             time.sleep(0.02)
     pytest.fail("the second insert never waited for the first transaction")
+
+
+def _backend_pid(session: Session) -> int:
+    pid: int = session.execute(text("SELECT pg_backend_pid()")).scalar_one()
+    return pid
 
 
 def _received_events(engine: Engine, item_id: uuid.UUID) -> int:
@@ -366,18 +390,21 @@ def test_concurrent_posts_of_one_email_store_it_once(
         email(source=second_source, message_id=message_id, external_id=f"other-{message_id}")
     )
     results: list[StoreResult] = []
+    second_pids: list[int] = []
     try:
         with Session(migrated_engine) as first:
             first_result = store_inbound(first, first_data)
+            first_pid = _backend_pid(first)
 
             def second() -> None:
                 with Session(migrated_engine) as other:
+                    second_pids.append(_backend_pid(other))
                     results.append(store_inbound(other, second_data))
                     other.commit()
 
             thread = threading.Thread(target=second)
             thread.start()
-            _wait_until_a_lock_is_awaited(migrated_engine)
+            _wait_until_blocked_by(migrated_engine, first_pid, second_pids)
             first.commit()
             thread.join(timeout=10)
 

@@ -11,19 +11,31 @@ from datetime import datetime
 from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, load_only
 
 from mca_intake.api.deps import get_session
 from mca_intake.db.models import HEADER_LENGTH, Event, InboundAttachment, InboundItemRecord
+from mca_intake.errors import ExternalIdConflictError
 
 MESSAGE_ID_PATTERN = r"^<[^<>\s]+>$"
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
 BIGINT_MAX = 2**63 - 1
 
-MessageId = Annotated[str, Field(max_length=HEADER_LENGTH, pattern=MESSAGE_ID_PATTERN)]
+
+def _fits_header_bytes(value: str) -> str:
+    """Indexed identifiers are limited in UTF-8 bytes, which keeps them under the index limit."""
+    if len(value.encode()) > HEADER_LENGTH:
+        raise ValueError(f"must be at most {HEADER_LENGTH} bytes in UTF-8")
+    return value
+
+
+HeaderValue = Annotated[
+    str, Field(min_length=1, max_length=HEADER_LENGTH), AfterValidator(_fits_header_bytes)
+]
+MessageId = Annotated[HeaderValue, Field(pattern=MESSAGE_ID_PATTERN)]
 
 
 class AttachmentIn(BaseModel):
@@ -43,11 +55,11 @@ class InboundIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: str = Field(min_length=1, max_length=50)
-    external_id: str = Field(min_length=1, max_length=HEADER_LENGTH)
+    external_id: HeaderValue
     message_id: MessageId | None = None
     in_reply_to: MessageId | None = None
     references: list[MessageId] = Field(default_factory=list, max_length=500)
-    thread_key: str | None = Field(default=None, min_length=1, max_length=HEADER_LENGTH)
+    thread_key: HeaderValue | None = None
     sender: str = Field(max_length=320)
     subject: str = Field(default="", max_length=10_000)
     body: str = Field(default="", max_length=5_000_000)
@@ -71,10 +83,6 @@ def _contains_nul(value: object) -> bool:
     if isinstance(value, list | tuple):
         return any(_contains_nul(item) for item in value)
     return False
-
-
-class ExternalIdConflictError(Exception):
-    """The source key of an email is already used by an email with another Message-ID."""
 
 
 class InboundStored(BaseModel):
@@ -171,27 +179,26 @@ def store_inbound(session: Session, email: InboundIn) -> StoreResult:
 
 
 def _existing_id(session: Session, email: InboundIn) -> uuid.UUID:
-    """Id of the stored email that `email` duplicates; Message-ID wins over the source key.
+    """Id of the stored email that `email` duplicates, by source key, else by Message-ID.
 
     Raises:
         ExternalIdConflictError: the source key belongs to an email with another Message-ID,
             so this is not a replay but a second email the source mislabelled.
     """
-    if email.message_id is not None:
-        by_message_id = session.scalar(
-            select(InboundItemRecord.id).where(InboundItemRecord.message_id == email.message_id)
-        )
-        if by_message_id is not None:
-            return by_message_id
-    stored = session.scalars(
-        select(InboundItemRecord).where(
+    by_key = session.execute(
+        select(InboundItemRecord.id, InboundItemRecord.message_id).where(
             InboundItemRecord.source == email.source,
             InboundItemRecord.external_id == email.external_id,
         )
+    ).one_or_none()
+    if by_key is not None:
+        stored_id, stored_message_id = by_key
+        if email.message_id is not None and stored_message_id != email.message_id:
+            raise ExternalIdConflictError(email.external_id)
+        return stored_id
+    return session.scalars(
+        select(InboundItemRecord.id).where(InboundItemRecord.message_id == email.message_id)
     ).one()
-    if email.message_id is not None and stored.message_id != email.message_id:
-        raise ExternalIdConflictError(email.external_id)
-    return stored.id
 
 
 def list_new(session: Session, limit: int) -> list[InboundItemRecord]:
