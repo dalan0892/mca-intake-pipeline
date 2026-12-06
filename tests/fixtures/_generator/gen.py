@@ -28,6 +28,7 @@ from email.policy import SMTP
 from email.utils import format_datetime
 from functools import cache
 from pathlib import Path
+from typing import Literal
 
 from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.pagesizes import letter
@@ -52,8 +53,24 @@ MID = {
 
 WATERMARK_FONT = "DejaVuSans-Bold.ttf"
 
-Transaction = tuple[date, str, Decimal, str]
-Quote = tuple[str, str, str]
+
+@dataclass(frozen=True)
+class Transaction:
+    """One line of a synthetic bank statement."""
+
+    day: date
+    description: str
+    amount: Decimal
+    kind: Literal["credit", "debit"]
+
+
+@dataclass(frozen=True)
+class Quote:
+    """The previous email quoted under a reply."""
+
+    who: str
+    plain: str
+    html: str
 
 
 # ---------------------------------------------------------------- PDF helpers
@@ -203,9 +220,9 @@ def _sales(d: date, rng: random.Random) -> list[Transaction]:
     tx: list[Transaction] = []
     if d.weekday() != 6:
         desc = "CARD SETTLEMENT KESTRELPAY MERCH DEP ID 88104417"
-        tx.append((d, desc, _cents(rng, 185000, 305000), "credit"))
+        tx.append(Transaction(d, desc, _cents(rng, 185000, 305000), "credit"))
     if d.weekday() == 0:
-        tx.append((d, "COUNTER DEPOSIT - CASH", _cents(rng, 150000, 260000), "credit"))
+        tx.append(Transaction(d, "COUNTER DEPOSIT - CASH", _cents(rng, 150000, 260000), "credit"))
     return tx
 
 
@@ -213,20 +230,32 @@ def _expenses(d: date, rng: random.Random) -> list[Transaction]:
     """Fixed schedule of debits; the order of `rng` calls keeps the PDFs stable."""
     tx: list[Transaction] = []
     if d.weekday() == 1:
-        tx.append((d, "ACH DEBIT NORTHGATE FOODSERVICE INV", _cents(rng, 620000, 840000), "debit"))
+        tx.append(
+            Transaction(
+                d, "ACH DEBIT NORTHGATE FOODSERVICE INV", _cents(rng, 620000, 840000), "debit"
+            )
+        )
     if d.weekday() == 4:
-        tx.append((d, "ACH DEBIT GRIDLINE PAYROLL NET PAY", _cents(rng, 510000, 590000), "debit"))
+        tx.append(
+            Transaction(
+                d, "ACH DEBIT GRIDLINE PAYROLL NET PAY", _cents(rng, 510000, 590000), "debit"
+            )
+        )
     if d.day == 1:
-        tx.append((d, "ACH DEBIT CALLOWAY HOLDINGS RENT", Decimal("6800.00"), "debit"))
+        tx.append(Transaction(d, "ACH DEBIT CALLOWAY HOLDINGS RENT", Decimal("6800.00"), "debit"))
     if d.day == 12:
-        tx.append((d, "ACH DEBIT METRO POWER AND GAS", _cents(rng, 98000, 142000), "debit"))
+        tx.append(
+            Transaction(d, "ACH DEBIT METRO POWER AND GAS", _cents(rng, 98000, 142000), "debit")
+        )
     if d.day == 15:
-        tx.append((d, "ACH DEBIT NY STATE DTF SALES TAX", _cents(rng, 410000, 470000), "debit"))
+        tx.append(
+            Transaction(d, "ACH DEBIT NY STATE DTF SALES TAX", _cents(rng, 410000, 470000), "debit")
+        )
     if d.day == 20:
-        tx.append((d, "ACH DEBIT HOLLIS MUTUAL INS PREM", Decimal("612.40"), "debit"))
+        tx.append(Transaction(d, "ACH DEBIT HOLLIS MUTUAL INS PREM", Decimal("612.40"), "debit"))
     if d.day == 25:
         desc = "DEBIT CARD PURCHASE RESTAURANT DEPOT-LIKE SUPPLY"
-        tx.append((d, desc, _cents(rng, 90000, 160000), "debit"))
+        tx.append(Transaction(d, desc, _cents(rng, 90000, 160000), "debit"))
     return tx
 
 
@@ -235,7 +264,7 @@ def _transactions(year: int, month: int, rng: random.Random) -> list[Transaction
     for d in _month_days(year, month):
         tx += _sales(d, rng) + _expenses(d, rng)
     last = max(_month_days(year, month))
-    tx.append((last, "MONTHLY SERVICE FEE", Decimal("25.00"), "debit"))
+    tx.append(Transaction(last, "MONTHLY SERVICE FEE", Decimal("25.00"), "debit"))
     return tx
 
 
@@ -315,10 +344,10 @@ def make_statement(
         first=date(year, month, 1),
         last=max(_month_days(year, month)),
         opening=opening,
-        credits=sum((a for _, _, a, k in tx if k == "credit"), Decimal(0)),
-        debits=sum((a for _, _, a, k in tx if k == "debit"), Decimal(0)),
-        n_credits=sum(1 for t in tx if t[3] == "credit"),
-        n_debits=sum(1 for t in tx if t[3] == "debit"),
+        credits=sum((t.amount for t in tx if t.kind == "credit"), Decimal(0)),
+        debits=sum((t.amount for t in tx if t.kind == "debit"), Decimal(0)),
+        n_credits=sum(1 for t in tx if t.kind == "credit"),
+        n_debits=sum(1 for t in tx if t.kind == "debit"),
     )
     c = _new_canvas(path, f"Statement {st.first:%B %Y} - SAMPLE")
     page = 1
@@ -326,17 +355,17 @@ def make_statement(
     y = _statement_summary(c, st)
     balance = opening
     c.setFont("Helvetica", 8)
-    for d, desc, amount, kind in sorted(tx, key=lambda t: (t[0], t[3] == "debit")):
+    for t in sorted(tx, key=lambda t: (t.day, t.kind == "debit")):
         if y < 60:
             c.showPage()
             page += 1
             _statement_header(c, st, page)
             y = 690
             c.setFont("Helvetica", 8)
-        balance += amount if kind == "credit" else -amount
-        c.drawString(55, y, f"{d:%m/%d}")
-        c.drawString(100, y, desc)
-        c.drawRightString(400 if kind == "credit" else 475, y, _money(amount))
+        balance += t.amount if t.kind == "credit" else -t.amount
+        c.drawString(55, y, f"{t.day:%m/%d}")
+        c.drawString(100, y, t.description)
+        c.drawRightString(400 if t.kind == "credit" else 475, y, _money(t.amount))
         c.drawRightString(560, y, _money(balance))
         y -= 11
     if balance != st.closing:
@@ -360,19 +389,18 @@ def _html_of(text: str) -> str:
 def compose(own: str, prev: Quote | None = None) -> tuple[str, str]:
     """Body as Gmail writes it: own text plus the quoted previous email.
 
-    `prev` is (the "On ... wrote:" line, previous plain text, previous html).
+    `prev` is the previous email with its "On ... wrote:" line.
     """
     plain, htm = own, _html_of(own)
     if prev:
-        who, p_plain, p_html = prev
-        quoted = "\n".join("> " + line if line else ">" for line in p_plain.split("\n"))
-        plain += "\n\n" + who + "\n\n" + quoted
+        quoted = "\n".join("> " + line if line else ">" for line in prev.plain.split("\n"))
+        plain += "\n\n" + prev.who + "\n\n" + quoted
         htm += (
             '<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">'
-            + html.escape(who)
+            + html.escape(prev.who)
             + '<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;'
             'border-left:1px solid rgb(204,204,204);padding-left:1ex">'
-            + p_html
+            + prev.html
             + "</blockquote></div>"
         )
     return plain, htm
@@ -410,7 +438,7 @@ def _set_body(m: EmailMessage, body: tuple[str, str]) -> None:
 
 def _attach(m: EmailMessage, path: Path, n: int) -> None:
     m.add_attachment(path.read_bytes(), maintype="application", subtype="pdf", filename=path.name)
-    part = m.get_payload()[-1]
+    *_, part = m.iter_attachments()
     part["Content-ID"] = f"<f_mk{n}q2x{n}0>"
     part["X-Attachment-Id"] = f"f_mk{n}q2x{n}0"
 
@@ -525,7 +553,7 @@ def build(out: Path, pdf_dir: Path) -> None:
 
     # 2) Our follow-up request: outgoing, it seeds `outbox` for cases 2 and 8
     t2 = datetime(2026, 12, 2, 9, 5, 12, tzinfo=ET)
-    b2 = compose(REQUEST_TEXT, (WROTE_1, *b1))
+    b2 = compose(REQUEST_TEXT, Quote(WROTE_1, *b1))
     m2 = base(
         FUNDER,
         BROKER,
@@ -549,7 +577,7 @@ def build(out: Path, pdf_dir: Path) -> None:
     # 4) The broker's reply with the November statement (case 2)
     t4 = datetime(2026, 12, 4, 8, 47, 3, tzinfo=ET)
     m4 = base(BROKER, FUNDER_TO, "Re: " + SUBJECT, t4, MID["reply"], THREAD)
-    _set_body(m4, compose(REPLY_TEXT, (WROTE_2, *b2)))
+    _set_body(m4, compose(REPLY_TEXT, Quote(WROTE_2, *b2)))
     _attach(m4, nov, 4)
     write(m4, out / "case_02" / "01_reply_with_statement.eml")
 
