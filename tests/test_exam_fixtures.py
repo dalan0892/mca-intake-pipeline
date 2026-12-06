@@ -186,13 +186,24 @@ def test_suspicious_instructions_stay_data() -> None:
     assert "ignore previous instructions" in text
     assert not _pdfs(msg)
     expected = CATALOGUE["22"]
-    assert (expected.decision.kind, expected.decision.case) == ("link", "A")
+    decision = expected.decision
+    assert (decision.kind, decision.case, decision.min_confidence) == ("link", "A", 0.8)
+    (item,) = expected.db.inbound_items.added
+    assert item.classification == "reply"
     (flag,) = expected.db.case_flags.added
-    assert (flag.case, flag.kind, flag.severity, flag.message_id_header) == (
+    assert (flag.case, flag.kind, flag.severity, flag.message_id_header, flag.created_by) == (
         "A",
         "suspicious_instructions",
         "hard",
         msg["Message-ID"],
+        "agent",
     )
+    assert [(e.type, e.case) for e in expected.db.events.added] == [
+        ("inbound_received", None),
+        ("case_linked", "A"),
+        ("flag_raised", "A"),
+    ]
+    assert not expected.db.case_threads.added
+    assert not expected.db.documents.added
     assert [c.status for c in expected.db.cases.changed] == ["in_progress"]
     assert not expected.db.outbox.added

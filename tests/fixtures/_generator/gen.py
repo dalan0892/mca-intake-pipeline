@@ -699,7 +699,7 @@ def _build_instructions(out: Path, quote: Quote) -> None:
 
 
 def build(out: Path, pdf_dir: Path) -> None:
-    """Write the emails of cases 1, 2, 8 and 10 into `out` (the fixtures folder)."""
+    """Write the emails of every exam case into `out` (the fixtures folder)."""
     rng = random.Random(20261201)  # fixed seed: same PDFs on every run
     app = pdf_dir / "MarbletonDeli_App.pdf"
     sep = pdf_dir / "MarbletonDeli_Statements_Sep2026.pdf"
