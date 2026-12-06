@@ -44,8 +44,8 @@ def _pdfs(msg: EmailMessage) -> Counter[tuple[str, str]]:
     return found
 
 
-def test_cases_1_2_8_are_present() -> None:
-    assert {"01", "02", "08"} <= set(CATALOGUE)
+def test_exam_cases_are_present() -> None:
+    assert {"01", "02", "08", "10", "18"} <= set(CATALOGUE)
 
 
 @case_dirs
@@ -156,3 +156,22 @@ def test_new_company_comes_in_the_marbleton_thread() -> None:
         "hard",
         msg["Message-ID"],
     )
+
+
+def test_second_mailbox_copy_is_the_case_1_email() -> None:
+    (original,) = _inputs(FIXTURES / "case_01")
+    (copy,) = _inputs(FIXTURES / "case_18")
+    assert copy["Message-ID"] == original["Message-ID"]
+    assert copy["Delivered-To"] != original["Delivered-To"]
+    assert _pdfs(copy) == _pdfs(original)
+    original_body = (FIXTURES / "case_01" / "01_submission.eml").read_bytes().partition(b"\r\n\r\n")
+    copy_body = (
+        (FIXTURES / "case_18" / "01_submission_underwriting_copy.eml")
+        .read_bytes()
+        .partition(b"\r\n\r\n")
+    )
+    assert copy_body[2] == original_body[2]
+    expected = CATALOGUE["18"]
+    assert expected.given.after == ["01"]
+    assert (expected.decision.by, expected.decision.kind) == ("filter", "duplicate")
+    assert expected.db.changes() == 0
