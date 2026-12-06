@@ -3,7 +3,7 @@
 Decisions made so far, newest last. Each one says what was decided and why. When a decision
 changes, add a new entry that supersedes the old one instead of editing history.
 
-## D1. A deterministic workflow, not an agent
+## D1. A deterministic workflow, not an agent (superseded by D11)
 
 Fixed steps run by our own engine; Claude is called as a function that returns JSON. It has
 no tools and decides nothing about the flow. Reason: reproducibility and an audit trail matter
@@ -11,7 +11,7 @@ more than flexibility in a lending pipeline; this is the "workflow" shape that A
 "Building effective agents" recommends starting with. An agent (RAG over the knowledge base)
 is at most an optional stage 11.
 
-## D2. PostgreSQL 16, not SQLite
+## D2. PostgreSQL 16, not SQLite (step queue superseded by D11)
 
 Supersedes the SQLite plan shown in `pipeline.png` and in `architecture.md` section 6.
 State lives in PostgreSQL 16 (SQLAlchemy 2, psycopg 3, Alembic). Reason: the step queue
@@ -87,3 +87,55 @@ the approval card shows.
 - `make check` before every PR; CI runs lint, mypy, tests on 3.11 and 3.12, branch/title check.
 - **CodeRabbit** reviews every PR.
 - D discusses each stage from 2 on in detail before it is built (see `roadmap.md`).
+
+## D11. An agent with tools over our API instead of our own step engine
+
+Supersedes D1 and the step-queue part of D2 (6 December 2026). The step engine (`steps`
+table, workers, `FOR UPDATE SKIP LOCKED`, leases, a watchdog, step retries) is dropped; it
+was never built, and the `steps` table is removed. Emails the code filter cannot settle go to
+an agent: one email per run, `max_turns`, a fixed model, only our tools (`list_new_emails`,
+`get_email`, `find_case`, `record_decision`, `flag_for_review`). The tools are thin wrappers
+over FastAPI, called directly from code (Anthropic SDK tool runner). What stays from D1:
+the rules and every write to the database are checked by code in the API, not by the model.
+The agent has nothing that sends anything out. PostgreSQL 16 (D2) stays.
+
+## D12. The rules live in the API
+
+Dedup by Message-ID, the References lookup, file dedup by `case_id + sha256` and the open-case
+check are API rules. A repeated call never creates anything twice. Linking to a closed case
+gets 409; the agent then flags it for a human.
+
+## D13. Code filter before the agent; a thread is only a candidate
+
+The filter decides on its own only duplicates (Message-ID; one email can reach two
+mailboxes) and noise (auto-replies by headers). A broker can send a new company into an old
+thread, so a thread or References match only gives a candidate case: the agent confirms the
+company, or raises a hard flag and the email stays out of the case. One thread can therefore
+belong to several cases (`case_threads`), and the Message-ID of our sent emails is stored
+(`outbox.message_id_header`), because an auto-reply with another subject can land in another
+Gmail thread.
+
+## D14. Flags and confidence
+
+Below ~0.8 confidence a decision goes to a human (`case_flags`). A hard flag blocks anything
+going out for its case; a soft one ("possible duplicate") blocks only follow-up requests.
+Cases are never merged.
+
+## D15. Export is plain code
+
+A small outbox with retries of transient errors (1 / 5 / 30 min) sends finished cases to Drive,
+HubSpot and Sheets, builds the summary and sends emails a human approved (D7 stands). No LLM.
+
+## D16. Intake cases as evals; MCP for other clients later
+
+The 26 intake cases become evals in CI, starting with cases 1, 2 and 8; every decision of the
+filter and the agent is written to `events`, and the agent starts in shadow mode. An MCP
+server over the same API comes after the Gmail adapter, for other clients (Claude Desktop,
+Copilot, a summary agent); the intake agent does not use it.
+
+## D17. API tests on a real PostgreSQL
+
+No mocks for the database: schema tests (uniqueness, CHECK, cascades, migration round trip),
+one or more tests per API rule, and at the end of stage 2 the case 1 → 8 → 2 emails run
+through the API and are compared with their expected results. Each test runs in a
+transaction that is rolled back.

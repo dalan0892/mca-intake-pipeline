@@ -10,8 +10,8 @@ A broker's application arrives with PDFs, by email first and later through other
 that the package is complete and consistent, and either syncs it to the CRM or drafts a
 follow-up email that a human approves before it is sent.
 
-Stage 1 (skeleton) is in place: package layout, settings, PostgreSQL schema with Alembic,
-FastAPI `/health` and docker-compose. There is no pipeline logic yet. The architecture below
+The skeleton is in place: package layout, settings, PostgreSQL schema with Alembic, FastAPI
+`/health` and docker-compose. Stage 2 (API and schema) is in progress. The architecture below
 is the target; build it stage by stage.
 
 ## Layout
@@ -19,7 +19,7 @@ is the target; build it stage by stage.
 ```
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env; get_settings()
-  core/           step engine and steps (empty until stage 2)
+  core/           intake logic: filter, agent tools (empty until stage 3)
   adapters/       base.py: Source protocol, InboundItem, Attachment; adapters go here
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   api/app.py      FastAPI app; create_app() for tests
@@ -40,56 +40,60 @@ docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
 - `outbox` has a CHECK that a row cannot be `approved` or `sent` without `approved_at`.
 - `case_threads` links a case to its threads (one thread can belong to several cases);
   `case_flags` holds what a human must review; `outbox.message_id_header` finds a case
-  by `References`. The `steps` table was dropped with the step engine.
+  by `References`. There is no `steps` table: the step engine was dropped (D11).
 
 ## Architecture
 
-A deterministic workflow, not an agent: fixed steps run by our own engine, and the LLM is
-called as a function that returns JSON. It has no tools and decides nothing about the flow.
+Decided on 6 December 2026 (`docs/decisions.md` D11–D17); it replaces the earlier plan of our
+own step engine. Build it stage by stage (`docs/roadmap.md`).
 
-Case pipeline (generic core):
+```
+Source (folder of .eml, later Gmail) -> code filter -> duplicate / noise: straight to the DB, no LLM
+                                           |
+                                           +-> the rest (+ candidate case) -> agent -> tools -> FastAPI -> Postgres
+confidence < 0.8 or a flag -> a human                     export code (outbox) <-+
+                                    Drive, HubSpot, Sheets, summary, approved emails
+```
 
-1. `ingest`: source-agnostic, see "Ingest" below. Every source adapter yields normalized
-   `InboundItem`s; dedup by `(source, external_id)` plus attachment content hash; each item
-   is classified and linked to a case.
-2. `store_files`: attachments to Google Drive, dedup by file hash.
-3. `parsing`: text and tables from PDFs with pdfplumber (scans without a text layer go to
-   Claude as a PDF document instead).
-4. `classify`: Claude assigns a document type.
-5. `extract`: Claude fills a JSON schema per document type, with `page` and `source_text`
-   per field; cached by file hash.
-6. `check_package`: completeness and business rules, computed in code.
-7. Branch:
-   - complete: `sync_crm` (HubSpot and Google Sheets, idempotent), then the morning summary;
-   - missing items: `draft_followup` (Claude drafts), `/approve` (a human approves),
-     `send` (back through the case's source, e.g. into the same Gmail thread). The client's
-     reply is ingested into the same case by `thread_key`.
+- **The rules live in the API.** Dedup by Message-ID, the References lookup, file dedup by
+  `case_id + sha256`, the open-case check (a closed case gives 409). A repeated call never
+  creates anything twice. Neither the agent nor any client writes to the database directly.
+- **Code filter first.** It decides on its own only duplicates (Message-ID) and noise
+  (auto-replies by headers such as `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread
+  or References match gives only a candidate case.
+- **The agent decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
+  a fixed model, only our tools: `list_new_emails`, `get_email`, `find_case`,
+  `record_decision`, `flag_for_review`, thin wrappers over the API called from code. With a
+  candidate case it confirms the company is the same (a broker can send a new company into
+  an old thread); if not, or below ~0.8 confidence, it raises a flag and the email stays out
+  of the case. It has no tool that sends anything out. It starts in shadow mode, and every
+  decision of the filter and the agent goes to `events`.
+- **Export is plain code.** A small outbox with retries of transient errors (1 / 5 / 30 min),
+  idempotent by `case_id`: Drive, HubSpot, Sheets, the summary, and emails a human approved.
+- **Exam.** The intake cases run as evals in CI (cases 1, 2, 8 first).
+- **MCP later.** An MCP server over the same API for other clients (Claude Desktop, Copilot,
+  a summary agent). The intake agent does not use it.
 
 ### Ingest
 
-- **Source as an adapter.** The core knows one interface, `Source`, with `fetch_new()`.
-  Gmail is the first implementation; a web form, Drive upload, webhook or local folder are
-  further implementations. Nothing outside an adapter may depend on a specific source.
+- **Source as an adapter.** The core knows one interface, `Source`, with `fetch_new()`. A
+  folder of `.eml` files comes first (tests and evals), Gmail next; a web form, Drive upload
+  or webhook later. Nothing outside an adapter may depend on a specific source.
 - **Normalized input.** Each adapter turns its native event into an `InboundItem`:
   `source`, `external_id`, `thread_key`, `sender`, `body`, `attachments`, `received_at`.
-- **Dedup.** Unique key is `(source, external_id)`: Gmail `message_id`, form submission id,
-  file content hash. Attachments are also deduped by content hash, so one PDF that arrives
-  twice by different paths does not create a second case.
-- **Case linking.** By `thread_key` first (email thread, form session id). Without one, link
-  only when sender and company both match one open case; sender alone never links. No match
-  means a new case; more than one match, or an unclear company, goes to `needs-review`.
-- **Classification by the service, not by filters.** The source is dedicated to intake (for
-  Gmail: a dedicated mailbox, no Gmail filter or `intake` label). The service reads all
-  inbound items and classifies each one: reply in a case thread, new application, question,
-  irrelevant (ignored), unsure (`needs-review`). Where the source supports it, the service
-  marks the result itself; in Gmail it sets the labels `processed`, `ignored` and
-  `needs-review`.
+- **Dedup.** By the `Message-ID` header (one email can reach two mailboxes) and by
+  `(source, external_id)`; attachments by content hash per case.
+- **Case linking.** A case can have several threads and one thread several cases
+  (`case_threads`). Replies are found by `References`, including the Message-ID of our own
+  sent emails (`outbox.message_id_header`). Sender alone never links. Flags for a human go
+  to `case_flags`: a hard flag blocks anything going out for its case, a soft one blocks
+  follow-up requests.
+- **Classification by the service, not by filters.** The Gmail account is dedicated to
+  intake (no Gmail filter or `intake` label); the service sets the labels `processed`,
+  `ignored` and `needs-review` itself.
 
-Core components: the step engine (queue, retries 1/5/30 min, recovery of stuck steps), PostgreSQL +
-Alembic (`cases`, `case_threads`, `case_flags`, `inbound_items`, `documents`, `events`,
-`outbox`), source adapters (Gmail first),
-service adapters (Drive, Sheets, HubSpot, Anthropic), FastAPI (`/health`, `/cases`,
-`/drafts/send`, `/steps/retry`, `/stats`, `/approve`) and an MCP server on top of the API.
+Later stages (not built yet): PDF parsing with pdfplumber (scans to Claude), classification
+and extraction by JSON schema with `page` and `source_text`, package checks in code.
 
 Domain packages are configuration, not core code. The core must not contain MCA-specific
 logic. `packs/mca/` holds `doc_types.yaml`, `schemas/*.json`, `rules.yaml`, `checks.py`
@@ -120,7 +124,7 @@ second package with the same files; if a change only works for MCA, it belongs i
 
 Read these before planning a stage:
 
-- `docs/roadmap.md`: the 11 build stages and their status. D discusses every stage from 2
+- `docs/roadmap.md`: the build stages and their status. D discusses every stage from 2
   on in detail before it is built: start with a short design proposal, not code.
 - `docs/decisions.md`: decisions made so far and why (PostgreSQL, packs, ingest, review gates).
   Add an entry when a decision is made or changed.
@@ -190,11 +194,11 @@ What the linter cannot check. Follow these in every change.
    pure functions over typed data; keep I/O (DB, Gmail, Drive, Claude) at the edges in
    adapters. A function that both decides and does I/O should be split.
 5. **Own exceptions.** Raise project exceptions from a small hierarchy in one module (for
-   example `IntakeError` → `TransientError`, `PermanentError`, `ValidationFailed`). The step
-   engine retries only `TransientError`. Never `except Exception: pass`; catch the narrowest
+   example `IntakeError` → `TransientError`, `PermanentError`, `ValidationFailed`). The
+   export outbox retries only `TransientError`. Never `except Exception: pass`; catch the narrowest
    type, and re-raise with `raise ... from err`.
 6. **Logging.** Structured logs: `structlog` with an event name and key-value fields
-   (`case_id`, `step`, `source`), added with the step engine in stage 2; until then stdlib
+   (`case_id`, `source`), added with the filter and agent in stage 3; until then stdlib
    `logging.getLogger(__name__)`. Never log secrets, tokens, connection URLs or document
    content.
 7. **Type hints everywhere,** including tests and private helpers. No `Any` unless the value

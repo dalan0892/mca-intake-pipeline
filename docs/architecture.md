@@ -7,7 +7,9 @@ Ocrolus, MoneyThumb, Inscribe) are marketing: their accuracy figures are not ver
 
 Two points of the review are superseded by later [decisions](decisions.md): state lives in
 PostgreSQL 16, not SQLite (D2), and Gmail intake uses a dedicated mailbox without an `intake`
-label (D5). The rest stands; its gap list became decision D8 and the [roadmap](roadmap.md).
+label (D5). Since 6 December 2026 sections 1 and 6 (a pipeline run by our own step engine)
+are superseded by D11–D16: a code filter plus an agent with tools over our API, and plain
+export code with an outbox. The rest stands; its gap list became decision D8 and the [roadmap](roadmap.md).
 
 ![Pipeline](pipeline.png)
 
