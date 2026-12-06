@@ -75,6 +75,7 @@ def parse_eml(path: Path, *, source: str) -> InboundItem:
         references=references,
         subject=str(message.get("Subject", "")).strip(),
         headers=tuple((name, str(value)) for name, value in message.items()),
+        part_types=tuple(part.get_content_type() for part in message.walk()),
     )
 
 

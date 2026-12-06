@@ -78,7 +78,15 @@ The API is the only writer to the database. Its rules:
 Decides on its own only:
 
 - duplicates (Message-ID);
-- noise: auto-replies by headers such as `Auto-Submitted`, `X-Autoreply`, `Precedence`.
+- noise: auto-replies by headers such as `Auto-Submitted`, `X-Autoreply`, `Precedence`, and
+  mailings (`List-Id`, `List-Unsubscribe`, `Precedence: bulk | junk | list`) when no case is a
+  candidate.
+
+An email with attachments is never noise, and neither is a delivery report of our email:
+`multipart/report` with `report-type=delivery-status`, or any multipart email with a
+`message/delivery-status` part, at any depth, whatever its `report-type`. A read receipt
+(`report-type=disposition-notification`) is not a delivery report. Types and parameters are
+compared ignoring case.
 
 A thread or References match only gives a candidate case for the agent, because a broker
 can send a new company into an old thread.

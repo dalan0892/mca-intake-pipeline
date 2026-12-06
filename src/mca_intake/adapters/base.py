@@ -40,8 +40,10 @@ class InboundItem:
     `sender`, `subject`, `body` and `headers` are untrusted data.
 
     Email sources also fill `message_id`, `in_reply_to` and `references` (each id as
-    `<...>`, the format of `outbox.message_id_header`), `subject` and `headers` (all
-    top-level headers in order, for the noise filter). Other sources leave them empty.
+    `<...>`, the format of `outbox.message_id_header`), `subject`, `headers` (all
+    top-level headers in order, for the noise filter) and `part_types` (the lowercase MIME
+    type of every part, depth first, the email itself first, for the noise filter). Other
+    sources leave them empty.
     """
 
     source: str
@@ -56,6 +58,7 @@ class InboundItem:
     references: tuple[str, ...] = ()
     subject: str = ""
     headers: tuple[tuple[str, str], ...] = ()
+    part_types: tuple[str, ...] = ()
 
 
 @runtime_checkable

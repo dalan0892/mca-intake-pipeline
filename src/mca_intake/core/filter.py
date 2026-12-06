@@ -23,6 +23,7 @@ _BULK_PRECEDENCE = {"bulk", "junk", "list"}
 REASON_LIMIT = 2000
 """The longest reason the Intake API accepts for a decision."""
 _ELLIPSIS = "…"
+_DELIVERY_STATUS_PART = "message/delivery-status"
 _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
 
 
@@ -56,12 +57,25 @@ def _signal(name: str, value: str) -> Signal | None:
     return None
 
 
-def _is_delivery_report(name: str, value: str) -> bool:
+def _is_delivery_report_type(name: str, value: str) -> bool:
     if name.strip().lower() != "content-type":
         return False
     content_type = value.strip().lower()
     media_type = content_type.split(";", 1)[0].strip()
     return media_type == "multipart/report" and bool(_DELIVERY_STATUS.search(content_type))
+
+
+def _is_delivery_report(item: InboundItem) -> bool:
+    """A delivery report by its `report-type`, or a multipart email with a delivery-status part.
+
+    Some mail servers leave `report-type` out or wrap the report in another multipart, so a
+    `message/delivery-status` part anywhere below a multipart top also marks a report.
+    """
+    if any(_is_delivery_report_type(n, v) for n, v in item.headers):
+        return True
+    if not item.part_types or not item.part_types[0].startswith("multipart/"):
+        return False
+    return _DELIVERY_STATUS_PART in item.part_types[1:]
 
 
 def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
@@ -72,7 +86,7 @@ def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
     auto-reply and mailing header as `Name: value`, in header order, joined by `; `, cut to
     `REASON_LIMIT` characters with a trailing `…` when longer.
     """
-    if item.attachments or any(_is_delivery_report(n, v) for n, v in item.headers):
+    if item.attachments or _is_delivery_report(item):
         return None
     found = [(_signal(n, v), f"{n}: {v}") for n, v in item.headers]
     signals = {signal for signal, _ in found if signal is not None}
