@@ -305,6 +305,30 @@ def test_named_inline_text_part_is_not_the_body(folder: Path, write_eml: WriteEm
     assert [a.filename for a in item.attachments] == ["notes.txt"]
 
 
+def related_email(start: str = "") -> bytes:
+    start_param = f'; start="{start}"' if start else ""
+    return (
+        b"From: mike@summitbridgefunding.example\n"
+        b"Message-ID: <rel@x>\n"
+        b'Content-Type: multipart/related; boundary="B"' + start_param.encode() + b"\n\n"
+        b"--B\nContent-Type: text/html\nContent-ID: <root@x>\n\n<p>HTML root</p>\n"
+        b"--B\nContent-Type: text/plain\nContent-ID: <res@x>\n\nresource text\n"
+        b"--B--\n"
+    )
+
+
+def test_related_body_comes_from_its_root(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", related_email())
+
+    assert read_one(folder).body == "HTML root"
+
+
+def test_related_root_follows_start_parameter(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", related_email(start="<res@x>"))
+
+    assert read_one(folder).body == "resource text"
+
+
 def test_body_is_empty_without_text_parts(folder: Path, write_eml: WriteEml) -> None:
     message = make_email()
     message.set_content(PDF, maintype="application", subtype="pdf")

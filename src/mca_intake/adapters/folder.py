@@ -67,7 +67,7 @@ def parse_eml(path: Path, *, source: str) -> InboundItem:
         external_id=external_id,
         sender=_sender(message),
         received_at=_received_at(message, path),
-        body=_body(parts),
+        body=_body(message),
         thread_key=thread_key(references, in_reply_to, external_id),
         attachments=_attachments(parts),
         message_id=message_id,
@@ -119,8 +119,8 @@ def _received_at(message: EmailMessage, path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
-def _body(parts: list[EmailMessage]) -> str:
-    texts = [p for p in parts if p.get_content_maintype() == "text" and not _is_attachment(p)]
+def _body(message: EmailMessage) -> str:
+    texts = list(_body_candidates(message))
     for part in texts:
         if part.get_content_subtype() == "plain":
             return _text(part)
@@ -128,6 +128,30 @@ def _body(parts: list[EmailMessage]) -> str:
         if part.get_content_subtype() == "html":
             return _html_to_text(_text(part))
     return ""
+
+
+def _body_candidates(part: EmailMessage) -> Iterator[EmailMessage]:
+    """Text parts that can be the body: no attachments, only the root of multipart/related."""
+    if _is_attachment(part):
+        return
+    if not part.is_multipart():
+        if part.get_content_maintype() == "text":
+            yield part
+        return
+    subparts = [sub for sub in part.iter_parts() if isinstance(sub, EmailMessage)]
+    if part.get_content_type() == "multipart/related":
+        subparts = _related_root(part, subparts)
+    for sub in subparts:
+        yield from _body_candidates(sub)
+
+
+def _related_root(part: EmailMessage, subparts: list[EmailMessage]) -> list[EmailMessage]:
+    start = part.get_param("start")
+    if isinstance(start, str):
+        for sub in subparts:
+            if sub.get("Content-ID", "").strip() == start.strip():
+                return [sub]
+    return subparts[:1]
 
 
 def _text(part: MIMEPart) -> str:
