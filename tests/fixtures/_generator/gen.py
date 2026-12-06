@@ -49,6 +49,7 @@ MID = {
     "request": "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>",
     "ooo": "<CAJ7kd9VtN3qL8mR2xW5pB9sY1cH6fK4gD0uE7aZ3nM8vQ2jT5w@mail.gmail.com>",
     "reply": "<CAJ7kd9Wm4pT9xR1nQ6sL3vB8yH2cF5gK7uD0aE4zN9rM1jX6qS@mail.gmail.com>",
+    "new_deal": "<CAJ7kd9Ys2hP6vN4mQ8xT1cR5bL9gF3kW7uE0aD2zM6nV4jK8pR@mail.gmail.com>",
 }
 
 WATERMARK_FONT = "DejaVuSans-Bold.ttf"
@@ -121,7 +122,9 @@ def _money(x: Decimal) -> str:
     return f"{x:,.2f}"
 
 
-APPLICATION_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
+Section = tuple[str, list[tuple[str, str]]]
+
+MARBLETON_SECTIONS: list[Section] = [
     (
         "BUSINESS INFORMATION",
         [
@@ -161,8 +164,95 @@ APPLICATION_SECTIONS: list[tuple[str, list[tuple[str, str]]]] = [
     ),
 ]
 
+QUEENS_SECTIONS: list[Section] = [
+    (
+        "BUSINESS INFORMATION",
+        [
+            ("Legal business name", "Queens Auto Repair LLC"),
+            ("DBA", "Queens Auto Repair"),
+            ("Entity type", "LLC (NY)"),
+            ("Federal Tax ID (EIN)", "00-0583164 (synthetic)"),
+            ("Business start date", "08/2016"),
+            ("Industry", "Auto repair / service shop"),
+            ("Address", "92-14 Ferrow Blvd, Jamaica, NY 11400 (fictional)"),
+            ("Business phone", "(718) 555-0144"),
+            ("Business email", "shop@queensautorepair.example"),
+            ("Monthly gross revenue (stated)", "$85,000"),
+            ("Bank", "Hudson Ridge Community Bank (fictional), acct ending 7731"),
+        ],
+    ),
+    (
+        "OWNER INFORMATION",
+        [
+            ("Owner name", "Luis Navarro (fictional)"),
+            ("Title / ownership", "Managing Member / 100%"),
+            ("Home address", "18 Linden Ct, Jamaica, NY 11400 (fictional)"),
+            ("SSN", "XXX-XX-0000 (synthetic)"),
+            ("Date of birth", "XX/XX/1977"),
+            ("Mobile", "(718) 555-0190"),
+            ("Email", "luis@queensautorepair.example"),
+        ],
+    ),
+    (
+        "FUNDING REQUEST",
+        [
+            ("Amount requested", "$45,000"),
+            ("Use of funds", "Second lift and diagnostic equipment"),
+            ("Existing advances / loans", "None"),
+            ("Landlord", "Ferrow Properties LLC (fictional), (718) 555-0110"),
+        ],
+    ),
+]
 
-def make_application(path: Path) -> None:
+
+@dataclass(frozen=True)
+class Merchant:
+    """What differs between the synthetic businesses in their PDFs."""
+
+    sections: list[Section]
+    signer: str
+    account: str
+    address: tuple[str, str, str, str]
+    card: str
+    supplier: str
+    rent: str
+    supply: str
+
+
+MARBLETON = Merchant(
+    sections=MARBLETON_SECTIONS,
+    signer="Daniel Okafor",
+    account="4417",
+    address=(
+        "MARBLETON DELI CORP",
+        "DBA MARBLETON DELI",
+        "418 CALLOWAY AVE UNIT 2",
+        "YONKERS NY 10700",
+    ),
+    card="CARD SETTLEMENT KESTRELPAY MERCH DEP ID 88104417",
+    supplier="ACH DEBIT NORTHGATE FOODSERVICE INV",
+    rent="ACH DEBIT CALLOWAY HOLDINGS RENT",
+    supply="DEBIT CARD PURCHASE RESTAURANT DEPOT-LIKE SUPPLY",
+)
+
+QUEENS = Merchant(
+    sections=QUEENS_SECTIONS,
+    signer="Luis Navarro",
+    account="7731",
+    address=(
+        "QUEENS AUTO REPAIR LLC",
+        "DBA QUEENS AUTO REPAIR",
+        "92-14 FERROW BLVD",
+        "JAMAICA NY 11400",
+    ),
+    card="CARD SETTLEMENT KESTRELPAY MERCH DEP ID 88107731",
+    supplier="ACH DEBIT PARTSLINE AUTO SUPPLY INV",
+    rent="ACH DEBIT FERROW PROPERTIES RENT",
+    supply="DEBIT CARD PURCHASE TIRE WHOLESALE-LIKE SUPPLY",
+)
+
+
+def make_application(path: Path, merchant: Merchant) -> None:
     c = _new_canvas(path, "Merchant Application - SAMPLE")
     _watermark(c)
     y = 750
@@ -173,7 +263,7 @@ def make_application(path: Path) -> None:
         50, y - 13, "ISO application form (fictional). Submitted to: Harborline Capital (fictional)"
     )
     y -= 40
-    for title, rows in APPLICATION_SECTIONS:
+    for title, rows in merchant.sections:
         c.setFont("Helvetica-Bold", 10)
         c.drawString(50, y, title)
         c.line(50, y - 3, 562, y - 3)
@@ -196,7 +286,7 @@ def make_application(path: Path) -> None:
     c.drawText(txt)
     y -= 45
     c.setFont("Helvetica-Oblique", 11)
-    c.drawString(60, y, "/s/ Daniel Okafor   (SYNTHETIC SIGNATURE)")
+    c.drawString(60, y, f"/s/ {merchant.signer}   (SYNTHETIC SIGNATURE)")
     c.setFont("Helvetica", 9)
     c.drawString(380, y, "Date: 11/30/2026")
     c.line(55, y - 4, 330, y - 4)
@@ -215,26 +305,21 @@ def _cents(rng: random.Random, low: int, high: int) -> Decimal:
     return Decimal(rng.randint(low, high)) / 100
 
 
-def _sales(d: date, rng: random.Random) -> list[Transaction]:
+def _sales(d: date, rng: random.Random, merchant: Merchant) -> list[Transaction]:
     """Card sales every day but Sunday, cash deposited on Mondays."""
     tx: list[Transaction] = []
     if d.weekday() != 6:
-        desc = "CARD SETTLEMENT KESTRELPAY MERCH DEP ID 88104417"
-        tx.append(Transaction(d, desc, _cents(rng, 185000, 305000), "credit"))
+        tx.append(Transaction(d, merchant.card, _cents(rng, 185000, 305000), "credit"))
     if d.weekday() == 0:
         tx.append(Transaction(d, "COUNTER DEPOSIT - CASH", _cents(rng, 150000, 260000), "credit"))
     return tx
 
 
-def _expenses(d: date, rng: random.Random) -> list[Transaction]:
+def _expenses(d: date, rng: random.Random, merchant: Merchant) -> list[Transaction]:
     """Fixed schedule of debits; the order of `rng` calls keeps the PDFs stable."""
     tx: list[Transaction] = []
     if d.weekday() == 1:
-        tx.append(
-            Transaction(
-                d, "ACH DEBIT NORTHGATE FOODSERVICE INV", _cents(rng, 620000, 840000), "debit"
-            )
-        )
+        tx.append(Transaction(d, merchant.supplier, _cents(rng, 620000, 840000), "debit"))
     if d.weekday() == 4:
         tx.append(
             Transaction(
@@ -242,7 +327,7 @@ def _expenses(d: date, rng: random.Random) -> list[Transaction]:
             )
         )
     if d.day == 1:
-        tx.append(Transaction(d, "ACH DEBIT CALLOWAY HOLDINGS RENT", Decimal("6800.00"), "debit"))
+        tx.append(Transaction(d, merchant.rent, Decimal("6800.00"), "debit"))
     if d.day == 12:
         tx.append(
             Transaction(d, "ACH DEBIT METRO POWER AND GAS", _cents(rng, 98000, 142000), "debit")
@@ -254,15 +339,16 @@ def _expenses(d: date, rng: random.Random) -> list[Transaction]:
     if d.day == 20:
         tx.append(Transaction(d, "ACH DEBIT HOLLIS MUTUAL INS PREM", Decimal("612.40"), "debit"))
     if d.day == 25:
-        desc = "DEBIT CARD PURCHASE RESTAURANT DEPOT-LIKE SUPPLY"
-        tx.append(Transaction(d, desc, _cents(rng, 90000, 160000), "debit"))
+        tx.append(Transaction(d, merchant.supply, _cents(rng, 90000, 160000), "debit"))
     return tx
 
 
-def _transactions(year: int, month: int, rng: random.Random) -> list[Transaction]:
+def _transactions(
+    year: int, month: int, rng: random.Random, merchant: Merchant
+) -> list[Transaction]:
     tx: list[Transaction] = []
     for d in _month_days(year, month):
-        tx += _sales(d, rng) + _expenses(d, rng)
+        tx += _sales(d, rng, merchant) + _expenses(d, rng, merchant)
     last = max(_month_days(year, month))
     tx.append(Transaction(last, "MONTHLY SERVICE FEE", Decimal("25.00"), "debit"))
     return tx
@@ -272,6 +358,7 @@ def _transactions(year: int, month: int, rng: random.Random) -> list[Transaction
 class Statement:
     """Totals of one synthetic monthly statement."""
 
+    merchant: Merchant
     first: date
     last: date
     opening: Decimal
@@ -298,15 +385,14 @@ def _statement_header(c: canvas.Canvas, st: Statement, page: int) -> None:
     c.setFont("Helvetica", 9)
     c.drawString(380, 750, "Business Checking Statement")
     c.drawString(380, 738, f"{st.first:%m/%d/%Y} through {st.last:%m/%d/%Y}")
-    c.drawString(380, 726, "Account number: XXXXXX4417")
+    c.drawString(380, 726, f"Account number: XXXXXX{st.merchant.account}")
     c.drawString(380, 714, f"Page {page}")
 
 
 def _statement_summary(c: canvas.Canvas, st: Statement) -> int:
     """Draw the address and the account summary; return the y where the detail starts."""
     c.setFont("Helvetica", 9)
-    address = ["MARBLETON DELI CORP", "DBA MARBLETON DELI", "418 CALLOWAY AVE UNIT 2"]
-    for i, line in enumerate([*address, "YONKERS NY 10700"]):
+    for i, line in enumerate(st.merchant.address):
         c.drawString(50, 705 - i * 12, line)
     y = 640
     c.setFont("Helvetica-Bold", 10)
@@ -337,10 +423,11 @@ def _statement_summary(c: canvas.Canvas, st: Statement) -> int:
 
 
 def make_statement(
-    path: Path, year: int, month: int, opening: Decimal, rng: random.Random
+    path: Path, year: int, month: int, opening: Decimal, rng: random.Random, merchant: Merchant
 ) -> Statement:
-    tx = _transactions(year, month, rng)
+    tx = _transactions(year, month, rng, merchant)
     st = Statement(
+        merchant=merchant,
         first=date(year, month, 1),
         last=max(_month_days(year, month)),
         opening=opening,
@@ -529,17 +616,46 @@ FUNDER_TO = ("", FUNDER[1])
 THREAD = (MID["request"], f"{MID['submission']} {MID['request']}")
 
 
+NEW_DEAL_TEXT = """Hi,
+
+Also another deal for you while we wait on Marbleton's November statement:
+Queens Auto Repair LLC (auto repair shop, Jamaica NY), TIB since 08/2016,
+requesting $45,000, no open positions.
+
+App and Nov statement attached.
+
+Thanks,
+Mike"""
+
+
+def _build_new_deal(out: Path, pdf_dir: Path, quote: Quote) -> None:
+    """Case 10: a new company sent into the Marbleton Deli thread."""
+    rng = random.Random(20261203)  # own seed: the Marbleton PDFs stay unchanged
+    app = pdf_dir / "QueensAutoRepair_App.pdf"
+    nov = pdf_dir / "QueensAutoRepair_Statements_Nov2026.pdf"
+    make_application(app, QUEENS)
+    make_statement(nov, 2026, 11, Decimal("26318.90"), rng, QUEENS)
+    when = datetime(2026, 12, 3, 11, 20, 9, tzinfo=ET)
+    m = base(BROKER, FUNDER_TO, "Re: " + SUBJECT, when, MID["new_deal"], THREAD)
+    _set_body(m, compose(NEW_DEAL_TEXT, quote))
+    for i, p in enumerate((app, nov), 5):
+        _attach(m, p, i)
+    write(m, out / "case_10" / "01_new_company_in_thread.eml")
+    for p in (app, nov):
+        logger.info("%s sha256 %s", p.name, hashlib.sha256(p.read_bytes()).hexdigest())
+
+
 def build(out: Path, pdf_dir: Path) -> None:
-    """Write the four emails of the story into `out` (the fixtures folder)."""
+    """Write the emails of cases 1, 2, 8 and 10 into `out` (the fixtures folder)."""
     rng = random.Random(20261201)  # fixed seed: same PDFs on every run
     app = pdf_dir / "MarbletonDeli_App.pdf"
     sep = pdf_dir / "MarbletonDeli_Statements_Sep2026.pdf"
     oct_ = pdf_dir / "MarbletonDeli_Statements_Oct2026.pdf"
     nov = pdf_dir / "MarbletonDeli_Statements_Nov2026.pdf"
-    make_application(app)
-    s_sep = make_statement(sep, 2026, 9, Decimal("18452.37"), rng)
-    s_oct = make_statement(oct_, 2026, 10, s_sep.closing, rng)
-    s_nov = make_statement(nov, 2026, 11, s_oct.closing, rng)
+    make_application(app, MARBLETON)
+    s_sep = make_statement(sep, 2026, 9, Decimal("18452.37"), rng, MARBLETON)
+    s_oct = make_statement(oct_, 2026, 10, s_sep.closing, rng, MARBLETON)
+    s_nov = make_statement(nov, 2026, 11, s_oct.closing, rng, MARBLETON)
     avg = (s_sep.credits + s_oct.credits) / 2
 
     # 1) The broker's submission (case 1)
@@ -580,6 +696,8 @@ def build(out: Path, pdf_dir: Path) -> None:
     _set_body(m4, compose(REPLY_TEXT, Quote(WROTE_2, *b2)))
     _attach(m4, nov, 4)
     write(m4, out / "case_02" / "01_reply_with_statement.eml")
+
+    _build_new_deal(out, pdf_dir, Quote(WROTE_2, *b2))
 
     for st in (s_sep, s_oct, s_nov):
         logger.info("%s: credits %s, closing %s", f"{st.first:%b}", st.credits, st.closing)

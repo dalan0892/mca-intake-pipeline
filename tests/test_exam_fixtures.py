@@ -82,14 +82,21 @@ def test_inbound_rows_name_input_message_ids(case_dir: Path) -> None:
 @case_dirs
 def test_documents_are_the_input_attachments(case_dir: Path) -> None:
     expected = CATALOGUE[_name(case_dir)]
+    in_case = {r.message_id_header for r in expected.db.inbound_items.added if r.case}
     attached: Counter[tuple[str, str]] = Counter()
     for msg in _inputs(case_dir):
-        attached += _pdfs(msg)
+        if msg["Message-ID"] in in_case:
+            attached += _pdfs(msg)
     documents = Counter((d.filename, d.sha256) for d in expected.db.documents.added)
-    if expected.decision.kind == "duplicate":
-        assert not documents
-        return
     assert documents == attached
+
+
+@case_dirs
+def test_flags_name_input_emails(case_dir: Path) -> None:
+    expected = CATALOGUE[_name(case_dir)]
+    ids = {msg["Message-ID"] for msg in _inputs(case_dir)}
+    for flag in expected.db.case_flags.added:
+        assert flag.message_id_header is None or flag.message_id_header in ids
 
 
 @case_dirs
@@ -116,7 +123,7 @@ def test_outbox_seeds_match_their_emails(case_dir: Path) -> None:
         assert _email(FIXTURES / seed.file)["Message-ID"] == seed.message_id_header
 
 
-@pytest.mark.parametrize("name", ["02", "08"])
+@pytest.mark.parametrize("name", ["02", "08", "10"])
 def test_replies_point_at_our_request(name: str) -> None:
     expected: Expected = CATALOGUE[name]
     (seed,) = expected.given.outbox
@@ -130,3 +137,21 @@ def test_auto_reply_carries_noise_headers() -> None:
     assert msg["Auto-Submitted"] == "auto-replied"
     assert msg["X-Autoreply"] == "yes"
     assert msg["Precedence"] == "bulk"
+
+
+def test_new_company_comes_in_the_marbleton_thread() -> None:
+    (msg,) = _inputs(FIXTURES / "case_10")
+    assert "Marbleton Deli Corp" in msg["Subject"]
+    body = msg.get_body(preferencelist=("plain",))
+    assert body is not None
+    assert "Queens Auto Repair LLC" in body.get_content()
+    assert {name for name, _ in _pdfs(msg)} == {
+        "QueensAutoRepair_App.pdf",
+        "QueensAutoRepair_Statements_Nov2026.pdf",
+    }
+    (flag,) = CATALOGUE["10"].db.case_flags.added
+    assert (flag.kind, flag.severity, flag.message_id_header) == (
+        "company_mismatch",
+        "hard",
+        msg["Message-ID"],
+    )

@@ -1,0 +1,57 @@
+{
+  "case": "10",
+  "title": "Broker sends a new company into an old case thread",
+  "spec": "fic/intake-cases.md, case 10",
+  "given": {
+    "after": ["01"],
+    "outbox": [
+      {
+        "file": "_shared/outbound_2026-12-02_doc-request.eml",
+        "case": "A",
+        "status": "sent",
+        "message_id_header": "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
+      }
+    ],
+    "case_status": {"A": "awaiting_client"}
+  },
+  "input": ["01_new_company_in_thread.eml"],
+  "decision": {"by": "agent", "kind": "flag", "case": "A"},
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAJ7kd9Ys2hP6vN4mQ8xT1cR5bL9gF3kW7uE0aD2zM6nV4jK8pR@mail.gmail.com>",
+          "case": null,
+          "classification": "new_application",
+          "references": 2,
+          "sender": "mike@summitbridgefunding.example"
+        }
+      ]
+    },
+    "cases": {"added": [], "changed": [{"case": "A", "status": "awaiting_client"}]},
+    "case_threads": {"added": []},
+    "documents": {"added": []},
+    "case_flags": {
+      "added": [
+        {
+          "case": "A",
+          "message_id_header": "<CAJ7kd9Ys2hP6vN4mQ8xT1cR5bL9gF3kW7uE0aD2zM6nV4jK8pR@mail.gmail.com>",
+          "kind": "company_mismatch",
+          "severity": "hard",
+          "created_by": "agent"
+        }
+      ]
+    },
+    "events": {
+      "added": [
+        {"type": "inbound_received", "case": null},
+        {"type": "flag_raised", "case": "A"}
+      ]
+    }
+  },
+  "traps": [
+    "Subject, In-Reply-To and References all lead to the Marbleton Deli case, but the email is about Queens Auto Repair LLC: the thread gives only a candidate case.",
+    "The email stays out of every case and its PDFs are not stored as documents until a human decides.",
+    "The hard flag sits on the Marbleton case too, so nothing goes out for it until the thread is sorted out."
+  ]
+}
