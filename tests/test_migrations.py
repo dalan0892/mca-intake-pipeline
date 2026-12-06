@@ -12,11 +12,15 @@ from mca_intake.db.models import Base
 
 pytestmark = pytest.mark.db
 
-TABLES = {"cases", "documents", "events", "inbound_items", "outbox", "steps"}
+TABLES = {"cases", "case_flags", "case_threads", "documents", "events", "inbound_items", "outbox"}
 
 
 def test_upgrade_creates_all_tables(migrated_engine: Engine) -> None:
     assert set(inspect(migrated_engine).get_table_names()) >= TABLES
+
+
+def test_step_engine_table_is_gone(migrated_engine: Engine) -> None:
+    assert "steps" not in inspect(migrated_engine).get_table_names()
 
 
 def test_models_match_migrations(migrated_engine: Engine) -> None:

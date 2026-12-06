@@ -1,106 +1,98 @@
 # Roadmap
 
-The build is split into 11 stages. The numbers match the yellow circles in
-[pipeline.png](pipeline.png) (the diagram predates [decisions](decisions.md) D2 and D5: it
-still shows SQLite and an `intake` label).
+The plan changed on 6 December 2026 ([decisions](decisions.md) D11–D17): instead of our own
+step engine, a code filter plus an agent that works through tools over our API. The old
+11-stage plan (step engine first) is replaced by the stages below.
 
-> **Before building stage 2 or any later stage:** D wants to discuss the stage in detail
-> first. Start a stage with a short design proposal (tables, interfaces, open questions) and
-> wait for agreement before writing code.
+The working plan, with every sub-step and its status, is kept with D outside the repository;
+this file is the summary. **One sub-step is one PR.** Before each sub-step D gets a short
+design proposal (tables, interfaces, tests, open questions); code starts after agreement,
+and nothing is merged without D's "yes".
 
 | # | Stage | Status |
 |---|---|---|
-| 1 | Skeleton | done (PR 6) |
-| 2 | Step engine | next, to discuss |
-| 3 | Gmail + Drive ingest | planned |
-| 4 | Parse, classify, extract, eval | planned |
-| 5 | Rules, `check_package`, pack skill | planned |
-| 6 | Follow-up draft and `/approve` | planned |
-| 7 | HubSpot + Google Sheets | planned |
-| 8 | API + MCP server | planned |
-| 9 | Morning digest, optional n8n flow | planned |
-| 10 | Tests, synthetic packages, README, demo video | planned |
-| 11 | RAG agent over `knowledge/` | optional |
+| 0 | Skeleton: repo, CI, PostgreSQL + Alembic, FastAPI `/health`, docker-compose | done (PR 2–8) |
+| 1 | Test emails for cases 1, 2, 8 (`.eml`, synthetic PDFs, expected results) | done (outside the repo) |
+| 2 | API and schema: the rules live here | in progress |
+| 3 | Code filter + `FolderSource` on cases 1, 2, 8 | planned |
+| 4 | Tools in code, prompt and agent on 3 emails | planned |
+| 5 | Exam script: cases as evals in CI | planned |
+| 6 | Schedule: polling and `POST /poll` | planned |
+| 7 | Export: outbox to Drive, HubSpot, Sheets, approved emails, summary | planned |
+| 8 | Gmail adapter | planned |
+| 9 | MCP server for other clients | planned |
+| 10 | The remaining intake cases, one at a time | planned |
 
-## 1. Skeleton (done)
+## 2. API and schema
 
-Repository, CI, Claude Code setup, `src/` layout, settings, PostgreSQL 16 schema with Alembic
-(`cases`, `inbound_items`, `documents`, `steps`, `events`, `outbox`), FastAPI `/health`,
-docker-compose (`db`, `migrate`, `api`), `Source` protocol and `InboundItem`.
+The rules live in the API: a repeated call never creates anything twice (D12).
 
-## 2. Step engine
+- 2.1 Schema: `case_threads`, `case_flags`, `outbox.message_id_header`, `documents.sha256`
+  format check; `steps` dropped.
+- 2.2 Inbound email: `inbound_items` gets Message-ID, In-Reply-To, References; dedup by
+  Message-ID; `GET` new / one email.
+- 2.3 `find_case`: by References / `thread_key`, by the Message-ID of our sent emails, by
+  company and sender. Returns candidates, not a verdict.
+- 2.4 `record_decision` (link / new case / noise): checks that the case is open (a closed one
+  gives 409), writes `events`. An email joins a case only when the agent confirms it.
+- 2.5 `flag_for_review` and `GET /cases/{id}`.
 
-- Queue on the `steps` table, claimed with `SELECT ... FOR UPDATE SKIP LOCKED`.
-- Retries for transient errors only (429, 5xx, timeouts) after 1, 5 and 30 minutes; other
-  errors go straight to `failed` + `needs_review`.
-- Recovery of stuck steps by an expiring lease (`locked_until`), not by "running for too long".
-- Every transition writes to `events` (audit trail).
-- Email sending gets its own protocol later: `sending` → `sent`, check Gmail before a retry.
-- Test fixtures: inbound test emails as fixtures start here (see "Test harness").
+Tests run on a real PostgreSQL, no mocks (D17).
 
-## 3. Gmail + Drive ingest
+## 3. Code filter + `FolderSource`
 
-- Gmail adapter implementing `Source`: dedicated mailbox, reads all inbound mail, no filter
-  (D5). Polling for the demo; `historyId` sync and push as the production option.
-- Dedup by `(source, external_id)` and attachment hash; case linking by `thread_key`, then
-  sender + company; ambiguity goes to `needs-review`.
-- Labels `processed`, `ignored`, `needs-review` set by the service.
-- `store_files`: attachments to Drive (Clients folder, `DRIVE_ROOT_FOLDER_ID`), dedup by hash.
-- Remove `GMAIL_INTAKE_LABEL` from settings and `.env.example`.
-- Fixtures: the 15 synthetic emails in [sample-intake-emails.md](sample-intake-emails.md).
+- `FolderSource`: a folder of `.eml` files → `InboundItem` (`external_id` = Message-ID,
+  `thread_key` from the References chain). What to use for a file without a Message-ID is
+  decided in the 3.1 design.
+- The filter decides on its own only duplicates (Message-ID) and noise (auto-replies by
+  `Auto-Submitted`, `X-Autoreply`, `Precedence` and similar headers). A thread or References
+  match only gives a candidate case to the agent (D13).
 
-## 4. Parse, classify, extract, eval
+## 4. Tools, prompt, agent
 
-- pdfplumber for text and tables; pages without text go to Claude as a PDF document.
-- `classify` (a cheaper model is fine) and `extract` (JSON schema per document type, with
-  `page` and `source_text` per field, cached by file hash).
-- Quote verification per page; bank statement transactions parsed by code from tables where
-  possible, Claude labels only the header and unclear counterparties.
-- Synthetic statement generator with `expected.json` per package, and `make eval` with
-  accuracy per field.
+- Tools in code: `list_new_emails`, `get_email`, `find_case`, `record_decision`,
+  `flag_for_review`, thin wrappers over the API; email text is marked as data.
+- Agent on the Anthropic SDK tool runner: one email per run, `max_turns`, a fixed model, only
+  our tools, nothing that sends anything out.
+- Prompt: with a candidate case, confirm the company is the same, otherwise a hard flag and
+  the email stays out of the case; below ~0.8 confidence, `flag_for_review`.
+- Shadow mode first: the agent only records decisions and `events`.
 
-## 5. Rules, `check_package`, skill
+## 5. Exam
 
-- `packs/mca/rules.yaml` and `checks.py`: completeness, revenue, other MCA positions, balance
-  reconciliation and month continuity, all with `Decimal`.
-- `needs_review` with reasons.
-- `packs/mca/SKILL.md` so Claude Desktop / Code can work with cases through the MCP server.
+Machine-readable expectations per case, a script that runs the cases and compares decisions
+and database changes, evals in CI (cases 1, 2, 8 first).
 
-## 6. Follow-up draft and `/approve`
+## 6. Schedule
 
-Claude drafts the follow-up from `templates/`; a human approves through `/approve`; `send`
-replies in the same Gmail thread (`threadId`, `In-Reply-To`, `References`). The client's
-reply is ingested into the same case.
+Polling on a schedule and on demand (`POST /poll`) with protection against two runs at once;
+a service in docker-compose.
 
-## 7. HubSpot + Google Sheets
+## 7. Export
 
-Idempotent sync through the outbox: HubSpot upsert by `case_id`, Sheets row by `case_id`,
-mapping from `crm_map.yaml`.
+Plain code, no LLM: a small outbox with retries of transient errors (1 / 5 / 30 min),
+idempotent: Drive (files, dedup `case_id + sha256`), HubSpot, Sheets and the summary by
+`case_id`, emails a human approved by `outbox.id` (into the case's thread, recipient from the
+thread).
 
-## 8. API + MCP
+## 8. Gmail adapter
 
-FastAPI `/cases`, `/drafts/send`, `/steps/retry`, `/stats`, `/approve`; an MCP server
-(FastMCP) on top of the API.
+`GmailSource`: dedicated mailbox, the Spam folder once an hour, labels `processed`,
+`ignored`, `needs-review`, Message-ID of our sent emails.
 
-## 9. Morning digest, optional n8n
+## 9. MCP server
 
-Daily summary at 8:00 with new, complete, waiting and `needs_review` cases. Optional n8n
-flow (Gmail trigger → API).
+A thin MCP wrapper over the same API for other clients: an underwriter in Claude Desktop or
+Copilot, a summary agent, the client's systems. The intake agent does not go through it.
 
-## 10. Tests, synthetic packages, README, video
+## 10. Remaining cases
 
-Ten synthetic packages including bad cases (scan without text, missing month, table split
-across pages, another MCA's debits, email with a prompt injection), the eval table in the
-README, a demo video.
+Each of the 26 intake cases gets an email, expectations, an eval in CI and a code change if
+needed. Case 10 (new company in an old thread) and case 22 (instructions inside an email) are
+required.
 
-## 11. RAG agent (optional)
+## Later
 
-An agent over `packs/<pack>/knowledge/`, only if it pays for itself.
-
-## Test harness
-
-- **Stages 2–3:** inbound emails as fixtures (`tests/fixtures/`), starting with the 15 in
-  `sample-intake-emails.md`, each with its expected classification and case linking.
-- **Stage 4:** a synthetic bank statement generator (PDFs plus `expected.json`) and
-  `make eval` that reports field accuracy per document type and cost per case.
-- **Stage 10:** the generator grows into the ten demo packages, bad cases included.
+PDF parsing (pdfplumber, scans to Claude), classification and extraction, package checks in
+code (balance reconciliation, `Decimal`), company name confirmation, follow-up drafts,
+leaving shadow mode, README and demo video. These are split into steps when we get there.
