@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from mca_intake.api.cases import (
@@ -14,7 +15,7 @@ from mca_intake.api.cases import (
     normalize_company,
     rank_candidates,
 )
-from mca_intake.db.models import Case, CaseThread, InboundItemRecord, Outbox
+from mca_intake.db.models import Case, CaseThread, Event, InboundItemRecord, Outbox
 
 T0 = datetime(2026, 12, 1, tzinfo=UTC)
 THREAD = "<first@mail.gmail.com>"
@@ -173,7 +174,39 @@ class TestCandidates:
         add_email(session, message_id="<b@x>", case_id=second)
         item_id = add_email(session, references=["<a@x>", "<b@x>"])
 
-        assert {c["case_id"] for c in candidates(client, item_id)} == {str(first), str(second)}
+        assert [c["case_id"] for c in candidates(client, item_id)] == [str(second), str(first)]
+
+    def test_reference_to_a_case_comes_before_a_thread_match(
+        self, client: TestClient, session: Session
+    ) -> None:
+        by_thread = add_case(session, age_days=0)
+        by_reference = add_case(session, thread=None, age_days=5)
+        add_email(session, message_id="<in-case@x>", case_id=by_reference)
+        item_id = add_email(session, thread_key=THREAD, references=["<in-case@x>"])
+
+        assert [(c["case_id"], c["match"]) for c in candidates(client, item_id)] == [
+            (str(by_reference), "references"),
+            (str(by_thread), "thread"),
+        ]
+
+    def test_looking_up_candidates_writes_nothing(
+        self, client: TestClient, session: Session
+    ) -> None:
+        case_id = add_case(session)
+        session.add(Outbox(case_id=case_id, channel="email", message_id_header="<ob9@intake>"))
+        session.flush()
+        item_id = add_email(session, thread_key=THREAD, references=["<ob9@intake>"])
+        tables = (Event, Case, CaseThread, InboundItemRecord, Outbox)
+        before = [session.scalar(select(func.count()).select_from(t)) for t in tables]
+
+        assert candidates(client, item_id)
+        session.expire_all()
+
+        assert [session.scalar(select(func.count()).select_from(t)) for t in tables] == before
+        item = session.get(InboundItemRecord, item_id)
+        assert item is not None
+        assert item.case_id is None
+        assert item.classification is None
 
     def test_email_does_not_find_a_case_through_itself(
         self, client: TestClient, session: Session
@@ -204,6 +237,15 @@ class TestCasesByCompany:
 
         assert response.status_code == 200
         assert [c["case_id"] for c in response.json()] == [str(case_id)]
+
+    def test_tabs_and_newlines_in_a_stored_name_do_not_matter(
+        self, client: TestClient, session: Session
+    ) -> None:
+        case_id = add_case(session, company="\tSunrise\nDeli Inc\n")
+
+        found = client.get("/cases", params={"company": "Sunrise Deli Inc"}).json()
+
+        assert [c["case_id"] for c in found] == [str(case_id)]
 
     def test_unknown_company_gives_no_cases(self, client: TestClient, session: Session) -> None:
         add_case(session)

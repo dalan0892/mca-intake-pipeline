@@ -174,7 +174,8 @@ def get_cases_by_company(
     wanted = normalize_company(company)
     if not wanted:
         return []
-    stored = func.lower(func.regexp_replace(func.btrim(Case.company_name), r"\s+", " ", "g"))
+    # Collapse every whitespace run (tabs, newlines too) to one space first, then trim it.
+    stored = func.lower(func.btrim(func.regexp_replace(Case.company_name, r"\s+", " ", "g")))
     cases = session.scalars(
         select(Case)
         .where(stored == wanted)
