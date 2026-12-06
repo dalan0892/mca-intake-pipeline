@@ -1,1 +1,1 @@
-"""Generic pipeline core: step engine and steps (stage 2+)."""
+"""Intake core: the place for the code filter and the agent tools (not built yet)."""
