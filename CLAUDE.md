@@ -25,7 +25,8 @@ src/mca_intake/
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   api/            app.py (create_app() for tests), deps.py (get_session), inbound.py
                   (POST /inbound with dedup, GET /inbound/new, GET /inbound/{id}), cases.py
-                  (GET /inbound/{id}/candidates, GET /cases?company=)
+                  (GET /inbound/{id}/candidates, GET /cases?company=), decisions.py
+                  (POST /inbound/{id}/decision, POST /flags)
 packs/mca/, packs/construction/   domain packs (empty until classification/extraction)
 migrations/       Alembic env and versions/
 docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api

@@ -218,7 +218,7 @@ class Document(TimestampMixin, Base):
         ForeignKey("inbound_items.id", ondelete="SET NULL")
     )
     filename: Mapped[str] = mapped_column(String(255))
-    content_type: Mapped[str] = mapped_column(String(100))
+    content_type: Mapped[str] = mapped_column(String(255))
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     storage_uri: Mapped[str | None] = mapped_column(Text)
     doc_type: Mapped[str | None] = mapped_column(String(50))
