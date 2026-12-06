@@ -99,9 +99,11 @@ finished work; a test writer writes the acceptance tests; a lane implements the 
 2. **Branch** off `main`: `feature/<name>` or `fix/<name>` (lowercase, digits, `.`, `_`, `-`).
 3. **Build** the spec, touching only your lane's files. In parallel the test writer writes
    the acceptance tests (see below).
-4. **Check** with `make db && make check` until green. The implementer runs only its own
-   tests; the coordinator runs the acceptance tests on the branch and reports failures as
-   "test N (rule N) fails: expected X, got Y".
+4. **Check** with `make db && make check` until green, while the branch holds only your own
+   tests. Once the coordinator has merged the `tests/<step>` branch into yours, run only
+   `make lint typecheck` and your own test files (`pytest tests/<your files>`), never the
+   whole suite. The coordinator runs the full check with the acceptance tests and reports
+   failures as "test N (rule N) fails: expected X, got Y".
 5. **PR** into `main`: Conventional Commits title, every section of
    `.github/pull_request_template.md` filled in, link to the spec.
 6. **Coordinator review:** the PR is compared with the spec point by point, an independent

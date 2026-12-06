@@ -27,7 +27,9 @@ small steps, and **one step is one PR**.
    Branch names use lowercase letters, digits, `.`, `_` and `-`.
 3. **Build**, changing only the files of your lane (see below). In parallel a test writer
    writes the acceptance tests (see "Acceptance tests").
-4. **Check:** run `make db` and `make check` until green.
+4. **Check:** run `make db` and `make check` until green while the branch holds only your
+   own tests. After the acceptance tests are merged into your branch, run only
+   `make lint typecheck` and your own test files; the coordinator runs the full check.
 5. **Open a PR** into `main` and fill in the PR template. The title follows
    [Conventional Commits](https://www.conventionalcommits.org/):
    `feat: add Gmail polling`, `fix(sheets): handle empty rows`.
