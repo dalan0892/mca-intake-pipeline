@@ -27,9 +27,10 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | Settings | `src/mca_intake/config.py` | built |
 | Schema and migrations | `src/mca_intake/db/`, `migrations/` | built |
 | `Source` interface, `FolderSource` | `src/mca_intake/adapters/` | built |
-| Inbound email API | `src/mca_intake/api/` | built |
-| Exam fixtures and format | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8 |
-| Case API (`find_case`, `record_decision`, `flag_for_review`, `GET /cases/{id}`) | `src/mca_intake/api/` | not built |
+| Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py` | built |
+| Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py` | built |
+| Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18 |
+| Decisions and flags (`record_decision`, `flag_for_review`, `GET /cases/{id}`) | `src/mca_intake/api/` | not built |
 | Code filter | `src/mca_intake/core/` | not built |
 | Agent and its tools | `src/mca_intake/core/` | not built |
 | Exam script and evals in CI | `tests/exam/` | not built |
@@ -59,9 +60,13 @@ The API is the only writer to the database. Its rules:
 - **Dedup of emails** by Message-ID across the whole database (one email can reach two
   mailboxes), otherwise by `(source, external_id)`. A duplicate writes nothing; the API
   answers `duplicate: true`.
-- **Case lookup** by References and `thread_key`, including the Message-ID of our own sent
-  emails (`outbox.message_id_header`), and by company and sender. It returns candidates,
-  never a verdict. Sender alone never links an email to a case.
+- **Candidate cases** for an email (`GET /inbound/{id}/candidates`), read-only: by the
+  Message-ID of our own sent emails (`outbox.message_id_header`), by References to an email
+  of a case, and by a thread of the same source. One row per case with its strongest link,
+  ordered by link strength, open cases before closed, newer first; closed cases come back
+  with `open=false`. Candidates are never a verdict, and the sender never makes a case a
+  candidate.
+- **Cases by company** (`GET /cases?company=`): exact match ignoring case and extra spaces.
 - **Decisions** (link / new case / noise) check that the case is open: a closed case gives
   409. Every decision is written to `events`.
 - **Files** are deduplicated by `case_id + sha256`.

@@ -25,7 +25,8 @@ small steps, and **one step is one PR**.
    - `fix/<short-name>` for bug fixes, e.g. `fix/duplicate-messages`
 
    Branch names use lowercase letters, digits, `.`, `_` and `-`.
-3. **Build** with tests, changing only the files of your lane (see below).
+3. **Build**, changing only the files of your lane (see below). In parallel a test writer
+   writes the acceptance tests (see "Acceptance tests").
 4. **Check:** run `make db` and `make check` until green.
 5. **Open a PR** into `main` and fill in the PR template. The title follows
    [Conventional Commits](https://www.conventionalcommits.org/):
@@ -34,12 +35,25 @@ small steps, and **one step is one PR**.
    checks CI, coverage and CodeRabbit. Anything off goes back to the author.
 7. **CodeRabbit.** Wait for its review and work through every comment: fix what is right,
    answer the rest on its thread with the reason. Tell D what was fixed and what was not.
-8. **Merge** with **Squash and merge** after D's "yes", so each PR becomes one commit on
-   `main` named after the PR title.
+8. **Merge** with **Squash and merge** once the review is passed, CI is green and every
+   CodeRabbit comment is handled, so each PR becomes one commit on `main` named after the PR
+   title. A merge needs no separate "yes" from D; the spec does.
+
+### Acceptance tests
+
+Acceptance tests are written by a separate, isolated test writer from the approved spec
+alone, on a `tests/<step>` branch, one or more per numbered rule. The implementer writes the
+code on `feature/<step>` and does not see these tests (their own unit tests do not count as
+acceptance tests); the test writer does not see the code. They do not talk directly: the
+coordinator runs the tests on the implementer's branch and passes on only "test N (rule N)
+fails: expected X, got Y". A failure goes back to the implementer (bug) or the test writer
+(wrong reading of the spec); an unclear spec goes to D. The test branch is merged into
+`feature/<step>`, and the step reaches `main` as one PR.
 
 ### Definition of done
 
-- a test for every rule of the spec; database behaviour tested on a real PostgreSQL;
+- an acceptance test for every rule of the spec, passing; database behaviour tested on a
+  real PostgreSQL;
 - `make check` and CI green;
 - at least 90% coverage of new code;
 - every CodeRabbit comment fixed or answered;
@@ -53,6 +67,7 @@ small steps, and **one step is one PR**.
 | API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests; the only lane that changes the schema |
 | Email reading | `src/mca_intake/adapters/` and its tests; no database |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script; no application code |
+| Test writer | the acceptance tests of its step in `tests/`; no application code |
 
 Shared files (docs, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`, Docker files,
 `.env.example`) change only through the coordinator.
@@ -65,8 +80,10 @@ Shared files (docs, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`, Docker
 
 ## Forbidden
 
-- Committing to `main`; merging without D's "yes" or before CodeRabbit is handled.
-- Code before the spec is approved, or beyond it.
+- Committing to `main`; merging before the review, green CI and handled CodeRabbit comments.
+- Code before D approves the spec, or beyond it.
+- An implementer reading or changing the acceptance tests, or a test writer reading the
+  implementation, before the step is merged.
 - Changing files outside your lane.
 - Skipping, deleting or weakening tests; silencing a linter rule without a comment why.
 - Money computed by an LLM: amounts and verdicts are Python with `Decimal`.

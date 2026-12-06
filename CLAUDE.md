@@ -30,8 +30,8 @@ exports finished cases to Drive, HubSpot and Sheets, and drafts follow-up emails
 human approves before they are sent.
 
 What exists today: settings, the PostgreSQL schema with Alembic, the FastAPI app with
-`/health` and the inbound email API, the `Source` interface with a folder-of-`.eml` adapter,
-the exam fixtures for intake cases 1, 2 and 8, docker-compose and CI. Everything else in
+`/health`, the inbound email API and the candidate-case lookup, the `Source` interface with a folder-of-`.eml` adapter,
+the exam format and fixtures for intake cases 1, 2, 8, 10 and 18, docker-compose and CI. Everything else in
 `docs/architecture.md` is the target design; build it only through approved steps.
 
 ## How it is built
@@ -73,10 +73,13 @@ Details, tables and data flow: `docs/architecture.md`.
 ```
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env; get_settings()
+  errors.py       project exceptions: IntakeError and its subclasses
   core/           intake logic: code filter, agent tools
   adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
-  api/            app.py (create_app()), deps.py (get_session), inbound.py (inbound email API)
+  api/            app.py (create_app()), deps.py (get_session), inbound.py (POST /inbound,
+                  GET /inbound/new, GET /inbound/{id}), cases.py (GET /inbound/{id}/candidates,
+                  GET /cases?company=)
 packs/mca/, packs/construction/   domain packs (configuration, not core code)
 migrations/       Alembic env and versions/
 tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)
@@ -85,16 +88,17 @@ docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
 
 ## How a step is done
 
-Work is split into small steps. **One step is one PR.** Roles: the owner (D) sets goals,
-approves every spec and every merge; the coordinator assigns steps to lanes, checks results
-and brings D only finished work; a lane does the step.
+Work is split into small steps. **One step is one PR.** Roles: the owner (D) sets goals and
+approves every spec; the coordinator assigns steps, checks results, merges and brings D only
+finished work; a test writer writes the acceptance tests; a lane implements the step.
 
 1. **Breakdown.** Before any code: a short design proposal (what changes, tables and
    interfaces, a list of tests with one test per rule, open questions). After D's "yes" it is
    the step's spec, a contract: build exactly that. A change of scope needs a new "yes".
 2. **Branch** off `main`: `feature/<name>` or `fix/<name>` (lowercase, digits, `.`, `_`, `-`).
-3. **Build** the spec, with tests, touching only your lane's files.
-4. **Check** with `make db && make check` until green.
+3. **Build** the spec, touching only your lane's files. In parallel the test writer writes
+   the acceptance tests (see below).
+4. **Check** with `make db && make check` until green, acceptance tests included.
 5. **PR** into `main`: Conventional Commits title, every section of
    `.github/pull_request_template.md` filled in, link to the spec.
 6. **Coordinator review:** the PR is compared with the spec point by point, an independent
@@ -102,16 +106,38 @@ and brings D only finished work; a lane does the step.
    PR goes back to the lane.
 7. **CodeRabbit:** wait for its review and work through every comment: fix what is right,
    answer the rest on its thread with the reason. Tell D briefly what was fixed and what not.
-8. **Merge** only after D's "yes", with squash merge.
+8. **Merge** with squash merge once the coordinator review is passed, CI is green and every
+   CodeRabbit comment is handled. A merge needs no separate "yes" from D; the spec does.
 
 `/new-feature <name>` walks through steps 2–5.
+
+### Acceptance tests are written by a separate agent
+
+The approved spec is the only thing the test writer and the implementer share.
+
+- **Test writer:** an isolated agent that writes the step's acceptance tests from the spec
+  alone, one or more per numbered rule, only in `tests/`, on a branch `tests/<step>`. It never
+  sees the implementer's code.
+- **Implementer:** writes the code from the spec in its lane on `feature/<step>`. It never
+  sees the acceptance tests. It may write its own unit tests; they do not count as
+  acceptance tests.
+- The two never talk directly and never pass code or tests to each other. Only the
+  coordinator links them, and only in the form "test N (rule N) fails: expected X, got Y".
+- The coordinator runs the acceptance tests on the implementer's branch. A failure is either
+  a bug in the code (back to the implementer) or a wrong reading of the spec (back to the
+  test writer); if the spec itself is unclear, D clarifies it.
+- The test branch is merged into `feature/<step>`, and the step goes into `main` as one PR
+  once everything is green.
+
+If you are given one of these roles, do not look for, read or ask for the other side's
+work.
 
 ### Definition of done
 
 A step is done only when all of these hold:
 
-- every rule in the spec has a test that fails without it; database behaviour is tested on a
-  real PostgreSQL;
+- every rule in the spec has an acceptance test from the test writer, and it passes;
+  database behaviour is tested on a real PostgreSQL;
 - `make check` and all CI checks are green;
 - coverage of new code is at least 90%;
 - every CodeRabbit comment is fixed or answered;
@@ -125,6 +151,7 @@ A step is done only when all of these hold:
 | API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests. Only this lane changes the schema. |
 | Email reading | `src/mca_intake/adapters/` and its tests. It does not touch the database. |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script. It does not touch application code. |
+| Test writer | the acceptance tests of its step in `tests/`. It does not touch application code. |
 
 Shared files (`CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `pyproject.toml`,
 `Makefile`, `.github/`, `.claude/`, `docker-compose.yml`, `Dockerfile`, `.env.example`)
@@ -142,8 +169,11 @@ the coordinator; do not edit it yourself. New lanes are added to this table when
 
 ## What is forbidden
 
-- Committing to `main`, merging without D's "yes", or merging before CodeRabbit is handled.
-- Writing code before the spec is approved, or building more than the spec says.
+- Committing to `main`; merging before the coordinator review, green CI and handled
+  CodeRabbit comments.
+- Writing code before D approves the spec, or building more than the spec says.
+- An implementer reading or changing the acceptance tests, or a test writer reading the
+  implementation, before the step is merged.
 - Changing files outside your lane.
 - Skipping, deleting or weakening a test to get green; `# noqa` or `type: ignore` without a
   comment saying why.
