@@ -35,6 +35,8 @@ NAMING_CONVENTION = {
 }
 
 CASE_STATUSES = ("new", "in_progress", "complete", "awaiting_client", "needs_review", "closed")
+# Nothing more is added to a case in these statuses; a reply to one starts a new case.
+CLOSED_CASE_STATUSES = ("complete", "closed")
 # Message-IDs and ids derived from them (thread keys, external ids) can be as long as an email
 # header line allows.
 HEADER_LENGTH = 998

@@ -12,10 +12,14 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
 
+from mca_intake.api.app import create_app
+from mca_intake.api.deps import get_session
 from mca_intake.config import DEFAULT_DATABASE_URL
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -97,3 +101,19 @@ def db_conn(migrated_engine: Engine) -> Iterator[Connection]:
         trans = conn.begin()
         yield conn
         trans.rollback()
+
+
+@pytest.fixture
+def session(db_conn: Connection) -> Iterator[Session]:
+    """A session inside the test's transaction: its commits only release a savepoint."""
+    with Session(bind=db_conn, join_transaction_mode="create_savepoint") as s:
+        yield s
+
+
+@pytest.fixture
+def client(session: Session) -> Iterator[TestClient]:
+    """An API client whose requests use the test's session."""
+    app = create_app()
+    app.dependency_overrides[get_session] = lambda: session
+    yield TestClient(app)
+    app.dependency_overrides.clear()
