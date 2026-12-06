@@ -38,7 +38,9 @@ docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
 - Constraint names come from the naming convention in `db/models.py`; statuses are strings
   with CHECK constraints, not enums.
 - `outbox` has a CHECK that a row cannot be `approved` or `sent` without `approved_at`.
-- The step queue will use `SELECT ... FOR UPDATE SKIP LOCKED` on `steps`.
+- `case_threads` links a case to its threads (one thread can belong to several cases);
+  `case_flags` holds what a human must review; `outbox.message_id_header` finds a case
+  by `References`. The `steps` table was dropped with the step engine.
 
 ## Architecture
 
@@ -84,7 +86,8 @@ Case pipeline (generic core):
   `needs-review`.
 
 Core components: the step engine (queue, retries 1/5/30 min, recovery of stuck steps), PostgreSQL +
-Alembic (`cases`, `inbound_items`, `documents`, `steps`, `events`, `outbox`), source adapters (Gmail first),
+Alembic (`cases`, `case_threads`, `case_flags`, `inbound_items`, `documents`, `events`,
+`outbox`), source adapters (Gmail first),
 service adapters (Drive, Sheets, HubSpot, Anthropic), FastAPI (`/health`, `/cases`,
 `/drafts/send`, `/steps/retry`, `/stats`, `/approve`) and an MCP server on top of the API.
 
