@@ -7,3 +7,11 @@ class IntakeError(Exception):
 
 class ExternalIdConflictError(IntakeError):
     """The source key of an email is already used by an email with another Message-ID."""
+
+
+class NotFoundError(IntakeError):
+    """A record a request names does not exist; the message says which kind."""
+
+
+class ConflictError(IntakeError):
+    """A request contradicts what is already stored; the message says what."""
