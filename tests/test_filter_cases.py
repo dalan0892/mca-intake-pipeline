@@ -6,7 +6,6 @@ Every email is copied unchanged from `tests/fixtures/case_NN/` into a temporary 
 test database. The agent does not exist yet, so the test records its decision on email 1.
 """
 
-import json
 import shutil
 import uuid
 from collections.abc import Callable
@@ -18,6 +17,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from exam.expected import Decision, Expected, load_expected
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
@@ -35,9 +35,8 @@ CASE_8_REASON = "Auto-Submitted: auto-replied; Precedence: bulk; X-Autoreply: ye
 Filter = Callable[..., list[FilterResult]]
 
 
-def expected(case: str) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((FIXTURES / f"case_{case}" / "expected.json").read_text())
-    return data
+def expected(case: str) -> Expected:
+    return load_expected(FIXTURES / f"case_{case}" / "expected.json")
 
 
 def copy_emails(folder: Path, *names: str) -> Path:
@@ -100,7 +99,7 @@ def case_a(run: Filter, client: TestClient) -> uuid.UUID:
             "kind": "new_case",
             "decided_by": "agent",
             "confidence": 0.95,
-            "company": expected("01")["decision"]["company"],
+            "company": expected("01").decision.company,
         },
     )
     assert response.status_code in (200, 201), response.text
@@ -125,7 +124,7 @@ def test_p2_case_a_has_the_company_and_the_thread_of_email_1(
 ) -> None:
     detail = case_detail(client, case_a)
     assert detail["company_name"] == "Marbleton Deli Corp"
-    thread_of_email_1 = expected("01")["db"]["case_threads"]["added"][0]["thread_key"]
+    thread_of_email_1 = expected("01").db.case_threads.added[0].thread_key
     assert thread_of_email_1 in {t["thread_key"] for t in detail["threads"]}
 
 
@@ -220,8 +219,8 @@ def test_k4_second_run_of_the_same_folder_gives_duplicate_and_agent_again(
     folder = FolderSource(copy_emails(tmp_path / "cases_2_8", CASE_2, CASE_8))
     first = {r.external_id: r for r in run_filter(folder, api)}
     second = {r.external_id: r for r in run_filter(folder, api)}
-    id_2 = expected("02")["db"]["inbound_items"]["added"][0]["message_id_header"]
-    id_8 = expected("08")["db"]["inbound_items"]["added"][0]["message_id_header"]
+    id_2 = expected("02").db.inbound_items.added[0].message_id_header
+    id_8 = expected("08").db.inbound_items.added[0].message_id_header
 
     assert (first[id_8].outcome, second[id_8].outcome) == ("noise", "duplicate")
     assert second[id_8].inbound_item_id == first[id_8].inbound_item_id
@@ -244,11 +243,11 @@ def test_k4_second_run_adds_no_inbound_rows(
 # --- K5: agreement with expected.json ---------------------------------------------------------
 
 
-def outcome_for(decision: dict[str, Any]) -> str:
+def outcome_for(decision: Decision) -> str:
     """The filter outcome that the case's expected decision means."""
-    if decision["by"] == "filter" and decision["kind"] == "noise":
+    if decision.by == "filter" and decision.kind == "noise":
         return "noise"
-    assert decision["by"] == "agent"
+    assert decision.by == "agent"
     return "agent"
 
 
@@ -260,6 +259,6 @@ def test_k5_outcome_and_message_id_match_expected_json(
         request.getfixturevalue("case_a")
     (result,) = run(EMAIL_OF_CASE[case])
     data = expected(case)
-    assert result.outcome == outcome_for(data["decision"])
-    (added,) = data["db"]["inbound_items"]["added"]
-    assert stored(client, result.inbound_item_id)["message_id"] == added["message_id_header"]
+    assert result.outcome == outcome_for(data.decision)
+    (added,) = data.db.inbound_items.added
+    assert stored(client, result.inbound_item_id)["message_id"] == added.message_id_header
