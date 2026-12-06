@@ -16,4 +16,4 @@ contain domain-specific logic. Every pack has the same files:
 - `mca/`: merchant cash advance applications, the first pack.
 - `construction/`: the example second pack, which keeps the core honest.
 
-Stage 1 only creates the folders; the files arrive with the steps that use them.
+The pack folders are empty for now; each file is added by the step that uses it.

@@ -59,7 +59,8 @@
         {"type": "inbound_received", "case": null},
         {"type": "case_created", "case": "A"}
       ]
-    }
+    },
+    "outbox": {"added": []}
   },
   "traps": []
 }

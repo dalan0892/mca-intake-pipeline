@@ -1,6 +1,10 @@
 # mca-intake-pipeline
 
-MCA application intake: Gmail and other sources to Drive, Claude extraction, HubSpot and Sheets.
+Funding Intake Copilot: an intake pipeline for MCA (merchant cash advance) applications.
+Emails and other sources become cases in PostgreSQL; a code filter and a Claude agent decide
+what each email is, through the rules of our API; plain code exports finished cases to Drive,
+HubSpot and Sheets, and every outgoing email waits for a human's approval.
+How it is built: [docs/architecture.md](docs/architecture.md).
 
 ## Requirements
 
@@ -55,17 +59,17 @@ skipped locally; CI sets `REQUIRE_DB=1`, so there they fail instead.
 ```
 src/mca_intake/
   config.py       settings from the environment and .env
-  core/           intake logic: code filter, agent tools (stage 3+)
-  adapters/       Source interface and InboundItem; source and service adapters
+  core/           intake logic: code filter, agent tools
+  adapters/       Source interface, InboundItem, FolderSource; source and service adapters
   db/             SQLAlchemy models and sessions
-  api/            FastAPI app (/health)
+  api/            FastAPI app: /health and the inbound email API
 packs/            domain packs: mca/ and construction/ (configuration, not core code)
 migrations/       Alembic migrations
-tests/            pytest tests
+tests/            pytest tests; fixtures/ holds the exam emails per case
 .github/          CI workflow and PR template
 ```
 
 ## Contributing
 
-Branches, pull requests, checks and secrets are described in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+How a step goes from proposal to merge, what is allowed and what is forbidden:
+[CONTRIBUTING.md](CONTRIBUTING.md). Rules for Claude and other agents: [CLAUDE.md](CLAUDE.md).

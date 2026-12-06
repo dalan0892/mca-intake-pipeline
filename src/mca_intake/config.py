@@ -16,7 +16,7 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_DATABASE_URL
     log_level: str = "INFO"
 
-    # Used from stage 2 on; empty until then.
+    # External services; empty until the code that uses them is configured.
     anthropic_api_key: SecretStr | None = None
     hubspot_access_token: SecretStr | None = None
     google_credentials_file: str = "credentials.json"

@@ -1,1 +1,1 @@
-"""Intake logic that is not tied to a source: the code filter."""
+"""Intake core: the code filter; the agent tools come later."""

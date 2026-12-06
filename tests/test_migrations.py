@@ -83,3 +83,24 @@ def test_downgrade_and_upgrade_round_trip(migrated_engine: Engine, alembic_confi
     assert set(inspect(migrated_engine).get_table_names()) <= {"alembic_version"}
     command.upgrade(alembic_config, "head")
     assert set(inspect(migrated_engine).get_table_names()) >= TABLES
+
+
+def test_downgrade_refuses_to_drop_recorded_decisions(
+    migrated_engine: Engine, alembic_config: Config
+) -> None:
+    with migrated_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO inbound_items (id, source, external_id, sender, received_at, decision)"
+                " VALUES (gen_random_uuid(), 'folder', 'decided', 'm@x', now(), 'noise')"
+            )
+        )
+    try:
+        with pytest.raises(RuntimeError, match="recorded decisions"):
+            command.downgrade(alembic_config, "3b1f9c2d7a40")
+        assert "decision" in {
+            c["name"] for c in inspect(migrated_engine).get_columns("inbound_items")
+        }
+    finally:
+        with migrated_engine.begin() as conn:
+            conn.execute(text("DELETE FROM inbound_items WHERE external_id = 'decided'"))
