@@ -36,6 +36,8 @@ HeaderValue = Annotated[
     str, Field(min_length=1, max_length=HEADER_LENGTH), AfterValidator(_fits_header_bytes)
 ]
 MessageId = Annotated[HeaderValue, Field(pattern=MESSAGE_ID_PATTERN)]
+HeaderName = Annotated[str, Field(min_length=1, max_length=255)]
+HeaderText = Annotated[str, Field(max_length=100_000)]
 
 
 class AttachmentIn(BaseModel):
@@ -64,7 +66,7 @@ class InboundIn(BaseModel):
     subject: str = Field(default="", max_length=10_000)
     body: str = Field(default="", max_length=5_000_000)
     received_at: AwareDatetime
-    headers: list[tuple[str, str]] = Field(default_factory=list, max_length=1000)
+    headers: list[tuple[HeaderName, HeaderText]] = Field(default_factory=list, max_length=1000)
     attachments: list[AttachmentIn] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")

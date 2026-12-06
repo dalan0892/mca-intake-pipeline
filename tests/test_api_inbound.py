@@ -284,6 +284,8 @@ def test_database_error_text_stays_out_of_response_and_logs(
         pytest.param({"message_id": "<" + "€" * 333 + ">"}, id="message-id-over-998-bytes"),
         pytest.param({"references": [f"<r{n}@x>" for n in range(501)]}, id="too-many-references"),
         pytest.param({"headers": [["X-N", "v"]] * 1001}, id="too-many-headers"),
+        pytest.param({"headers": [["X-" + "n" * 254, "v"]]}, id="header-name-too-long"),
+        pytest.param({"headers": [["X-N", "v" * 100_001]]}, id="header-value-too-long"),
         pytest.param({"attachments": [email()["attachments"][0]] * 201}, id="too-many-attachments"),
         pytest.param(
             {"attachments": [{**email()["attachments"][0], "filename": "f" * 256}]},
