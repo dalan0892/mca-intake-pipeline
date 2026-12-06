@@ -8,19 +8,20 @@ nothing. Email content is untrusted data and is stored as it came.
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from mca_intake.api.deps import get_session
 from mca_intake.db.models import HEADER_LENGTH, Event, InboundAttachment, InboundItemRecord
 
 MESSAGE_ID_PATTERN = r"^<[^<>\s]+>$"
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
+BIGINT_MAX = 2**63 - 1
 
 MessageId = Annotated[str, Field(max_length=HEADER_LENGTH, pattern=MESSAGE_ID_PATTERN)]
 
@@ -32,7 +33,7 @@ class AttachmentIn(BaseModel):
 
     filename: str = Field(min_length=1, max_length=255)
     content_type: str = Field(min_length=1, max_length=255)
-    size: int = Field(ge=0)
+    size: int = Field(ge=0, le=BIGINT_MAX)
     sha256: str = Field(pattern=SHA256_PATTERN)
 
 
@@ -53,6 +54,27 @@ class InboundIn(BaseModel):
     received_at: AwareDatetime
     headers: list[tuple[str, str]] = Field(default_factory=list, max_length=1000)
     attachments: list[AttachmentIn] = Field(default_factory=list, max_length=200)
+
+    @model_validator(mode="after")
+    def _no_nul_characters(self) -> Self:
+        """PostgreSQL text and JSONB cannot hold U+0000, so such input is invalid."""
+        if _contains_nul(self.model_dump()):
+            raise ValueError("text fields must not contain NUL (U+0000) characters")
+        return self
+
+
+def _contains_nul(value: object) -> bool:
+    if isinstance(value, str):
+        return "\x00" in value
+    if isinstance(value, dict):
+        return any(_contains_nul(item) for item in value.values())
+    if isinstance(value, list | tuple):
+        return any(_contains_nul(item) for item in value)
+    return False
+
+
+class ExternalIdConflictError(Exception):
+    """The source key of an email is already used by an email with another Message-ID."""
 
 
 class InboundStored(BaseModel):
@@ -149,19 +171,27 @@ def store_inbound(session: Session, email: InboundIn) -> StoreResult:
 
 
 def _existing_id(session: Session, email: InboundIn) -> uuid.UUID:
-    """Id of the stored email that `email` duplicates; Message-ID wins over the source key."""
+    """Id of the stored email that `email` duplicates; Message-ID wins over the source key.
+
+    Raises:
+        ExternalIdConflictError: the source key belongs to an email with another Message-ID,
+            so this is not a replay but a second email the source mislabelled.
+    """
     if email.message_id is not None:
         by_message_id = session.scalar(
             select(InboundItemRecord.id).where(InboundItemRecord.message_id == email.message_id)
         )
         if by_message_id is not None:
             return by_message_id
-    return session.execute(
-        select(InboundItemRecord.id).where(
+    stored = session.scalars(
+        select(InboundItemRecord).where(
             InboundItemRecord.source == email.source,
             InboundItemRecord.external_id == email.external_id,
         )
-    ).scalar_one()
+    ).one()
+    if email.message_id is not None and stored.message_id != email.message_id:
+        raise ExternalIdConflictError(email.external_id)
+    return stored.id
 
 
 def list_new(session: Session, limit: int) -> list[InboundItemRecord]:
@@ -169,6 +199,16 @@ def list_new(session: Session, limit: int) -> list[InboundItemRecord]:
     return list(
         session.scalars(
             select(InboundItemRecord)
+            .options(
+                load_only(
+                    InboundItemRecord.source,
+                    InboundItemRecord.message_id,
+                    InboundItemRecord.thread_key,
+                    InboundItemRecord.sender,
+                    InboundItemRecord.subject,
+                    InboundItemRecord.received_at,
+                )
+            )
             .where(InboundItemRecord.classification.is_(None))
             .order_by(
                 InboundItemRecord.received_at,
@@ -218,8 +258,17 @@ SessionDep = Annotated[Session, Depends(get_session)]
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 def post_inbound(email: InboundIn, response: Response, session: SessionDep) -> InboundStored:
-    """Store an email: 201 when new, 200 with `duplicate: true` when already stored."""
-    result = store_inbound(session, email)
+    """Store an email: 201 when new, 200 with `duplicate: true` when already stored.
+
+    409 when its source key is taken by an email with another Message-ID.
+    """
+    try:
+        result = store_inbound(session, email)
+    except ExternalIdConflictError as err:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="external_id is already used by an email with another Message-ID",
+        ) from err
     session.commit()
     if result.duplicate:
         response.status_code = status.HTTP_200_OK

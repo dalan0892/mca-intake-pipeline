@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Connection, Engine, delete, func, select, update
+from sqlalchemy import Connection, Engine, delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from mca_intake.api.app import create_app
@@ -201,6 +201,18 @@ def test_new_list_orders_emails_received_at_the_same_time_by_arrival(
     assert [row["id"] for row in client.get("/inbound/new").json()] == list(reversed(ids))
 
 
+def test_source_key_reused_with_another_message_id_is_a_conflict(
+    client: TestClient, session: Session
+) -> None:
+    """Not a replay: a second email the source labelled with an id already in use."""
+    client.post("/inbound", json=email(source="gmail", external_id="g-1", message_id="<a@x>"))
+    response = client.post(
+        "/inbound", json=email(source="gmail", external_id="g-1", message_id="<b@x>")
+    )
+    assert response.status_code == 409
+    assert count(session, InboundItemRecord) == 1
+
+
 def test_unknown_email_is_404(client: TestClient) -> None:
     assert client.get(f"/inbound/{uuid.uuid4()}").status_code == 404
 
@@ -220,6 +232,12 @@ def test_email_id_must_be_a_uuid(client: TestClient) -> None:
         pytest.param({"external_id": ""}, id="empty-external-id"),
         pytest.param({"sender": "a" * 321}, id="sender-too-long"),
         pytest.param({"unexpected": 1}, id="unknown-field"),
+        pytest.param({"body": "a\x00b"}, id="nul-in-body"),
+        pytest.param({"headers": [["X-A", "a\x00b"]]}, id="nul-in-header"),
+        pytest.param(
+            {"attachments": [{**email()["attachments"][0], "size": 2**63}]},
+            id="size-above-bigint",
+        ),
         pytest.param({"subject": "s" * 10_001}, id="subject-too-long"),
         pytest.param({"external_id": "e" * 999}, id="external-id-too-long"),
         pytest.param({"references": [f"<r{n}@x>" for n in range(501)]}, id="too-many-references"),
@@ -275,6 +293,21 @@ def test_email_without_required_field_is_rejected(client: TestClient, field: str
     assert client.post("/inbound", json=body).status_code == 422
 
 
+def _wait_until_a_lock_is_awaited(engine: Engine, timeout: float = 10.0) -> None:
+    """Return once some connection waits for a lock: the second insert is blocked."""
+    deadline = time.monotonic() + timeout
+    with engine.connect() as conn:
+        while time.monotonic() < deadline:
+            waiting = conn.execute(
+                text("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            ).scalar_one()
+            conn.rollback()
+            if waiting:
+                return
+            time.sleep(0.02)
+    pytest.fail("the second insert never waited for the first transaction")
+
+
 def _received_events(engine: Engine, item_id: uuid.UUID) -> int:
     with Session(engine) as check:
         return check.execute(
@@ -317,7 +350,7 @@ def test_concurrent_posts_of_one_email_store_it_once(
 
             thread = threading.Thread(target=second)
             thread.start()
-            time.sleep(0.3)  # the second insert is now waiting on the unique index
+            _wait_until_a_lock_is_awaited(migrated_engine)
             first.commit()
             thread.join(timeout=10)
 

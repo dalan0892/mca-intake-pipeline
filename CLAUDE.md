@@ -151,7 +151,8 @@ Project skills live in `.claude/skills/` (see `.claude/skills/README.md`).
   CodeRabbit reviews every PR.
 - Before a merge, wait for the CodeRabbit review and work through every comment: fix what is
   right, answer the rest on its thread with the reason, and tell D briefly what was fixed and
-  what was not. Merge only after D's "yes".
+  what was not. A PR is merged once the review of the step is done, CI is green and every
+  CodeRabbit comment is handled. The design of a step before its code still needs D's "yes".
 - Use `/new-feature <name>` to go from branch to PR.
 - The human-facing version of these rules is `CONTRIBUTING.md`; keep the two in step.
 
