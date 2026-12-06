@@ -5,7 +5,7 @@ Everything is fictional: broker, company, bank, people and `.example` domains; e
 marked SAMPLE / SYNTHETIC and lives only inside its `.eml`.
 
 ```
-_generator/gen.py   builds the emails of cases 1, 2 and 8 (deterministic)
+_generator/gen.py   builds the emails of cases 1, 2, 8 and 10 (deterministic)
 _shared/            our outgoing emails that seed `outbox` (never fed to intake)
 case_NN/            the input emails, expected.json, README.md (story and traps)
 ```
@@ -14,17 +14,18 @@ The format of `expected.json` is `tests/exam/expected.py`; its module docstring 
 rules. `tests/test_exam_fixtures.py` checks that every file is valid and agrees with its
 emails (Message-IDs, References, attachment sha256, `given.after` order, case letters).
 
-## Cases 1, 2, 8: one story
+## Cases 1, 2, 8, 10: one story
 
 | Order | When (ET) | Who → whom | What | File |
 |---|---|---|---|---|
 | 1 | Tue 1 Dec 10:12 | broker Mike Castillo → submissions@ | New submission: application + Sep and Oct statements | `case_01/01_submission.eml` |
 | 2 | Wed 2 Dec 09:05 | us (Harborline) → Mike | Request for the Nov statement. **Outgoing**: seeds `outbox` | `_shared/outbound_2026-12-02_doc-request.eml` |
 | 3 | Wed 2 Dec 09:05:44 | Mike's auto-reply → submissions@ | "Out of office until Dec 4" | `case_08/01_auto_reply.eml` |
-| 4 | Fri 4 Dec 08:47 | Mike → submissions@ | Reply in the same thread with the Nov statement | `case_02/01_reply_with_statement.eml` |
+| 4 | Thu 3 Dec 11:20 | Mike → submissions@ | Reply in the same thread about another company, Queens Auto Repair LLC, with its PDFs | `case_10/01_new_company_in_thread.eml` |
+| 5 | Fri 4 Dec 08:47 | Mike → submissions@ | Reply in the same thread with the Nov statement | `case_02/01_reply_with_statement.eml` |
 
 Message-IDs look like Gmail's (`<CA…@mail.gmail.com>`), so their domain is not the sender's.
-The auto-reply and the reply carry `In-Reply-To` = our request and `References` = submission
+The auto-reply and both replies carry `In-Reply-To` = our request and `References` = submission
 + request.
 
 ## Regenerating

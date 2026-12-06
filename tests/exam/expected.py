@@ -12,7 +12,10 @@ Rules of the format:
 - `db` lists all six tables, always. The number of added rows is compared exactly; a row is
   compared only on the fields it names.
 - For the agent, `kind`, `case`, `company` (case and spacing ignored) and
-  `confidence >= min_confidence` are checked; its free-text reason is not.
+  `confidence >= min_confidence` are checked; its free-text reason is not. A `flag` is the
+  agent's "not sure" path, so it needs no `min_confidence`; its `case` is the candidate case.
+- Documents come only from emails that land in a case: an email left out of every case
+  (a flag, a duplicate) adds no documents.
 - A duplicate is caught by the API itself: it writes nothing, so the whole `db` stays empty.
 """
 
@@ -96,8 +99,8 @@ class Decision(Strict):
                 raise ValueError("the filter has no confidence and names no company")
             return self
         _check_in(self.kind, ("link", "new_case", "noise", "flag"), "agent decision")
-        if self.min_confidence is None:
-            raise ValueError("an agent decision needs min_confidence")
+        if self.kind != "flag" and self.min_confidence is None:
+            raise ValueError(f"agent decision {self.kind!r} needs min_confidence")
         if self.kind in {"link", "new_case"} and (self.case is None or self.company is None):
             raise ValueError(f"{self.kind!r} needs a case and a company")
         return self
@@ -155,9 +158,10 @@ class DocumentRow(Strict):
 
 
 class FlagRow(Strict):
-    """A new row expected in `case_flags`."""
+    """A new row expected in `case_flags`; `message_id_header` names the email it is about."""
 
     case: CaseLetter | None = None
+    message_id_header: MessageId | None = None
     kind: str = Field(min_length=1)
     severity: str
     created_by: str

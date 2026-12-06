@@ -103,6 +103,10 @@ def test_load_expected_reads_a_file(tmp_path: Path) -> None:
         ("db.case_flags.added", [{"kind": "k", "severity": "red", "created_by": "agent"}]),
         ("db.case_flags.added", [{"kind": "k", "severity": "hard", "created_by": "bot"}]),
         ("db.events.added", [{"type": "case_merged"}]),
+        (
+            "db.case_flags.added",
+            [{"message_id_header": "x", "kind": "k", "severity": "hard", "created_by": "agent"}],
+        ),
         ("given", {"after": ["01"]}),
         ("given", {"case_status": {"A": "open"}}),
         (
@@ -152,6 +156,22 @@ def test_decision_must_fit_who_decides(decision: dict[str, Any]) -> None:
 def test_agent_flag_or_noise_needs_no_case(kind: str) -> None:
     decision = {"by": "agent", "kind": kind, "min_confidence": 0.8}
     assert Expected.model_validate(_with("decision", decision)).decision.case is None
+
+
+def test_agent_flag_needs_no_min_confidence() -> None:
+    decision = {"by": "agent", "kind": "flag", "case": "A"}
+    assert Expected.model_validate(_with("decision", decision)).decision.min_confidence is None
+
+
+def test_agent_noise_needs_min_confidence() -> None:
+    with pytest.raises(ValidationError, match="needs min_confidence"):
+        Expected.model_validate(_with("decision", {"by": "agent", "kind": "noise"}))
+
+
+def test_flag_may_name_its_email() -> None:
+    flag = {"case": "A", "message_id_header": MID, "kind": "k", "severity": "hard"}
+    data = _with("db.case_flags.added", [{**flag, "created_by": "agent"}])
+    assert Expected.model_validate(data).db.case_flags.added[0].message_id_header == MID
 
 
 def test_used_letters_include_given_and_decision() -> None:
