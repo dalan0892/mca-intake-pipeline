@@ -59,15 +59,16 @@ def parse_eml(path: Path, *, source: str) -> InboundItem:
     message_id = _first_id(message.get("Message-ID"))
     in_reply_to = _first_id(message.get("In-Reply-To"))
     references = _all_ids(message.get("References"))
+    parts = list(_leaf_parts(message))
     external_id = message_id or "sha256:" + hashlib.sha256(raw).hexdigest()
     return InboundItem(
         source=source,
         external_id=external_id,
         sender=_sender(message),
         received_at=_received_at(message, path),
-        body=_body(message),
+        body=_body(parts),
         thread_key=thread_key(references, in_reply_to, external_id),
-        attachments=_attachments(message),
+        attachments=_attachments(parts),
         message_id=message_id,
         in_reply_to=in_reply_to,
         references=references,
@@ -117,13 +118,14 @@ def _received_at(message: EmailMessage, path: Path) -> datetime:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
 
 
-def _body(message: EmailMessage) -> str:
-    plain = message.get_body(preferencelist=("plain",))
-    if plain is not None:
-        return _text(plain)
-    html = message.get_body(preferencelist=("html",))
-    if html is not None:
-        return _html_to_text(_text(html))
+def _body(parts: list[EmailMessage]) -> str:
+    texts = [p for p in parts if p.get_content_maintype() == "text" and not _is_attachment(p)]
+    for part in texts:
+        if part.get_content_subtype() == "plain":
+            return _text(part)
+    for part in texts:
+        if part.get_content_subtype() == "html":
+            return _html_to_text(_text(part))
     return ""
 
 
@@ -165,22 +167,30 @@ def _html_to_text(html: str) -> str:
     return _BLANK_LINES.sub("\n\n", "".join(extractor.chunks)).strip()
 
 
-def _attachments(message: EmailMessage) -> tuple[Attachment, ...]:
-    parts = list(_attachment_parts(message))
-    return tuple(_attachment(part, number) for number, part in enumerate(parts, start=1))
-
-
-def _attachment_parts(part: EmailMessage) -> Iterator[EmailMessage]:
-    if part.get_content_type() == "message/rfc822":
+def _leaf_parts(part: EmailMessage) -> Iterator[EmailMessage]:
+    """Parts in order; a forwarded email or a container sent as a file stays one part."""
+    if not part.is_multipart() or part.get_content_type() == "message/rfc822":
         yield part
         return
-    if part.is_multipart():
-        for sub in part.iter_parts():
-            if isinstance(sub, EmailMessage):
-                yield from _attachment_parts(sub)
-        return
-    if part.get_content_disposition() == "attachment" or part.get_filename():
+    if _is_attachment(part):
         yield part
+        return
+    for sub in part.iter_parts():
+        if isinstance(sub, EmailMessage):
+            yield from _leaf_parts(sub)
+
+
+def _is_attachment(part: EmailMessage) -> bool:
+    return (
+        part.get_content_type() == "message/rfc822"
+        or part.get_content_disposition() == "attachment"
+        or bool(part.get_filename())
+    )
+
+
+def _attachments(parts: list[EmailMessage]) -> tuple[Attachment, ...]:
+    files = [part for part in parts if _is_attachment(part)]
+    return tuple(_attachment(part, number) for number, part in enumerate(files, start=1))
 
 
 def _attachment(part: EmailMessage, number: int) -> Attachment:
@@ -189,6 +199,9 @@ def _attachment(part: EmailMessage, number: int) -> Attachment:
         inner = part.get_payload(0)
         content = inner.as_bytes(policy=policy.default) if isinstance(inner, Message) else b""
         extension = ".eml"
+    elif part.is_multipart():
+        content = part.as_bytes(policy=policy.default)
+        extension = mimetypes.guess_extension(content_type) or ".bin"
     else:
         payload = part.get_payload(decode=True)
         content = payload if isinstance(payload, bytes) else b""

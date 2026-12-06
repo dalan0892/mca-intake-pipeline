@@ -292,6 +292,18 @@ def test_body_falls_back_to_html_without_tags(folder: Path, write_eml: WriteEml)
     assert read_one(folder).body == "Hi team,\nNov statement hasn't posted\nyet"
 
 
+def test_named_inline_text_part_is_not_the_body(folder: Path, write_eml: WriteEml) -> None:
+    message = make_email()
+    message.set_content("<p>HTML body</p>", subtype="html")
+    message.add_attachment("notes", filename="notes.txt", disposition="inline")
+    write_eml("a.eml", message)
+
+    item = read_one(folder)
+
+    assert item.body == "HTML body"
+    assert [a.filename for a in item.attachments] == ["notes.txt"]
+
+
 def test_body_is_empty_without_text_parts(folder: Path, write_eml: WriteEml) -> None:
     message = make_email()
     message.set_content(PDF, maintype="application", subtype="pdf")
@@ -363,6 +375,26 @@ def test_forwarded_message_is_one_eml_attachment(folder: Path, write_eml: WriteE
     assert attachment.content_type == "message/rfc822"
     assert attachment.filename == "attachment-1.eml"
     assert b"Message-ID: <fwd@x>" in attachment.content
+
+
+def test_container_sent_as_file_is_one_attachment(folder: Path, write_eml: WriteEml) -> None:
+    bundle = EmailMessage()
+    bundle.set_content("<p>Saved page</p>", subtype="html")
+    bundle.add_related(b"\x89PNG", maintype="image", subtype="png", cid="<logo@x>")
+    bundle["Content-Disposition"] = 'attachment; filename="bundle.mht"'
+    message = make_email()
+    message.make_mixed()
+    message.attach(bundle)
+    write_eml("a.eml", message)
+
+    item = read_one(folder)
+
+    (attachment,) = item.attachments
+    assert attachment.filename == "bundle.mht"
+    assert attachment.content_type == "multipart/related"
+    assert b"Saved page" in attachment.content
+    assert b"Content-ID: <logo@x>" in attachment.content
+    assert item.body == "Hi team,\nNew deal attached.\n"
 
 
 # 15. All top-level headers kept in order, for the noise filter.
