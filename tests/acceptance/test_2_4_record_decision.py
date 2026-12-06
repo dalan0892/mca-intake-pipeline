@@ -186,7 +186,12 @@ def snapshot(session: Session) -> dict[str, Any]:
     }
     items = session.execute(
         select(
-            InboundItemRecord.id, InboundItemRecord.classification, InboundItemRecord.case_id
+            InboundItemRecord.id,
+            InboundItemRecord.classification,
+            InboundItemRecord.case_id,
+            InboundItemRecord.decision,
+            InboundItemRecord.decision_case_id,
+            InboundItemRecord.decision_flag_id,
         ).order_by(InboundItemRecord.id)
     ).all()
     cases = session.execute(select(Case.id, Case.status).order_by(Case.id)).all()
@@ -1143,7 +1148,9 @@ def _race(
 ) -> list[Response]:
     """Send the decisions at once while the email's row is locked, then release it.
 
-    The lock makes both requests wait at the same point, so they really overlap.
+    The lock makes both requests wait at the same point, so they really overlap. The second
+    request may queue behind the first rather than behind the holder, so any blocked backend
+    of this database counts; the test fails if they do not all wait before the deadline.
     """
     responses: list[Response] = []
     lock_conn = engine.connect()
@@ -1159,6 +1166,7 @@ def _race(
         responses.append(client.post(f"/inbound/{item_id}/decision", json=body))
 
     workers = [threading.Thread(target=send, args=(body,)) for body in bodies]
+    all_waited = False
     try:
         for worker in workers:
             worker.start()
@@ -1168,12 +1176,14 @@ def _race(
                 waiting = watch.execute(
                     text(
                         "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE :holder = ANY(pg_blocking_pids(pid))"
+                        "WHERE datname = current_database() AND pid <> :holder "
+                        "AND cardinality(pg_blocking_pids(pid)) > 0"
                     ),
                     {"holder": holder},
                 ).scalar_one()
                 watch.rollback()
                 if waiting >= len(bodies):
+                    all_waited = True
                     break
                 time.sleep(0.02)
     finally:
@@ -1181,6 +1191,7 @@ def _race(
         lock_conn.close()
         for worker in workers:
             worker.join(timeout=15)
+    assert all_waited, "the requests did not both wait on the email's row lock, so no race ran"
     assert len(responses) == len(bodies)
     return responses
 
