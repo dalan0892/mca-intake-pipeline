@@ -14,12 +14,12 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
-    Integer,
     MetaData,
     String,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -34,7 +34,8 @@ NAMING_CONVENTION = {
 }
 
 CASE_STATUSES = ("new", "in_progress", "complete", "awaiting_client", "needs_review", "closed")
-STEP_STATUSES = ("pending", "running", "done", "failed")
+FLAG_SEVERITIES = ("soft", "hard")
+FLAG_AUTHORS = ("filter", "agent", "human")
 OUTBOX_STATUSES = ("draft", "approved", "sent", "failed", "cancelled")
 
 
@@ -93,11 +94,82 @@ class InboundItemRecord(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class CaseThread(Base):
+    """A thread that belongs to a case.
+
+    A case can have several threads (a follow-up under a new subject), and one thread can
+    belong to several cases (a broker sends a new company into an old thread), so a lookup
+    by `thread_key` gives candidate cases, not a verdict.
+    """
+
+    __tablename__ = "case_threads"
+    __table_args__ = (
+        UniqueConstraint("case_id", "source", "thread_key"),
+        Index("ix_case_threads_source_thread_key", "source", "thread_key"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"))
+    source: Mapped[str] = mapped_column(String(50))
+    thread_key: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class CaseFlag(Base):
+    """Something a human has to look at.
+
+    A `hard` flag blocks anything going out for its case; a `soft` one blocks only
+    follow-up requests.
+
+    A flag is about a case, an inbound item that is not in a case yet, or both. The same
+    open flag exists at most once, so raising it again changes nothing.
+    """
+
+    __tablename__ = "case_flags"
+    __table_args__ = (
+        CheckConstraint(_in("severity", FLAG_SEVERITIES), name="severity"),
+        CheckConstraint(_in("created_by", FLAG_AUTHORS), name="created_by"),
+        CheckConstraint("kind <> ''", name="kind_not_empty"),
+        CheckConstraint("case_id IS NOT NULL OR inbound_item_id IS NOT NULL", name="has_subject"),
+        CheckConstraint(
+            "(resolved_at IS NULL) = (resolved_by IS NULL)", name="resolved_with_author"
+        ),
+        Index(
+            "uq_case_flags_open",
+            "case_id",
+            "inbound_item_id",
+            "kind",
+            unique=True,
+            postgresql_where=text("resolved_at IS NULL"),
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    case_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("cases.id", ondelete="CASCADE"), index=True
+    )
+    # RESTRICT: deleting an email must not silently clear a flag that blocks its case.
+    inbound_item_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("inbound_items.id", ondelete="RESTRICT"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(50))
+    severity: Mapped[str] = mapped_column(String(10))
+    reason: Mapped[str] = mapped_column(Text, server_default="")
+    created_by: Mapped[str] = mapped_column(String(10))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    resolved_by: Mapped[str | None] = mapped_column(String(320))
+
+
 class Document(TimestampMixin, Base):
     """A file of a case. The same content is stored once per case."""
 
     __tablename__ = "documents"
-    __table_args__ = (UniqueConstraint("case_id", "sha256"),)
+    __table_args__ = (
+        UniqueConstraint("case_id", "sha256"),
+        CheckConstraint("sha256 ~ '^[0-9a-f]{64}$'", name="sha256_hex"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     case_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"))
@@ -110,30 +182,6 @@ class Document(TimestampMixin, Base):
     storage_uri: Mapped[str | None] = mapped_column(Text)
     doc_type: Mapped[str | None] = mapped_column(String(50))
     extracted: Mapped[dict[str, Any] | None]
-
-
-class Step(TimestampMixin, Base):
-    """One pipeline step of a case; the queue the step engine works from."""
-
-    __tablename__ = "steps"
-    __table_args__ = (
-        CheckConstraint(_in("status", STEP_STATUSES), name="status"),
-        CheckConstraint("attempts >= 0", name="attempts_non_negative"),
-        Index("ix_steps_status_next_run_at", "status", "next_run_at"),
-    )
-
-    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
-    case_id: Mapped[uuid.UUID] = mapped_column(
-        ForeignKey("cases.id", ondelete="CASCADE"), index=True
-    )
-    name: Mapped[str] = mapped_column(String(50))
-    status: Mapped[str] = mapped_column(String(20), server_default="pending")
-    attempts: Mapped[int] = mapped_column(Integer, server_default="0")
-    next_run_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), server_default=func.now()
-    )
-    locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    last_error: Mapped[str | None] = mapped_column(Text)
 
 
 class Event(Base):
@@ -175,3 +223,6 @@ class Outbox(TimestampMixin, Base):
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     external_id: Mapped[str | None] = mapped_column(String(255))
+    # Message-ID header of the sent email: replies and auto-replies point at it in
+    # In-Reply-To/References even when they land in another provider thread.
+    message_id_header: Mapped[str | None] = mapped_column(String(998), unique=True)

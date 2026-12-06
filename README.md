@@ -55,7 +55,7 @@ skipped locally; CI sets `REQUIRE_DB=1`, so there they fail instead.
 ```
 src/mca_intake/
   config.py       settings from the environment and .env
-  core/           pipeline engine and steps (stage 2+)
+  core/           intake logic: code filter, agent tools (stage 3+)
   adapters/       Source interface and InboundItem; source and service adapters
   db/             SQLAlchemy models and sessions
   api/            FastAPI app (/health)
