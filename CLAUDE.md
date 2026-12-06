@@ -63,8 +63,9 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   30 min), idempotent by `case_id` (Drive, HubSpot, Sheets, summary) and by `outbox.id`
   (emails a human approved).
 - **Exam.** Each intake case has `.eml` fixtures and an `expected.json` with the decisions
-  and database changes. Today the tests check the format and that fixtures agree with their
-  emails; the exam script that runs cases through the pipeline is not built yet.
+  and database changes. Today the tests check the format, that fixtures agree with their
+  emails, and the code filter's decisions on the emails of cases 1, 2 and 8; the exam script
+  that runs cases through the pipeline is not built yet.
 - **MCP** (not built yet) is a separate thin wrapper over the same API for other clients. The intake agent
   does not use it.
 

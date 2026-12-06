@@ -158,5 +158,8 @@ Each intake case is a folder in `tests/fixtures/` with its `.eml` files and an
 `expected.json`: the decisions of the filter and the agent and the expected database rows.
 Cases are described by letters (A, B), row counts are compared exactly, fields as a subset.
 Today CI checks that every `expected.json` is valid and agrees with its emails
-(`tests/test_exam_fixtures.py`). The exam script that runs the cases through the pipeline and
-the evals in CI are not built yet; until then a green CI says nothing about the decisions.
+(`tests/test_exam_fixtures.py`), and runs the emails of cases 1, 2 and 8 through `FolderSource`,
+the code filter and the API on PostgreSQL (`tests/test_filter_cases.py`). The exam script that
+runs every case through the whole pipeline and compares the database with `expected.json`, and
+the evals in CI, are not built yet; until then a green CI says nothing about the agent's
+decisions.

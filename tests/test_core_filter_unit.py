@@ -172,6 +172,23 @@ def test_subject_alone_is_not_noise() -> None:
     assert noise_reason(item(headers=headers), has_candidate=False) is None
 
 
+def test_auto_response_suppress_alone_is_not_noise() -> None:
+    # Outlook and Exchange put this header on mail written by people: it asks the receiver not
+    # to auto-reply, it does not say the email is automatic.
+    headers = (("X-Auto-Response-Suppress", "All"), ("Subject", "Re: Marbleton Deli Corp"))
+    assert noise_reason(item(headers=headers), has_candidate=False) is None
+
+
+def test_exchange_out_of_office_reason_names_only_signal_headers() -> None:
+    headers = (
+        ("Subject", "Automatic reply: Marbleton Deli Corp"),
+        ("X-Auto-Response-Suppress", "All"),
+        ("X-MS-Exchange-Inbox-Rules-Loop", "mike@summitbridgefunding.example"),
+        ("Auto-Submitted", "auto-replied"),
+    )
+    assert noise_reason(item(headers=headers), has_candidate=True) == "Auto-Submitted: auto-replied"
+
+
 # run_filter
 def test_new_email_without_signals_goes_to_agent_with_candidates() -> None:
     api = FakeApi(candidates={"<a@x>": [CASE, OTHER_CASE]})
