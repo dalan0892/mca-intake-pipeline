@@ -80,7 +80,7 @@ src/mca_intake/
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   api/            app.py (create_app()), deps.py (get_session), inbound.py (POST /inbound,
                   GET /inbound/new, GET /inbound/{id}), cases.py (GET /inbound/{id}/candidates,
-                  GET /cases?company=), decisions.py (POST /inbound/{id}/decision, POST /flags)
+                  GET /cases?company=, GET /cases/{id}), decisions.py (POST /inbound/{id}/decision, POST /flags)
 packs/mca/, packs/construction/   domain packs (configuration, not core code)
 migrations/       Alembic env and versions/
 tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)
