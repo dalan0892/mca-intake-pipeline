@@ -1,0 +1,59 @@
+{
+  "case": "02",
+  "title": "Broker replies in the same thread with one more statement",
+  "spec": "fic/intake-cases.md, case 2",
+  "given": {
+    "after": ["01"],
+    "outbox": [
+      {
+        "file": "_shared/outbound_2026-12-02_doc-request.eml",
+        "case": "A",
+        "status": "sent",
+        "message_id_header": "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
+      }
+    ],
+    "case_status": {"A": "awaiting_client"}
+  },
+  "input": ["01_reply_with_statement.eml"],
+  "decision": {
+    "by": "agent",
+    "kind": "link",
+    "case": "A",
+    "company": "Marbleton Deli Corp",
+    "min_confidence": 0.8
+  },
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAJ7kd9Wm4pT9xR1nQ6sL3vB8yH2cF5gK7uD0aE4zN9rM1jX6qS@mail.gmail.com>",
+          "case": "A",
+          "classification": "reply",
+          "references": 2,
+          "sender": "mike@summitbridgefunding.example"
+        }
+      ]
+    },
+    "cases": {"added": [], "changed": [{"case": "A", "status": "in_progress"}]},
+    "case_threads": {"added": []},
+    "documents": {
+      "added": [
+        {
+          "case": "A",
+          "filename": "MarbletonDeli_Statements_Nov2026.pdf",
+          "sha256": "280d5176bb45e39653af77d5c9ab49724cd4780061a915a41d6673342d43b96e"
+        }
+      ]
+    },
+    "case_flags": {"added": []},
+    "events": {
+      "added": [
+        {"type": "inbound_received", "case": null},
+        {"type": "case_linked", "case": "A"}
+      ]
+    }
+  },
+  "traps": [
+    "The body quotes the whole submission ('New deal for review...'): it is a reply, not a new application, and no new case is created."
+  ]
+}

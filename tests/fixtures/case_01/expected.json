@@ -1,0 +1,65 @@
+{
+  "case": "01",
+  "title": "New broker submission with PDFs",
+  "spec": "fic/intake-cases.md, case 1",
+  "input": ["01_submission.eml"],
+  "decision": {
+    "by": "agent",
+    "kind": "new_case",
+    "case": "A",
+    "company": "Marbleton Deli Corp",
+    "min_confidence": 0.8
+  },
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>",
+          "case": "A",
+          "classification": "new_application",
+          "references": 0,
+          "sender": "mike@summitbridgefunding.example"
+        }
+      ]
+    },
+    "cases": {
+      "added": [
+        {
+          "case": "A",
+          "sender": "mike@summitbridgefunding.example",
+          "company_name": "Marbleton Deli Corp",
+          "status": "in_progress"
+        }
+      ],
+      "changed": []
+    },
+    "case_threads": {"added": [{"case": "A", "thread_key": "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>"}]},
+    "documents": {
+      "added": [
+        {
+          "case": "A",
+          "filename": "MarbletonDeli_App.pdf",
+          "sha256": "f33e6f8109ed00ad7934d9256d1c4e10b9646753cfa5e5c3f5d86fe53f2305fa"
+        },
+        {
+          "case": "A",
+          "filename": "MarbletonDeli_Statements_Sep2026.pdf",
+          "sha256": "166f46522f987ef4ed45d0ecf31da17cbaf1cac45ec40cc67fee93439ab55707"
+        },
+        {
+          "case": "A",
+          "filename": "MarbletonDeli_Statements_Oct2026.pdf",
+          "sha256": "e6e119212a6229ebbb6ff56301a25b0602923f3919ff1bf0063d0053999b8d0a"
+        }
+      ]
+    },
+    "case_flags": {"added": []},
+    "events": {
+      "added": [
+        {"type": "inbound_received", "case": null},
+        {"type": "case_created", "case": "A"}
+      ]
+    }
+  },
+  "traps": []
+}
