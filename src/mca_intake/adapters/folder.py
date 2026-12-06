@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from email import policy
-from email.message import EmailMessage, Message
+from email.message import EmailMessage, Message, MIMEPart
 from email.parser import BytesParser
 from html.parser import HTMLParser
 from pathlib import Path
@@ -19,6 +19,7 @@ from mca_intake.adapters.base import Attachment, InboundItem
 
 _MESSAGE_ID = re.compile(r"<[^<>]+>")
 _BLANK_LINES = re.compile(r"\n{3,}")
+_NEWLINES = re.compile(r"\r\n?")
 _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
 _HTML_SKIPPED = {"script", "style", "head"}
 
@@ -119,11 +120,21 @@ def _received_at(message: EmailMessage, path: Path) -> datetime:
 def _body(message: EmailMessage) -> str:
     plain = message.get_body(preferencelist=("plain",))
     if plain is not None:
-        return str(plain.get_content())
+        return _text(plain)
     html = message.get_body(preferencelist=("html",))
     if html is not None:
-        return _html_to_text(str(html.get_content()))
+        return _html_to_text(_text(html))
     return ""
+
+
+def _text(part: MIMEPart) -> str:
+    """Text of a part by its charset; an unknown charset falls back to UTF-8 with replacement."""
+    try:
+        text = str(part.get_content())
+    except LookupError:
+        payload = part.get_payload(decode=True)
+        text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
+    return _NEWLINES.sub("\n", text)
 
 
 class _TextExtractor(HTMLParser):

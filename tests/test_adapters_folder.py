@@ -185,6 +185,14 @@ def test_subject_is_decoded(folder: Path, write_eml: WriteEml) -> None:
     assert read_one(folder).subject == "Заявка — Deli"
 
 
+def test_missing_subject_is_empty(folder: Path, write_eml: WriteEml) -> None:
+    message = make_email()
+    del message["Subject"]
+    write_eml("a.eml", message)
+
+    assert read_one(folder).subject == ""
+
+
 # 9. Sender is the From address, lowercased, without the name.
 def test_sender_is_lowercased_address_without_name(folder: Path, write_eml: WriteEml) -> None:
     write_eml("a.eml", make_email(From="Mike Castillo <Mike@SummitBridgeFunding.example>"))
@@ -238,6 +246,35 @@ def test_body_prefers_text_plain(folder: Path, write_eml: WriteEml) -> None:
     message = make_email()
     message.add_alternative("<p>HTML version</p>", subtype="html")
     write_eml("a.eml", message)
+
+    assert read_one(folder).body == "Hi team,\nNew deal attached.\n"
+
+
+def test_body_is_decoded_by_its_charset(folder: Path, write_eml: WriteEml) -> None:
+    message = make_email()
+    message.set_content("Выписка за ноябрь\n", charset="windows-1251", cte="8bit")
+    raw = message.as_bytes()
+    assert "Выписка".encode("windows-1251") in raw
+    write_eml("a.eml", raw)
+
+    assert read_one(folder).body == "Выписка за ноябрь\n"
+
+
+def test_body_with_unknown_charset_falls_back_to_utf8(folder: Path, write_eml: WriteEml) -> None:
+    raw = (
+        b"From: mike@summitbridgefunding.example\n"
+        b"Message-ID: <a@x>\n"
+        b'Content-Type: text/plain; charset="x-bogus"\n'
+        b"Content-Transfer-Encoding: 8bit\n\n"
+        b"Nov statement \xff attached\n"
+    )
+    write_eml("a.eml", raw)
+
+    assert read_one(folder).body == "Nov statement \ufffd attached\n"
+
+
+def test_body_line_endings_are_normalized(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", make_email().as_bytes().replace(b"\n", b"\r\n"))
 
     assert read_one(folder).body == "Hi team,\nNew deal attached.\n"
 
@@ -346,6 +383,13 @@ def test_auto_reply_headers_are_kept(folder: Path, write_eml: WriteEml) -> None:
     assert ("Auto-Submitted", "auto-replied") in headers
     assert ("Precedence", "bulk") in headers
     assert ("X-Autoreply", "yes") in headers
+
+
+def test_header_values_are_decoded(folder: Path, write_eml: WriteEml) -> None:
+    encoded = b"X-Broker-Note: =?UTF-8?B?0JfQsNGP0LLQutCwIOKAlCBEZWxp?=\nSubject:"
+    write_eml("a.eml", make_email().as_bytes().replace(b"Subject:", encoded, 1))
+
+    assert ("X-Broker-Note", "Заявка — Deli") in read_one(folder).headers
 
 
 # 16. A Source named "folder"; a missing folder is an error.
