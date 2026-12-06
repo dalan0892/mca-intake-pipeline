@@ -30,8 +30,9 @@ exports finished cases to Drive, HubSpot and Sheets, and drafts follow-up emails
 human approves before they are sent.
 
 What exists today: settings, the PostgreSQL schema with Alembic, the FastAPI app with
-`/health`, the inbound email API and the candidate-case lookup, the `Source` interface with a folder-of-`.eml` adapter,
-the exam format and fixtures for intake cases 1, 2, 8, 10 and 18, docker-compose and CI. Everything else in
+`/health`, the inbound email API, the candidate-case lookup, decisions, flags and the case detail,
+the `Source` interface with a folder-of-`.eml` adapter, the HTTP client of the intake API, the code
+filter, the exam format and fixtures for intake cases 1, 2, 8, 10, 18 and 22, docker-compose and CI. Everything else in
 `docs/architecture.md` is the target design; build it only through approved steps.
 
 ## How it is built
@@ -49,7 +50,7 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 - **The rules live in the API.** Dedup by Message-ID (else by `source + external_id`), the
   References lookup, file dedup by `case_id + sha256`, the open-case check (a closed case
   gives 409). A repeated call never creates anything twice.
-- **The code filter (not built yet) decides only duplicates and noise** (auto-replies by headers such as
+- **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
   candidate case.
 - **The agent (not built yet) decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
@@ -75,12 +76,13 @@ Details, tables and data flow: `docs/architecture.md`.
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env; get_settings()
   errors.py       project exceptions: IntakeError and its subclasses
-  core/           intake logic: code filter, agent tools
-  adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource
+  core/           intake logic: filter.py (code filter); agent tools
+  adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource;
+                  intake_api.py: IntakeApiClient (HTTP client of the intake API)
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   api/            app.py (create_app()), deps.py (get_session), inbound.py (POST /inbound,
                   GET /inbound/new, GET /inbound/{id}), cases.py (GET /inbound/{id}/candidates,
-                  GET /cases?company=), decisions.py (POST /inbound/{id}/decision, POST /flags)
+                  GET /cases?company=, GET /cases/{id}), decisions.py (POST /inbound/{id}/decision, POST /flags)
 packs/mca/, packs/construction/   domain packs (configuration, not core code)
 migrations/       Alembic env and versions/
 tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)

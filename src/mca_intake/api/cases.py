@@ -1,4 +1,4 @@
-"""Candidate cases for an email, and cases by company name.
+"""Candidate cases for an email, cases by company name, and one case in detail.
 
 A candidate is not a decision: a thread or a reference can lead to a case of another company,
 so the agent confirms the company. The sender never makes a case a candidate.
@@ -11,15 +11,17 @@ from enum import IntEnum
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from mca_intake.api.deps import get_session
 from mca_intake.db.models import (
     CLOSED_CASE_STATUSES,
     Case,
+    CaseFlag,
     CaseThread,
+    Document,
     InboundItemRecord,
     Outbox,
 )
@@ -143,6 +145,135 @@ def _case_out(case: Case) -> CaseOut:
     )
 
 
+class CaseThreadOut(BaseModel):
+    """A thread of a case."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    source: str
+    thread_key: str
+
+
+class CaseEmailOut(BaseModel):
+    """An email in a case, without its body, headers or attachments."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    sender: str
+    subject: str
+    received_at: datetime
+    classification: str | None
+
+
+class CaseDocumentOut(BaseModel):
+    """A document of a case, without its storage location or extracted data."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    inbound_item_id: uuid.UUID | None
+    filename: str
+    content_type: str
+    sha256: str
+    doc_type: str | None
+    created_at: datetime
+
+
+class CaseFlagOut(BaseModel):
+    """An open flag on a case."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    inbound_item_id: uuid.UUID | None
+    kind: str
+    severity: str
+    reason: str
+    created_by: str
+    created_at: datetime
+
+
+class CaseDetail(BaseModel):
+    """A case with its threads, emails, documents and open flags."""
+
+    case_id: uuid.UUID
+    pack: str
+    status: str
+    open: bool
+    source: str
+    thread_key: str | None
+    sender: str | None
+    company_name: str | None
+    created_at: datetime
+    updated_at: datetime
+    threads: list[CaseThreadOut]
+    emails: list[CaseEmailOut]
+    documents: list[CaseDocumentOut]
+    flags: list[CaseFlagOut]
+
+
+def order_flags(flags: list[CaseFlagOut]) -> list[CaseFlagOut]:
+    """Hard flags before soft ones, each oldest first."""
+    return sorted(flags, key=lambda f: (f.severity != "hard", f.created_at, f.id))
+
+
+def load_case_detail(session: Session, case: Case) -> CaseDetail:
+    """Everything a reviewer of the case needs; reads only."""
+    threads = session.scalars(
+        select(CaseThread)
+        .where(CaseThread.case_id == case.id)
+        .order_by(CaseThread.created_at, CaseThread.id)
+    )
+    emails = session.scalars(
+        select(InboundItemRecord)
+        .options(
+            load_only(
+                InboundItemRecord.sender,
+                InboundItemRecord.subject,
+                InboundItemRecord.received_at,
+                InboundItemRecord.classification,
+            )
+        )
+        .where(InboundItemRecord.case_id == case.id)
+        .order_by(InboundItemRecord.received_at, InboundItemRecord.id)
+    )
+    documents = session.scalars(
+        select(Document)
+        .options(
+            load_only(
+                Document.inbound_item_id,
+                Document.filename,
+                Document.content_type,
+                Document.sha256,
+                Document.doc_type,
+                Document.created_at,
+            )
+        )
+        .where(Document.case_id == case.id)
+        .order_by(Document.created_at, Document.id)
+    )
+    flags = session.scalars(
+        select(CaseFlag).where(CaseFlag.case_id == case.id, CaseFlag.resolved_at.is_(None))
+    )
+    return CaseDetail(
+        case_id=case.id,
+        pack=case.pack,
+        status=case.status,
+        open=is_open(case.status),
+        source=case.source,
+        thread_key=case.thread_key,
+        sender=case.sender,
+        company_name=case.company_name,
+        created_at=case.created_at,
+        updated_at=case.updated_at,
+        threads=[CaseThreadOut.model_validate(t) for t in threads],
+        emails=[CaseEmailOut.model_validate(e) for e in emails],
+        documents=[CaseDocumentOut.model_validate(d) for d in documents],
+        flags=order_flags([CaseFlagOut.model_validate(f) for f in flags]),
+    )
+
+
 router = APIRouter(tags=["cases"])
 SessionDep = Annotated[Session, Depends(get_session)]
 
@@ -183,3 +314,12 @@ def get_cases_by_company(
         .limit(COMPANY_SEARCH_LIMIT)
     )
     return [_case_out(case) for case in cases]
+
+
+@router.get("/cases/{case_id}")
+def get_case(case_id: uuid.UUID, session: SessionDep) -> CaseDetail:
+    """One case with its threads, emails, documents and open flags; 404 when unknown."""
+    case = session.get(Case, case_id)
+    if case is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="case not found")
+    return load_case_detail(session, case)
