@@ -1,4 +1,4 @@
-"""A folder of `.eml` files as a source: used by tests and the exam, Gmail comes later.
+"""A folder of `.eml` files as a source, used by tests and evals.
 
 Pure parsing: no database and no network. The folder is read without state, so every
 `fetch_new()` returns every email in it; the API drops what it has seen before.

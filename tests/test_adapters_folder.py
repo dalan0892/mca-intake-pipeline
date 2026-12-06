@@ -1,4 +1,4 @@
-"""FolderSource: a folder of .eml files to InboundItems (spec of step 3.1, one test per rule)."""
+"""FolderSource: a folder of .eml files to InboundItems, one test per rule."""
 
 import hashlib
 import os
@@ -92,7 +92,7 @@ def test_message_id_without_brackets_gets_them(folder: Path, write_eml: WriteEml
     assert read_one(folder).message_id == "<abc@x>"
 
 
-# 4. external_id is the Message-ID (D25).
+# 4. external_id is the Message-ID.
 def test_external_id_is_message_id(folder: Path, write_eml: WriteEml) -> None:
     write_eml("a.eml", make_email(Message_ID=ROOT_ID))
 
@@ -365,7 +365,7 @@ def test_forwarded_message_is_one_eml_attachment(folder: Path, write_eml: WriteE
     assert b"Message-ID: <fwd@x>" in attachment.content
 
 
-# 15. All top-level headers kept in order, for the 3.2 noise filter.
+# 15. All top-level headers kept in order, for the noise filter.
 def test_auto_reply_headers_are_kept(folder: Path, write_eml: WriteEml) -> None:
     write_eml(
         "a.eml",
@@ -407,7 +407,7 @@ def test_missing_folder_raises(tmp_path: Path) -> None:
         FolderSource(tmp_path / "missing")
 
 
-# 17. A file that is not an email stops the read and names the file (D, 06.12).
+# 17. A file that is not an email stops the read and names the file.
 @pytest.mark.parametrize("content", [b"", b"\x00\x01 just some bytes\n"])
 def test_file_without_headers_raises_with_its_name(
     folder: Path, write_eml: WriteEml, content: bytes
@@ -418,7 +418,7 @@ def test_file_without_headers_raises_with_its_name(
         read_one(folder)
 
 
-# The three test letters of cases 1, 2, 8 in one thread (the shape, not the files: 3.3).
+# Submission, auto-reply and reply of one thread share its thread_key.
 def test_thread_of_submission_auto_reply_and_reply_shares_thread_key(
     folder: Path, write_eml: WriteEml
 ) -> None:
