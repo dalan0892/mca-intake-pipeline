@@ -1,0 +1,20 @@
+{
+  "case": "18",
+  "title": "One email in two mailboxes",
+  "spec": "fic/intake-cases.md, case 18",
+  "given": {"after": ["01"]},
+  "input": ["01_submission_underwriting_copy.eml"],
+  "decision": {"by": "filter", "kind": "duplicate"},
+  "db": {
+    "inbound_items": {"added": []},
+    "cases": {"added": [], "changed": []},
+    "case_threads": {"added": []},
+    "documents": {"added": []},
+    "case_flags": {"added": []},
+    "events": {"added": []}
+  },
+  "traps": [
+    "The copy reached another mailbox (underwriting@, Bcc): in Gmail it has another message id, but its Message-ID is the submission's from case 1.",
+    "Nothing is written: no inbound row, no event, no second case, no documents. The API answers duplicate=true."
+  ]
+}

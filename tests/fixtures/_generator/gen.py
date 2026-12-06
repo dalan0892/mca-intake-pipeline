@@ -12,6 +12,7 @@ Usage: `pip install -e ".[fixtures]"`, then `python -I tests/fixtures/_generator
 emails.
 """
 
+import copy
 import hashlib
 import html
 import logging
@@ -546,10 +547,15 @@ def _gmailize(m: EmailMessage, seed: int) -> None:
             part.set_param("charset", "UTF-8")
 
 
-def write(m: EmailMessage, path: Path) -> None:
-    """Write the email as Gmail stores it (one-line Message-ID, References, Received)."""
+def write(m: EmailMessage, path: Path, boundary_from: str | None = None) -> None:
+    """Write the email as Gmail stores it (one-line Message-ID, References, Received).
+
+    MIME boundaries derive from the file name, or from `boundary_from` for a copy of an
+    email that must keep the original's boundaries.
+    """
     # md5 is not security here: it only derives stable MIME boundaries from the file name.
-    _gmailize(m, int(hashlib.md5(path.name.encode()).hexdigest()[:6], 16))
+    seed_name = boundary_from or path.name
+    _gmailize(m, int(hashlib.md5(seed_name.encode()).hexdigest()[:6], 16))
     path.parent.mkdir(parents=True, exist_ok=True)
     head, sep, rest = m.as_bytes().partition(b"\r\n\r\n")
     head = re.sub(rb"\r\n (?=<|\d{4} |\w{3}, )", b" ", head)
@@ -616,6 +622,23 @@ FUNDER_TO = ("", FUNDER[1])
 THREAD = (MID["request"], f"{MID['submission']} {MID['request']}")
 
 
+UNDERWRITING = "underwriting@harborlinecapital.example"
+
+
+def _write_second_mailbox_copy(original: EmailMessage, out: Path) -> None:
+    """Case 18: the submission as the Bcc'd second mailbox stores it.
+
+    Same Message-ID, body and attachments; only the delivery headers differ.
+    """
+    m = copy.deepcopy(original)
+    m.replace_header("Delivered-To", UNDERWRITING)
+    when = datetime(2026, 12, 1, 10, 12, 39, tzinfo=ET)
+    m.replace_header(
+        "Received", f"by 2002:a05:6a00:0000:b0:0:0:0 with SMTP id fixture2; {format_datetime(when)}"
+    )
+    write(m, out / "case_18" / "01_submission_underwriting_copy.eml", "01_submission.eml")
+
+
 NEW_DEAL_TEXT = """Hi,
 
 Also another deal for you while we wait on Marbleton's November statement:
@@ -666,6 +689,7 @@ def build(out: Path, pdf_dir: Path) -> None:
     for i, p in enumerate((app, sep, oct_), 1):
         _attach(m1, p, i)
     write(m1, out / "case_01" / "01_submission.eml")
+    _write_second_mailbox_copy(m1, out)
 
     # 2) Our follow-up request: outgoing, it seeds `outbox` for cases 2 and 8
     t2 = datetime(2026, 12, 2, 9, 5, 12, tzinfo=ET)
