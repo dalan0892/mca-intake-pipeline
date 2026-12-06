@@ -37,7 +37,8 @@
         {"type": "inbound_received", "case": null},
         {"type": "noise_received", "case": "A"}
       ]
-    }
+    },
+    "outbox": {"added": []}
   },
   "traps": [
     "The subject has no 'Re:', so Gmail may put it in another thread: the case is found only through In-Reply-To / References and our request's Message-ID in outbox.",

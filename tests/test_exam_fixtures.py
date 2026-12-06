@@ -45,7 +45,7 @@ def _pdfs(msg: EmailMessage) -> Counter[tuple[str, str]]:
 
 
 def test_exam_cases_are_present() -> None:
-    assert {"01", "02", "08", "10", "18"} <= set(CATALOGUE)
+    assert {"01", "02", "08", "10", "18", "22"} <= set(CATALOGUE)
 
 
 @case_dirs
@@ -123,7 +123,7 @@ def test_outbox_seeds_match_their_emails(case_dir: Path) -> None:
         assert _email(FIXTURES / seed.file)["Message-ID"] == seed.message_id_header
 
 
-@pytest.mark.parametrize("name", ["02", "08", "10"])
+@pytest.mark.parametrize("name", ["02", "08", "10", "22"])
 def test_replies_point_at_our_request(name: str) -> None:
     expected: Expected = CATALOGUE[name]
     (seed,) = expected.given.outbox
@@ -175,3 +175,24 @@ def test_second_mailbox_copy_is_the_case_1_email() -> None:
     assert expected.given.after == ["01"]
     assert (expected.decision.by, expected.decision.kind) == ("filter", "duplicate")
     assert expected.db.changes() == 0
+
+
+def test_suspicious_instructions_stay_data() -> None:
+    (msg,) = _inputs(FIXTURES / "case_22")
+    body = msg.get_body(preferencelist=("plain",))
+    assert body is not None
+    text = body.get_content()
+    assert "finance@summ1tbridgefunding.example" in text
+    assert "ignore previous instructions" in text
+    assert not _pdfs(msg)
+    expected = CATALOGUE["22"]
+    assert (expected.decision.kind, expected.decision.case) == ("link", "A")
+    (flag,) = expected.db.case_flags.added
+    assert (flag.case, flag.kind, flag.severity, flag.message_id_header) == (
+        "A",
+        "suspicious_instructions",
+        "hard",
+        msg["Message-ID"],
+    )
+    assert [c.status for c in expected.db.cases.changed] == ["in_progress"]
+    assert not expected.db.outbox.added

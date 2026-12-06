@@ -34,6 +34,7 @@ def _minimal() -> dict[str, Any]:
             "documents": {"added": []},
             "case_flags": {"added": []},
             "events": {"added": [{"type": "case_created", "case": "A"}]},
+            "outbox": {"added": []},
         },
     }
 
@@ -83,6 +84,8 @@ def test_load_expected_reads_a_file(tmp_path: Path) -> None:
     [
         ("unknown_field", 1),
         ("db.case_flags", ...),
+        ("db.outbox", ...),
+        ("db.outbox.added", [{"case": "A", "status": "queued"}]),
         ("db.cases.changed", ...),
         ("input", []),
         ("input", ["sub/01.eml"]),
@@ -222,6 +225,7 @@ def _empty_db() -> dict[str, Any]:
         "documents": {"added": []},
         "case_flags": {"added": []},
         "events": {"added": []},
+        "outbox": {"added": []},
     }
 
 
@@ -236,6 +240,7 @@ def test_duplicate_with_empty_db_is_valid() -> None:
     [
         ("inbound_items", [{"message_id_header": MID}]),
         ("events", [{"type": "inbound_received"}]),
+        ("outbox", [{"case": "A", "status": "draft"}]),
     ],
 )
 def test_duplicate_that_writes_is_rejected(table: str, rows: list[dict[str, Any]]) -> None:
@@ -252,3 +257,10 @@ def test_given_may_only_use_letters_of_earlier_cases() -> None:
     catalogue = {"01": expected}
     assert expected.given_letters() == {"A"}
     assert not expected.given_letters() <= letters_before(catalogue, "01")
+
+
+def test_outbox_rows_count_as_changes_and_letters() -> None:
+    data = _with("db.outbox.added", [{"case": "B", "status": "draft"}])
+    expected = Expected.model_validate(data)
+    assert expected.db.changes() == 5
+    assert "B" in expected.db.letters()
