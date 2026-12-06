@@ -1,5 +1,6 @@
 """Inbound emails through the API: dedup, storage as-is, listing, validation."""
 
+import logging
 import threading
 import time
 import uuid
@@ -10,6 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, delete, func, select, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from mca_intake.api.app import create_app
@@ -219,6 +221,31 @@ def test_unknown_email_is_404(client: TestClient) -> None:
 
 def test_email_id_must_be_a_uuid(client: TestClient) -> None:
     assert client.get("/inbound/not-a-uuid").status_code == 422
+
+
+def test_database_error_text_stays_out_of_response_and_logs(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "account 4111-1111 from the email body"
+
+    def failing_store(session: Session, email: InboundIn) -> StoreResult:
+        raise DBAPIError(
+            "INSERT INTO inbound_items ...",
+            {"body": secret},
+            ValueError(f"DETAIL: Failing row contains ({secret})"),
+        )
+
+    monkeypatch.setattr("mca_intake.api.inbound.store_inbound", failing_store)
+    caplog.set_level(logging.DEBUG)
+
+    response = client.post("/inbound", json=email())
+
+    assert response.status_code == 500
+    assert response.json() == {"detail": "database error"}
+    assert secret not in response.text
+    assert caplog.records
+    assert all(secret not in record.getMessage() for record in caplog.records)
+    assert all(record.exc_info is None for record in caplog.records)
 
 
 @pytest.mark.parametrize(

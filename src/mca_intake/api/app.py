@@ -3,7 +3,8 @@
 import logging
 from typing import Annotated
 
-from fastapi import Depends, FastAPI, Response, status
+from fastapi import Depends, FastAPI, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -32,6 +33,20 @@ def create_app() -> FastAPI:
             response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
             return {"status": "error", "database": "unavailable", "version": __version__}
         return {"status": "ok", "database": "ok", "version": __version__}
+
+    @app.exception_handler(SQLAlchemyError)
+    def database_error(request: Request, exc: SQLAlchemyError) -> JSONResponse:
+        """A database error answers 500 without its text, which can hold email content."""
+        logger.error(
+            "database error on %s %s: %s",
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            content={"detail": "database error"},
+        )
 
     app.include_router(inbound_router)
     return app
