@@ -47,7 +47,8 @@
         {"type": "inbound_received", "case": null},
         {"type": "flag_raised", "case": "A"}
       ]
-    }
+    },
+    "outbox": {"added": []}
   },
   "traps": [
     "Subject, In-Reply-To and References all lead to the Marbleton Deli case, but the email is about Queens Auto Repair LLC: the thread gives only a candidate case.",
