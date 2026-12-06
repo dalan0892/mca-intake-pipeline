@@ -151,13 +151,7 @@ def case(session: Session, case_id: str) -> Case:
 
 def documents(session: Session, case_id: str) -> list[Document]:
     session.expire_all()
-    return list(
-        session.scalars(
-            select(Document)
-            .where(Document.case_id == uuid.UUID(case_id))
-            .order_by(Document.created_at, Document.id)
-        )
-    )
+    return list(session.scalars(select(Document).where(Document.case_id == uuid.UUID(case_id))))
 
 
 def threads(session: Session, case_id: str) -> list[tuple[str, str]]:
@@ -599,7 +593,7 @@ class TestLink:
         item_id = post_email(client)
         decide(client, item_id, **link(case_id))
         docs = documents(session, case_id)
-        assert [
+        assert sorted(
             (
                 str(d.inbound_item_id),
                 d.filename,
@@ -610,7 +604,7 @@ class TestLink:
                 d.extracted,
             )
             for d in docs
-        ] == [
+        ) == [
             (item_id, "App.pdf", "application/pdf", SHA_A, None, None, None),
             (item_id, "Oct.pdf", "application/pdf", SHA_B, None, None, None),
         ]
@@ -758,9 +752,9 @@ class TestNewCase:
     ) -> None:
         item_id = post_email(client)
         created = decide(client, item_id, **new_case()).json()["case_id"]
-        assert [
+        assert sorted(
             (d.filename, d.sha256, str(d.inbound_item_id)) for d in documents(session, created)
-        ] == [("App.pdf", SHA_A, item_id), ("Oct.pdf", SHA_B, item_id)]
+        ) == [("App.pdf", SHA_A, item_id), ("Oct.pdf", SHA_B, item_id)]
 
     def test_n3_files_of_the_previous_case_are_still_documents_of_the_new_one(
         self, client: TestClient, session: Session
