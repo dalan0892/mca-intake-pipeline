@@ -175,6 +175,14 @@ def test_flag_on_inbound_item_without_case_is_allowed(db_conn: Connection) -> No
     _flag(db_conn, inbound_item_id=_inbound_item(db_conn))
 
 
+def test_inbound_item_with_flag_cannot_be_deleted(db_conn: Connection) -> None:
+    """Deleting the email must not clear a hard flag that blocks its case."""
+    item_id = _inbound_item(db_conn)
+    _flag(db_conn, case_id=_case(db_conn), inbound_item_id=item_id)
+    with pytest.raises(IntegrityError, match="fk_case_flags_inbound_item_id_inbound_items"):
+        db_conn.execute(delete(InboundItemRecord).where(InboundItemRecord.id == item_id))
+
+
 def test_flag_resolved_without_author_is_rejected(db_conn: Connection) -> None:
     with pytest.raises(IntegrityError, match="ck_case_flags_resolved_with_author"):
         _flag(db_conn, case_id=_case(db_conn), resolved_at=NOW)

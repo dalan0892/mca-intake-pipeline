@@ -149,8 +149,9 @@ class CaseFlag(Base):
     case_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("cases.id", ondelete="CASCADE"), index=True
     )
+    # RESTRICT: deleting an email must not silently clear a flag that blocks its case.
     inbound_item_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("inbound_items.id", ondelete="CASCADE"), index=True
+        ForeignKey("inbound_items.id", ondelete="RESTRICT"), index=True
     )
     kind: Mapped[str] = mapped_column(String(50))
     severity: Mapped[str] = mapped_column(String(10))

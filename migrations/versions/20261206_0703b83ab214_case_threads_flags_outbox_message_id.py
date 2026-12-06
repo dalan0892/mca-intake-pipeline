@@ -86,7 +86,7 @@ def upgrade() -> None:
             ["inbound_item_id"],
             ["inbound_items.id"],
             name=op.f("fk_case_flags_inbound_item_id_inbound_items"),
-            ondelete="CASCADE",
+            ondelete="RESTRICT",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_case_flags")),
     )

@@ -42,7 +42,8 @@ Tests run on a real PostgreSQL, no mocks (D17).
 ## 3. Code filter + `FolderSource`
 
 - `FolderSource`: a folder of `.eml` files → `InboundItem` (`external_id` = Message-ID,
-  `thread_key` from the References chain).
+  `thread_key` from the References chain). What to use for a file without a Message-ID is
+  decided in the 3.1 design.
 - The filter decides on its own only duplicates (Message-ID) and noise (auto-replies by
   `Auto-Submitted`, `X-Autoreply`, `Precedence` and similar headers). A thread or References
   match only gives a candidate case to the agent (D13).
@@ -70,8 +71,9 @@ a service in docker-compose.
 ## 7. Export
 
 Plain code, no LLM: a small outbox with retries of transient errors (1 / 5 / 30 min),
-idempotent by `case_id`. Drive (files, dedup `case_id + sha256`), HubSpot, Sheets, the
-summary, and emails a human approved (into the case's thread, recipient from the thread).
+idempotent: Drive (files, dedup `case_id + sha256`), HubSpot, Sheets and the summary by
+`case_id`, emails a human approved by `outbox.id` (into the case's thread, recipient from the
+thread).
 
 ## 8. Gmail adapter
 

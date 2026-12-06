@@ -69,7 +69,8 @@ confidence < 0.8 or a flag -> a human                     export code (outbox) <
   of the case. It has no tool that sends anything out. It starts in shadow mode, and every
   decision of the filter and the agent goes to `events`.
 - **Export is plain code.** A small outbox with retries of transient errors (1 / 5 / 30 min),
-  idempotent by `case_id`: Drive, HubSpot, Sheets, the summary, and emails a human approved.
+  idempotent: Drive, HubSpot, Sheets and the summary by `case_id`, emails a human approved
+  by `outbox.id`.
 - **Exam.** The intake cases run as evals in CI (cases 1, 2, 8 first).
 - **MCP later.** An MCP server over the same API for other clients (Claude Desktop, Copilot,
   a summary agent). The intake agent does not use it.

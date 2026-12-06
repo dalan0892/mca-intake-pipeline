@@ -9,7 +9,9 @@ Two points of the review are superseded by later [decisions](decisions.md): stat
 PostgreSQL 16, not SQLite (D2), and Gmail intake uses a dedicated mailbox without an `intake`
 label (D5). Since 6 December 2026 sections 1 and 6 (a pipeline run by our own step engine)
 are superseded by D11–D16: a code filter plus an agent with tools over our API, and plain
-export code with an outbox. The rest stands; its gap list became decision D8 and the [roadmap](roadmap.md).
+export code with an outbox. In section 7 a thread match is now only a candidate case (D13),
+and in section 8 the agent has tools, but only ours over the API and none that sends
+anything out (D11). The rest stands; its gap list became decision D8 and the [roadmap](roadmap.md).
 
 ![Pipeline](pipeline.png)
 
