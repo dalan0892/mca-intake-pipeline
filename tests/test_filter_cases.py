@@ -18,6 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from exam.expected import Decision, Expected, load_expected
+from factories import FIXTURES
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
@@ -25,7 +26,6 @@ from mca_intake.db.models import Event, InboundItemRecord, Outbox
 
 pytestmark = pytest.mark.db
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CASE_1 = "case_01/01_submission.eml"
 CASE_2 = "case_02/01_reply_with_statement.eml"
 CASE_8 = "case_08/01_auto_reply.eml"

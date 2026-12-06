@@ -9,10 +9,8 @@ import json
 import logging
 import socket
 import uuid
-from collections.abc import Iterable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import httpx
@@ -21,14 +19,14 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from factories import FIXTURES, ListSource, seed_case
 from mca_intake.adapters import Attachment, InboundItem, Source
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
 from mca_intake.core.filter import FilterResult, noise_reason, run_filter
-from mca_intake.db.models import Case, CaseThread, InboundItemRecord, Outbox
+from mca_intake.db.models import Case, InboundItemRecord, Outbox
 from mca_intake.errors import IntakeError
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
 SUBMISSION_ID = "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>"
 REQUEST_ID = "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
 CASE_8_REASON = "Auto-Submitted: auto-replied; Precedence: bulk; X-Autoreply: yes"
@@ -88,20 +86,8 @@ def email(
     )
 
 
-class ListSource:
-    """A source that returns the given items in order."""
-
-    name = "folder"
-
-    def __init__(self, items: Iterable[InboundItem]) -> None:
-        self._items = list(items)
-
-    def fetch_new(self) -> Iterator[InboundItem]:
-        return iter(self._items)
-
-
 def source(*items: InboundItem) -> Source:
-    return ListSource(items)
+    return ListSource(*items)
 
 
 @pytest.fixture
@@ -140,22 +126,18 @@ def add_case(
     status: str = "in_progress",
 ) -> uuid.UUID:
     """A case of the folder source in the given thread, optionally with our sent email."""
-    case = Case(
-        source="folder",
+    case_id = seed_case(
+        session,
         status=status,
-        company_name=company,
         sender="mike@summitbridgefunding.example",
         thread_key=thread_key,
+        company_name=company,
         updated_at=T0 - timedelta(days=age_days),
     )
-    session.add(case)
-    session.flush()
-    if thread_key is not None:
-        session.add(CaseThread(case_id=case.id, source="folder", thread_key=thread_key))
     if outbox_id is not None:
-        session.add(Outbox(case_id=case.id, channel="email", message_id_header=outbox_id))
-    session.flush()
-    return case.id
+        session.add(Outbox(case_id=case_id, channel="email", message_id_header=outbox_id))
+        session.flush()
+    return case_id
 
 
 def set_decision(session: Session, item_id: uuid.UUID, classification: str) -> None:

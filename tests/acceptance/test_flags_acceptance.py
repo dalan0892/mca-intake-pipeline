@@ -13,30 +13,18 @@ from httpx import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from mca_intake.db.models import Case, CaseFlag, Event, InboundItemRecord
+from factories import seed_case, seed_email
+from mca_intake.db.models import CaseFlag, Event
 
 pytestmark = pytest.mark.db
 
 
 def add_case(session: Session, status: str = "in_progress") -> str:
-    case = Case(source="folder", status=status, sender="mike@summitbridge.example")
-    session.add(case)
-    session.commit()
-    return str(case.id)
+    return str(seed_case(session, status=status))
 
 
 def add_email(session: Session) -> str:
-    message_id = f"<{uuid.uuid4()}@mail.gmail.com>"
-    record = InboundItemRecord(
-        source="folder",
-        external_id=message_id,
-        message_id=message_id,
-        sender="mike@summitbridge.example",
-        received_at=datetime(2026, 12, 4, tzinfo=UTC),
-    )
-    session.add(record)
-    session.commit()
-    return str(record.id)
+    return str(seed_email(session))
 
 
 def raise_flag(client: TestClient, **overrides: Any) -> Response:

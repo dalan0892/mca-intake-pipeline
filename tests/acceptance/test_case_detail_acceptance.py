@@ -14,6 +14,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+import factories
+from factories import attachment, seed_case, seed_document, seed_flag
 from mca_intake.db.models import (
     Case,
     CaseFlag,
@@ -66,18 +68,10 @@ FLAG_KEYS = {"id", "inbound_item_id", "kind", "severity", "reason", "created_by"
 # --- helpers -------------------------------------------------------------------------------
 
 
-def attachment(name: str, sha: str) -> dict[str, Any]:
-    return {"filename": name, "content_type": "application/pdf", "size": 100, "sha256": sha}
-
-
 def post_email(client: TestClient, **overrides: Any) -> str:
-    message_id = f"<{uuid.uuid4()}@mail.gmail.com>"
+    """An email of THREAD whose body and headers must not reach the card; returns its id."""
     body: dict[str, Any] = {
-        "source": "folder",
-        "external_id": message_id,
-        "message_id": message_id,
         "thread_key": THREAD,
-        "sender": "mike@summitbridge.example",
         "subject": "Marbleton Deli Corp / Summit Bridge Funding / New Submission",
         "body": "BODY-TEXT-NOT-IN-CARD",
         "received_at": "2026-12-01T14:05:00Z",
@@ -85,10 +79,7 @@ def post_email(client: TestClient, **overrides: Any) -> str:
         "attachments": [],
     }
     body.update(overrides)
-    response = client.post("/inbound", json=body)
-    assert response.status_code == 201, response.text
-    item_id: str = response.json()["id"]
-    return item_id
+    return factories.post_email(client, **body)
 
 
 def decide(client: TestClient, item_id: str, **body: Any) -> dict[str, Any]:
@@ -114,37 +105,15 @@ def link(client: TestClient, case_id: str, **email: Any) -> str:
 
 
 def add_case(session: Session, status: str = "in_progress", **fields: Any) -> str:
-    case = Case(source="folder", status=status, sender="mike@summitbridge.example", **fields)
-    session.add(case)
-    session.commit()
-    return str(case.id)
+    return str(seed_case(session, status=status, **fields))
 
 
 def add_flag(session: Session, case_id: str | None, **fields: Any) -> str:
-    values: dict[str, Any] = {
-        "kind": "missing_statement",
-        "severity": "soft",
-        "created_by": "filter",
-        "reason": "",
-    }
-    values.update(fields)
-    flag = CaseFlag(case_id=uuid.UUID(case_id) if case_id else None, **values)
-    session.add(flag)
-    session.commit()
-    return str(flag.id)
+    return str(seed_flag(session, case_id, **fields))
 
 
 def add_document(session: Session, case_id: str, **fields: Any) -> str:
-    values: dict[str, Any] = {
-        "filename": "doc.pdf",
-        "content_type": "application/pdf",
-        "sha256": uuid.uuid4().hex * 2,
-    }
-    values.update(fields)
-    document = Document(case_id=uuid.UUID(case_id), **values)
-    session.add(document)
-    session.commit()
-    return str(document.id)
+    return str(seed_document(session, case_id, **fields))
 
 
 def ordered_ids(count: int) -> list[uuid.UUID]:
