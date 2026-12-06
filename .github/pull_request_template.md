@@ -13,7 +13,8 @@
 - [ ] The change matches the approved spec, nothing more
 - [ ] Every rule of the spec has a test; database behaviour is tested on PostgreSQL
 - [ ] `make check` passes locally
-- [ ] Coverage of new code is at least 90%
-- [ ] Only files of my lane changed (see `CONTRIBUTING.md`)
+- [ ] Coverage is at least 90% in total and on the changed lines
+- [ ] Only files of my lane changed; the PR has a `lane:<name>` label for each lane it touches
+- [ ] The test writer's "what is tested" report is in this description
 - [ ] Docs describe the current state only, no history
 - [ ] No secrets, `.env` or OAuth tokens in the diff

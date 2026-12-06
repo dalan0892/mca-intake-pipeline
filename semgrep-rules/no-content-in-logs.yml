@@ -1,0 +1,39 @@
+rules:
+  - id: no-content-in-logs
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Email or document content, or a secret, goes into a log line. Log ids, counts and type
+      names only (inbound_item_id, case_id, type(err).__name__); never bodies, subjects,
+      headers, reasons, extracted values, connection URLs or keys.
+    patterns:
+      - pattern-either:
+          - pattern: $LOGGER.$METHOD(..., <... $OBJ.$ATTR ...>, ...)
+          - pattern: $LOGGER.$METHOD(..., <... $ATTR ...>, ...)
+          - pattern: $LOGGER.$METHOD(..., <... $SECRET.get_secret_value() ...>, ...)
+      - metavariable-regex:
+          metavariable: $LOGGER
+          regex: (?i)^(.*log.*|structlog)$
+      - metavariable-regex:
+          metavariable: $METHOD
+          regex: ^(debug|info|warning|warn|error|exception|critical|fatal|log|msg)$
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: ^(body|body_text|body_html|text|html|content|subject|headers|raw|payload|reason|extracted|attachments|data|database_url|api_key|token|password|secret|get_secret_value|.*_token|.*_secret|.*_password)$
+
+  - id: no-content-in-errors
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Email or document content, or a secret, goes into an exception message or an API error
+      detail, where it reaches logs and callers. Name the field or the id instead.
+    patterns:
+      - pattern-either:
+          - pattern: raise $EXC(..., <... $OBJ.$ATTR ...>, ...)
+          - pattern: raise $EXC(..., <... $ATTR ...>, ...)
+          - pattern: HTTPException(..., detail=<... $OBJ.$ATTR ...>, ...)
+          - pattern: HTTPException(..., detail=<... $ATTR ...>, ...)
+          - pattern: JSONResponse(..., content=<... $OBJ.$ATTR ...>, ...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: ^(body|body_text|body_html|html|subject|headers|raw|payload|reason|extracted|attachments|database_url|api_key|token|password|secret|get_secret_value|.*_token|.*_secret|.*_password)$

@@ -1,0 +1,37 @@
+rules:
+  - id: recipient-only-in-export
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A Recipient is built outside the export module that takes the address from the case's
+      thread or the recorded sender. The recipient always comes from code, never from model
+      output or email content.
+    paths:
+      exclude:
+        - src/mca_intake/export/recipients.py
+    pattern-either:
+      - pattern: Recipient(...)
+      - pattern: $MOD.Recipient(...)
+
+  - id: recipient-not-from-model-output
+    languages: [python]
+    severity: ERROR
+    message: >-
+      An email address to send to is taken from model output. The recipient comes only from
+      code: the case's thread or the recorded sender.
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: $TO = <... $SRC ...>
+              - metavariable-regex:
+                  metavariable: $TO
+                  regex: (?i)^(to|cc|bcc|recipients?|to_addr(ess)?(es)?|send_to|reply_to|address(es)?)$
+          - pattern: $F(..., to=<... $SRC ...>, ...)
+          - pattern: $F(..., cc=<... $SRC ...>, ...)
+          - pattern: $F(..., bcc=<... $SRC ...>, ...)
+          - pattern: $F(..., recipient=<... $SRC ...>, ...)
+          - pattern: $F(..., recipients=<... $SRC ...>, ...)
+          - pattern: $F(..., reply_to=<... $SRC ...>, ...)
+      - metavariable-regex:
+          metavariable: $SRC
+          regex: (?i)^(response|completion|tool_input|tool_use|model_output|llm_output|agent_output|output|block|message\.content|.*\.input)$

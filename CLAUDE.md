@@ -87,6 +87,9 @@ src/mca_intake/
 packs/mca/, packs/construction/   domain packs (configuration, not core code)
 migrations/       Alembic env and versions/
 tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)
+scripts/          check_lane.py (CI lane ownership check)
+semgrep-rules/    project semgrep rules, each with a test file of the same name
+.github/          workflows (ci.yml, nightly mutation.yml), lanes.toml, PR template
 docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
 ```
 
@@ -108,7 +111,9 @@ finished work; a test writer writes the acceptance tests; a lane implements the 
    whole suite. The coordinator runs the full check with the acceptance tests and reports
    failures as "test N (rule N) fails: expected X, got Y".
 5. **PR** into `main`: Conventional Commits title, every section of
-   `.github/pull_request_template.md` filled in, link to the spec.
+   `.github/pull_request_template.md` filled in, link to the spec. The coordinator labels
+   the PR with one `lane:<name>` label per lane whose files it changes (see "Lanes and file
+   ownership").
 6. **Coordinator review:** the PR is compared with the spec point by point, an independent
    reviewer reads the diff, CI, coverage and CodeRabbit are checked. If something is off, the
    PR goes back to the lane.
@@ -126,7 +131,10 @@ The approved spec is the only thing the test writer and the implementer share.
 - **Test writer:** an isolated agent that writes the step's acceptance tests from the spec
   alone, one or more per numbered rule, only in `tests/`, on a branch `tests/<step>`. It never
   sees the implementer's code. Its tests pass `make lint` before the coordinator merges them,
-  so no lint output ever shows their source to the implementer.
+  so no lint output ever shows their source to the implementer. With the tests it hands in a
+  "what is tested" report of at most 30 lines: for each rule of the spec, which tests check
+  it and what they check, and what the tests deliberately do not check. The coordinator puts
+  the report into the PR description.
 - **Implementer:** writes the code from the spec in its lane on `feature/<step>`. It never
   sees the acceptance tests. It may write its own unit tests; they do not count as
   acceptance tests.
@@ -148,7 +156,7 @@ A step is done only when all of these hold:
 - every rule in the spec has an acceptance test from the test writer, and it passes;
   database behaviour is tested on a real PostgreSQL;
 - `make check` and all CI checks are green;
-- coverage of new code is at least 90%;
+- coverage is at least 90% in total and at least 90% on the changed lines (CI checks both);
 - every CodeRabbit comment is fixed or answered;
 - only files of your lane changed;
 - the docs still describe the current state (rule zero).
@@ -159,13 +167,24 @@ A step is done only when all of these hold:
 |---|---|
 | API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests. Only this lane changes the schema. |
 | Email reading | `src/mca_intake/adapters/` and its tests. It does not touch the database. |
+| Core | `src/mca_intake/core/` (the code filter, intake logic) and its tests. |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script. It does not touch application code. |
 | Test writer | the acceptance tests of its step in `tests/`. It does not touch application code. |
+| Refactor | the coordinator's lane for refactoring steps: application code, migrations and their unit tests; never the acceptance tests in `tests/acceptance/`. |
 
-Shared files (`CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `pyproject.toml`,
-`Makefile`, `.github/`, `.claude/`, `docker-compose.yml`, `Dockerfile`, `.env.example`)
-change only through the coordinator. If your step needs a file outside your lane, stop and ask
-the coordinator; do not edit it yourself. New lanes are added to this table when they start.
+Shared files (`CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `packs/`, `pyproject.toml`,
+`Makefile`, `.github/`, `.claude/`, `scripts/`, `semgrep-rules/`, `.gitleaks.toml`,
+`.pre-commit-config.yaml`, `docker-compose.yml`, `Dockerfile`, `.env.example`, and
+`config.py`, `errors.py` of the package) change only through the coordinator, under the
+`shared` lane. If your step needs a file outside your lane, stop and ask the coordinator; do
+not edit it yourself. New lanes are added to this table and to `.github/lanes.toml` when they
+start.
+
+`.github/lanes.toml` is the exact map of lanes to path patterns. The CI check "Lane
+ownership" reads the PR's `lane:<name>` labels (`api-db`, `email-reading`, `core`, `exam`,
+`test-writer`, `refactor`, `shared`) and fails on any changed file that none of them owns, and
+on a PR without a lane label. A step's PR carries its lane plus `test-writer` for its
+acceptance tests.
 
 ## What is allowed
 
@@ -184,8 +203,9 @@ the coordinator; do not edit it yourself. New lanes are added to this table when
 - An implementer reading or changing the acceptance tests, or a test writer reading the
   implementation, before the step is merged.
 - Changing files outside your lane.
-- Skipping, deleting or weakening a test to get green; `# noqa` or `type: ignore` without a
-  comment saying why.
+- Skipping, deleting or weakening a test to get green; `# noqa`, `type: ignore` or
+  `# nosemgrep: <rule>` without a comment saying why; raising a CI threshold (complexity,
+  duplication, coverage) to let a change through.
 - Computing money with an LLM. Claude extracts values and quotes their source; sums,
   revenue, balances, reconciliation and rule verdicts are Python with `Decimal`.
 - Sending anything out without a recorded human approval. The recipient comes from code (the
@@ -224,8 +244,11 @@ make install    # package with dev tools + pre-commit hooks
 make format     # ruff fix + format
 make lint       # ruff check + format check
 make typecheck  # mypy --strict on src/mca_intake
-make test       # pytest with coverage
-make check      # lint + typecheck + test, same as CI
+make rules      # import-linter, duplicated code (pylint), semgrep rules and their tests
+make secrets    # gitleaks on the git history and the working tree (needs gitleaks)
+make test       # pytest with coverage; total below 90% fails
+make diff-cover # after make test: coverage of changed lines vs origin/main, below 90% fails
+make check      # lint + typecheck + rules + test
 make up         # docker compose: Postgres, migrations, API on :8000
 make down       # stop the stack
 make db         # Postgres only (tests and host development need it)
@@ -233,9 +256,30 @@ make migrate    # alembic upgrade head on DATABASE_URL
 make migration name=...  # autogenerate a migration, then review it
 ```
 
-CI requires four checks: Lint & type check, Tests (3.11), Tests (3.12), Branch & PR title.
-Tests run against a PostgreSQL 16 service container with `REQUIRE_DB=1`; CI also builds the
-Docker image. CodeRabbit reviews every PR.
+CI checks every PR; any failed check blocks the merge:
+
+| Check | What fails it |
+|---|---|
+| Branch & PR title | a branch other than `feature/<name>` or `fix/<name>`; a title that is not Conventional Commits |
+| Lane ownership | a changed file outside the PR's `lane:<name>` labels, or no lane label |
+| Secrets | gitleaks finds a key, token, private key or database URL with a password anywhere in the git history (`.gitleaks.toml`) |
+| Lint & type check | ruff (including the complexity limits) or mypy |
+| Architecture rules | `make rules`: an import across a forbidden boundary, duplicated code, a semgrep rule |
+| Tests (Python 3.11), Tests (Python 3.12) | a failing test on PostgreSQL 16 with `REQUIRE_DB=1`; total coverage below 90%; coverage of the PR's changed lines below 90% (diff-cover) |
+| Docker build | the image does not build |
+
+The semgrep rules in `semgrep-rules/` forbid: email or document content and secrets in log
+lines, exception messages and API error details; a `Recipient` built anywhere but the export
+module, and a recipient address taken from model output; float money; `except Exception`
+that does not re-raise; the core or the API importing a domain pack. Each rule has a test
+file next to it (`# ruleid:` and `# ok:` lines) that `make rules` runs.
+
+A nightly workflow (`mutation.yml`, also started by hand) runs mutmut on the core and the
+adapters against the tests that need no database and publishes the surviving mutants; it is a
+report, not a PR check. Surviving mutants go to the test writer as work.
+
+Locally, the pre-commit hooks run ruff and gitleaks on every commit. CodeRabbit reviews every
+PR.
 
 ## Code conventions
 
@@ -247,7 +291,13 @@ Docker image. CodeRabbit reviews every PR.
 - After every edit of a `.py` file a hook in `.claude/settings.json` runs ruff and mypy on
   that file. Fix what it reports before moving on.
 - ruff enforces naming, bugbear, pathlib, no `print`, no commented-out code, pylint checks,
-  complexity at most 10 and Google-style docstrings on public names (see `pyproject.toml`).
+  and Google-style docstrings on public names (see `pyproject.toml`). Its size limits sit at
+  the current maximum of the code: cyclomatic complexity 9, 9 branches, 6 returns, 39
+  statements and 6 arguments per function. pylint fails on 6 or more duplicated lines in
+  `src/`. Split a function that hits a limit; never raise the limit.
+- import-linter (`[tool.importlinter]` in `pyproject.toml`) keeps the boundaries: the core
+  does not import `api` or `db`; adapters do not import `api`, `db` or `core`; `api` and `db`
+  do not import `core` or `adapters`; `db` does not import `api`.
 
 ## Python conventions
 

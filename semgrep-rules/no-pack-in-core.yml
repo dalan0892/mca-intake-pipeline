@@ -1,0 +1,16 @@
+rules:
+  - id: no-pack-in-core
+    languages: [python]
+    severity: ERROR
+    message: >-
+      The core and the API do not import a domain pack. MCA-specific logic lives in packs/mca/
+      and reaches the core only as configuration.
+    paths:
+      include:
+        - src/mca_intake/
+        - "**/no-pack-in-core.py"
+    pattern-either:
+      - pattern: import packs
+      - pattern: import packs.$X
+      - pattern: from packs import $X
+      - pattern: from packs.$X import $Y

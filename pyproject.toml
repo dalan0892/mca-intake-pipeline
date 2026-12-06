@@ -25,6 +25,9 @@ dev = [
     "pytest>=8.3",
     "pytest-cov>=6.0",
     "pre-commit>=4.0",
+    "diff-cover>=12.0",
+    "import-linter>=2.17",
+    "pylint>=4.1.5",
 ]
 # Only to rebuild the exam emails (tests/fixtures/_generator); CI does not need it.
 fixtures = [
@@ -39,7 +42,7 @@ packages = ["src/mca_intake"]
 line-length = 100
 target-version = "py311"
 src = ["src", "tests"]
-extend-exclude = [".claude/skills"]
+extend-exclude = [".claude/skills", "semgrep-rules"]
 
 [tool.ruff.lint]
 select = [
@@ -71,11 +74,15 @@ ignore = [
 [tool.ruff.lint.pydocstyle]
 convention = "google"
 
+# The limits below sit at the current maximum of the code base: they block any growth.
 [tool.ruff.lint.mccabe]
-max-complexity = 10
+max-complexity = 9
 
 [tool.ruff.lint.pylint]
 max-args = 6
+max-branches = 9
+max-returns = 6
+max-statements = 39
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["D", "PLR2004"]
@@ -92,3 +99,54 @@ plugins = ["pydantic.mypy"]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = ["db: needs a PostgreSQL server (TEST_DATABASE_URL)"]
+
+[tool.coverage.report]
+fail_under = 90
+
+# Duplicated code in src/ (make rules): any block of this many similar lines fails.
+[tool.pylint.similarities]
+min-similarity-lines = 6
+ignore-comments = true
+ignore-docstrings = true
+ignore-imports = true
+ignore-signatures = true
+
+# Import boundaries (make rules). Every package may use config and errors.
+[tool.importlinter]
+root_package = "mca_intake"
+
+[[tool.importlinter.contracts]]
+name = "The core reaches the database only through the intake API"
+type = "forbidden"
+source_modules = ["mca_intake.core"]
+forbidden_modules = ["mca_intake.api", "mca_intake.db"]
+
+[[tool.importlinter.contracts]]
+name = "Adapters do not depend on the API, the database or the core"
+type = "forbidden"
+source_modules = ["mca_intake.adapters"]
+forbidden_modules = ["mca_intake.api", "mca_intake.db", "mca_intake.core"]
+
+[[tool.importlinter.contracts]]
+name = "The API and the database do not depend on intake logic or adapters"
+type = "forbidden"
+source_modules = ["mca_intake.api", "mca_intake.db"]
+forbidden_modules = ["mca_intake.core", "mca_intake.adapters"]
+
+[[tool.importlinter.contracts]]
+name = "The database layer does not depend on the API"
+type = "forbidden"
+source_modules = ["mca_intake.db"]
+forbidden_modules = ["mca_intake.api"]
+
+# Mutation testing (nightly workflow, report only): the pure decision code of the core and
+# the email reading, against the tests that need no database.
+[tool.mutmut]
+source_paths = ["src/mca_intake/"]
+do_not_mutate = [
+    "src/mca_intake/api/*",
+    "src/mca_intake/db/*",
+    "src/mca_intake/config.py",
+    "src/mca_intake/errors.py",
+]
+pytest_add_cli_args_test_selection = ["-m", "not db"]
