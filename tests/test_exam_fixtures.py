@@ -150,7 +150,8 @@ def test_new_company_comes_in_the_marbleton_thread() -> None:
         "QueensAutoRepair_Statements_Nov2026.pdf",
     }
     (flag,) = CATALOGUE["10"].db.case_flags.added
-    assert (flag.kind, flag.severity, flag.message_id_header) == (
+    assert (flag.case, flag.kind, flag.severity, flag.message_id_header) == (
+        "A",
         "company_mismatch",
         "hard",
         msg["Message-ID"],
