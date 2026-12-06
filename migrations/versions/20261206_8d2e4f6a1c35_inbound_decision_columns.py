@@ -42,6 +42,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Without these columns a decided email looks undecided, and a retried decision would
     # apply its effects a second time; refuse rather than lose that.
+    # Block decision writes until this transaction ends, so the count sees every decision.
+    op.execute("LOCK TABLE inbound_items IN SHARE ROW EXCLUSIVE MODE")
     decided = op.get_bind().execute(
         sa.text("SELECT count(*) FROM inbound_items WHERE decision IS NOT NULL")
     )
