@@ -8,11 +8,13 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
 
 from mca_intake.adapters import Attachment, InboundItem, IntakeApiClient, IntakeApiError
+from mca_intake.adapters.folder import parse_eml
 from mca_intake.core.filter import REASON_LIMIT, FilterResult, noise_reason, run_filter
 
 CASE = uuid.UUID("11111111-1111-1111-1111-111111111111")
@@ -31,6 +33,7 @@ def item(
     external_id: str = "<a@x>",
     headers: tuple[tuple[str, str], ...] = (),
     attachments: tuple[Attachment, ...] = (),
+    part_types: tuple[str, ...] = (),
 ) -> InboundItem:
     return InboundItem(
         source="folder",
@@ -40,6 +43,7 @@ def item(
         message_id=external_id,
         headers=headers,
         attachments=attachments,
+        part_types=part_types,
     )
 
 
@@ -167,6 +171,51 @@ def test_other_report_types_do_not_block_noise() -> None:
     assert noise_reason(item(headers=headers), has_candidate=False) is not None
 
 
+AUTO = ("Auto-Submitted", "auto-replied")
+DSN_PARTS = ("multipart/report", "text/plain", "message/delivery-status", "text/plain")
+
+
+def test_report_without_report_type_but_with_delivery_status_part_is_not_noise() -> None:
+    headers = (AUTO, ("Content-Type", 'multipart/report; boundary="b"'))
+    bounce = item(headers=headers, part_types=DSN_PARTS)
+    assert noise_reason(bounce, has_candidate=False) is None
+
+
+def test_delivery_status_part_inside_any_multipart_is_not_noise() -> None:
+    headers = (AUTO, ("Content-Type", 'multipart/mixed; boundary="m"'))
+    parts = ("multipart/mixed", "multipart/report", "text/plain", "message/delivery-status")
+    assert noise_reason(item(headers=headers, part_types=parts), has_candidate=False) is None
+
+
+def test_report_without_delivery_status_part_stays_noise() -> None:
+    headers = (AUTO, ("Content-Type", 'multipart/report; boundary="b"'))
+    parts = ("multipart/report", "text/plain", "text/rfc822-headers")
+    assert noise_reason(item(headers=headers, part_types=parts), has_candidate=False) is not None
+
+
+def test_read_receipt_without_delivery_status_part_stays_noise() -> None:
+    headers = (
+        ("Auto-Submitted", "auto-replied"),
+        ("Content-Type", "multipart/report; report-type=disposition-notification"),
+    )
+    parts = ("multipart/report", "text/plain", "message/disposition-notification")
+    assert noise_reason(item(headers=headers, part_types=parts), has_candidate=False) is not None
+
+
+def test_delivery_status_as_the_whole_email_is_not_a_report_part() -> None:
+    headers = (("Auto-Submitted", "auto-replied"),)
+    bounce = item(headers=headers, part_types=("message/delivery-status", "text/plain"))
+    assert noise_reason(bounce, has_candidate=False) is not None
+
+
+def test_report_type_matches_in_any_case() -> None:
+    headers = (
+        ("Auto-Submitted", "auto-replied"),
+        ("Content-Type", "MULTIPART/REPORT; REPORT-TYPE=Delivery-Status"),
+    )
+    assert noise_reason(item(headers=headers), has_candidate=False) is None
+
+
 def test_subject_alone_is_not_noise() -> None:
     headers = (("Subject", "Automatic reply: Out of office"),)
     assert noise_reason(item(headers=headers), has_candidate=False) is None
@@ -269,3 +318,22 @@ def test_api_error_stops_the_run_and_names_the_email() -> None:
 
     assert "500" in str(error.value)
     assert [path for _, path, _ in api.requests].count("/inbound") == 1
+
+
+def test_parsed_bounce_without_report_type_goes_to_the_agent(tmp_path: Path) -> None:
+    path = tmp_path / "dsn.eml"
+    path.write_bytes(
+        b"From: MAILER-DAEMON@mx.harborlinecapital.example\n"
+        b"Message-ID: <dsn-2@mx.harborlinecapital.example>\n"
+        b"Auto-Submitted: auto-replied\n"
+        b"MIME-Version: 1.0\n"
+        b'Content-Type: multipart/report; boundary="b1"\n\n'
+        b"--b1\nContent-Type: text/plain\n\nNot delivered.\n"
+        b"--b1\nContent-Type: message/delivery-status\n\n"
+        b"Reporting-MTA: dns; mx.harborlinecapital.example\n\n"
+        b"Final-Recipient: rfc822; mike@summitbridgefunding.example\nAction: failed\n"
+        b"--b1--\n"
+    )
+    bounce = parse_eml(path, source="folder")
+
+    assert noise_reason(bounce, has_candidate=True) is None

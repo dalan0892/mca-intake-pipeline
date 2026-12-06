@@ -517,3 +517,44 @@ def test_thread_of_submission_auto_reply_and_reply_shares_thread_key(
     keys = {item.thread_key for item in FolderSource(folder).fetch_new()}
 
     assert keys == {ROOT_ID}
+
+
+DSN_WITHOUT_REPORT_TYPE = b"""From: MAILER-DAEMON@mx.harborlinecapital.example
+To: submissions@harborlinecapital.example
+Date: Wed, 02 Dec 2026 09:05:44 -0500
+Message-ID: <dsn-1@mx.harborlinecapital.example>
+Subject: Undelivered Mail Returned to Sender
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; boundary="b1"
+
+--b1
+Content-Type: text/plain
+
+Your message could not be delivered.
+--b1
+Content-Type: Message/Delivery-Status
+
+Reporting-MTA: dns; mx.harborlinecapital.example
+
+Final-Recipient: rfc822; mike@summitbridgefunding.example
+Action: failed
+Status: 5.1.1
+--b1--
+"""
+
+
+def test_part_types_list_every_part_depth_first_in_lowercase(
+    folder: Path, write_eml: WriteEml
+) -> None:
+    write_eml("dsn.eml", DSN_WITHOUT_REPORT_TYPE)
+
+    part_types = read_one(folder).part_types
+
+    assert part_types[:3] == ("multipart/report", "text/plain", "message/delivery-status")
+
+
+def test_single_part_email_has_its_own_type_only(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", make_email(Message_ID="<a@x>"))
+
+    assert read_one(folder).part_types == ("text/plain",)
