@@ -70,22 +70,34 @@ def post_email(client: TestClient, **fields: Any) -> str:
 # --- rows seeded straight into the database ------------------------------------------------
 
 
-def seed_case(
+def _set(**values: object) -> dict[str, object]:
+    """The given column values, leaving out those that are None so the database default holds."""
+    return {name: value for name, value in values.items() if value is not None}
+
+
+def seed_case(  # noqa: PLR0913 - one keyword per column a test may set
     session: Session,
     *,
     status: str = "in_progress",
     source: str = "folder",
     sender: str = SENDER,
+    company_name: str | None = None,
     thread_key: str | None = None,
     thread_source: str | None = None,
-    **fields: Any,
+    updated_at: datetime | None = None,
 ) -> uuid.UUID:
     """Commit a case; with `thread_key` it also gets that thread in `case_threads`.
 
-    The thread's source is the case's own unless `thread_source` names another. Other columns
-    of `cases` (`company_name`, `updated_at`, ...) come in through `fields`.
+    The thread's source is the case's own unless `thread_source` names another.
     """
-    case = Case(source=source, status=status, sender=sender, thread_key=thread_key, **fields)
+    case = Case(
+        source=source,
+        status=status,
+        sender=sender,
+        company_name=company_name,
+        thread_key=thread_key,
+        **_set(updated_at=updated_at),
+    )
     session.add(case)
     session.flush()
     if thread_key is not None:
@@ -96,49 +108,89 @@ def seed_case(
     return case.id
 
 
-def seed_email(session: Session, **fields: Any) -> uuid.UUID:
+def seed_email(  # noqa: PLR0913 - one keyword per column a test may set
+    session: Session,
+    *,
+    source: str = "folder",
+    external_id: str | None = None,
+    message_id: str | None = None,
+    sender: str = SENDER,
+    received_at: datetime = datetime(2026, 12, 4, tzinfo=UTC),
+    thread_key: str | None = None,
+    in_reply_to: str | None = None,
+    references: list[str] | None = None,
+    subject: str | None = None,
+    classification: str | None = None,
+    case_id: uuid.UUID | None = None,
+) -> uuid.UUID:
     """Commit a stored email without going through the API.
 
-    The Message-ID is the external id unless `fields` gives its own.
+    The external id is a fresh Message-ID, and the Message-ID is the external id, unless given.
     """
-    values: dict[str, Any] = {
-        "source": "folder",
-        "external_id": new_message_id(),
-        "sender": SENDER,
-        "received_at": datetime(2026, 12, 4, tzinfo=UTC),
-    }
-    values.update(fields)
-    values.setdefault("message_id", values["external_id"])
-    record = InboundItemRecord(**values)
+    external_id = external_id or new_message_id()
+    record = InboundItemRecord(
+        source=source,
+        external_id=external_id,
+        message_id=message_id or external_id,
+        sender=sender,
+        received_at=received_at,
+        thread_key=thread_key,
+        in_reply_to=in_reply_to,
+        classification=classification,
+        case_id=case_id,
+        **_set(references=references, subject=subject),
+    )
     session.add(record)
     session.commit()
     return record.id
 
 
-def seed_document(session: Session, case_id: uuid.UUID | str, **fields: Any) -> uuid.UUID:
-    """Commit a document of the case; a random sha256 unless `fields` gives one."""
-    values: dict[str, Any] = {
-        "filename": "doc.pdf",
-        "content_type": "application/pdf",
-        "sha256": uuid.uuid4().hex * 2,
-    }
-    values.update(fields)
-    document = Document(case_id=uuid.UUID(str(case_id)), **values)
+def seed_document(
+    session: Session,
+    case_id: uuid.UUID | str,
+    *,
+    filename: str = "doc.pdf",
+    sha256: str | None = None,
+    document_id: uuid.UUID | None = None,
+    created_at: datetime | None = None,
+) -> uuid.UUID:
+    """Commit a PDF document of the case; a random sha256 unless one is given."""
+    document = Document(
+        case_id=uuid.UUID(str(case_id)),
+        filename=filename,
+        content_type="application/pdf",
+        sha256=sha256 or uuid.uuid4().hex * 2,
+        **_set(id=document_id, created_at=created_at),
+    )
     session.add(document)
     session.commit()
     return document.id
 
 
-def seed_flag(session: Session, case_id: uuid.UUID | str | None, **fields: Any) -> uuid.UUID:
-    """Commit an open soft flag (`missing_statement` by the filter), with or without a case."""
-    values: dict[str, Any] = {
-        "kind": "missing_statement",
-        "severity": "soft",
-        "created_by": "filter",
-        "reason": "",
-    }
-    values.update(fields)
-    flag = CaseFlag(case_id=uuid.UUID(str(case_id)) if case_id else None, **values)
+def seed_flag(  # noqa: PLR0913 - one keyword per column a test may set
+    session: Session,
+    case_id: uuid.UUID | str | None,
+    *,
+    kind: str = "missing_statement",
+    severity: str = "soft",
+    inbound_item_id: uuid.UUID | str | None = None,
+    flag_id: uuid.UUID | None = None,
+    created_at: datetime | None = None,
+    resolved_at: datetime | None = None,
+    resolved_by: str | None = None,
+) -> uuid.UUID:
+    """Commit a flag raised by the filter, with or without a case; open unless resolved."""
+    flag = CaseFlag(
+        case_id=uuid.UUID(str(case_id)) if case_id else None,
+        inbound_item_id=uuid.UUID(str(inbound_item_id)) if inbound_item_id else None,
+        kind=kind,
+        severity=severity,
+        created_by="filter",
+        reason="",
+        resolved_at=resolved_at,
+        resolved_by=resolved_by,
+        **_set(id=flag_id, created_at=created_at),
+    )
     session.add(flag)
     session.commit()
     return flag.id

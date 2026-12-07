@@ -458,8 +458,8 @@ class TestDocuments:
         case_id = add_case(session)
         first, second = ordered_ids(2)
         add_document(session, case_id, filename="late.pdf", created_at=T0 + timedelta(days=1))
-        add_document(session, case_id, id=second, filename="tie-b.pdf", created_at=T0)
-        add_document(session, case_id, id=first, filename="tie-a.pdf", created_at=T0)
+        add_document(session, case_id, document_id=second, filename="tie-b.pdf", created_at=T0)
+        add_document(session, case_id, document_id=first, filename="tie-a.pdf", created_at=T0)
         add_document(session, case_id, filename="early.pdf", created_at=T0 - timedelta(days=1))
         documents = get_case(client, case_id)["documents"]
         assert [d["filename"] for d in documents] == [
@@ -585,7 +585,7 @@ class TestFlags:
         add_flag(
             session,
             case_id,
-            id=second,
+            flag_id=second,
             kind="hard-tie-b",
             severity="hard",
             created_at=T0 - timedelta(days=1),
@@ -593,7 +593,7 @@ class TestFlags:
         add_flag(
             session,
             case_id,
-            id=first,
+            flag_id=first,
             kind="hard-tie-a",
             severity="hard",
             created_at=T0 - timedelta(days=1),
