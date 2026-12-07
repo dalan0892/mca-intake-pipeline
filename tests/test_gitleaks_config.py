@@ -1,7 +1,9 @@
 """The database-URL rule of `.gitleaks.toml` reports real credentials and spares local ones.
 
 The rule's regexes use syntax shared by Go's RE2 and Python's `re`, so they are checked here
-without the gitleaks binary; `make secrets` and the CI job run gitleaks itself.
+without the gitleaks binary; `make secrets` and the CI job run gitleaks itself. Passwords
+here start with `fake-`, so the global placeholder allowlist keeps them out of the real scan;
+this test checks only the rule and its own allowlists.
 """
 
 import re
@@ -36,13 +38,13 @@ def _reported(text: str) -> bool:
 @pytest.mark.parametrize(
     "text",
     [
-        "postgresql://app:Xk9p2LmQz7@db.production.internal/app",
+        "postgresql://app:fake-Xk9p2LmQz7@db.production.internal/app",
         "postgresql+psycopg://mca:mca@prod.example.com:5432/x",
         "postgresql://mca:mca@localhost,prod.example.com:5432/db",
-        "redis://:N7qV2xL9sK4pT8wD@cache.prod.example:6379/0",
-        "rediss://:N7qV2xL9sK4pT8wD@cache.prod.example:6380/0",
-        "postgresql://user:Xk9p2LmQz7@[2001:db8::10]/app",
-        "[x](redis://:N7qV2xL9sK4pT8wD@cache.prod.example:6379/0).",
+        "redis://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6379/0",
+        "rediss://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6380/0",
+        "postgresql://user:fake-Xk9p2LmQz7@[2001:db8::10]/app",
+        "[x](redis://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6379/0).",
     ],
 )
 def test_real_or_remote_credentials_are_reported(text: str) -> None:
