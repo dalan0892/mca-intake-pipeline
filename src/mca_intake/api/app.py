@@ -29,7 +29,7 @@ ERROR_STATUS: dict[type[IntakeError], int] = {
     NotFoundError: status.HTTP_404_NOT_FOUND,
     ConflictError: status.HTTP_409_CONFLICT,
     ExternalIdConflictError: status.HTTP_409_CONFLICT,
-    ValidationFailed: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    ValidationFailed: 422,  # numeric: the named constant needs Starlette 0.48+
 }
 
 
