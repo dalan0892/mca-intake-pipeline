@@ -47,9 +47,15 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 
 - **Sources are adapters.** The core knows one interface, `Source.fetch_new()`, which yields
   `InboundItem`s. Nothing outside `adapters/` depends on a specific source.
-- **The rules live in the API.** Dedup by Message-ID (else by `source + external_id`), the
-  References lookup, file dedup by `case_id + sha256`, the open-case check (a closed case
-  gives 409). A repeated call never creates anything twice.
+- **The rules live in the services behind the API.** Dedup by Message-ID (else by
+  `source + external_id`), the References lookup, file dedup by `case_id + sha256`, the
+  open-case check (a closed case gives 409). A repeated call never creates anything twice.
+  `services/` holds them as functions over a session with the author of a decision or a flag
+  as an explicit `actor`; they raise only project exceptions and never commit. The routers in
+  `api/` are only HTTP: parse the request, call a service, commit, answer; one exception
+  handler in `api/app.py` turns service errors into 404 / 409 / 422 and rolls the request back.
+  Every event is written by `services/events.py` (`record_event`), its type taken from the
+  payload's class.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
   candidate case.
@@ -83,9 +89,13 @@ src/mca_intake/
   adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource;
                   intake_api.py: IntakeApiClient (HTTP client of the intake API)
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
-  api/            app.py (create_app()), deps.py (get_session), inbound.py (POST /inbound,
-                  GET /inbound/new, GET /inbound/{id}), cases.py (GET /inbound/{id}/candidates,
-                  GET /cases?company=, GET /cases/{id}), decisions.py (POST /inbound/{id}/decision, POST /flags)
+  services/       the intake rules, no HTTP: inbound.py (store, list new, read one email),
+                  cases.py (candidates, search by company, case detail), decisions.py
+                  (decisions and flags), events.py (record_event); request and answer models
+  api/            app.py (create_app(), the service-error handler), deps.py (get_session,
+                  SessionDep), inbound.py (POST /inbound, GET /inbound/new, GET /inbound/{id}),
+                  cases.py (GET /inbound/{id}/candidates, GET /cases?company=, GET /cases/{id}),
+                  decisions.py (POST /inbound/{id}/decision, POST /flags)
 packs/mca/, packs/construction/   domain packs (configuration, not core code)
 migrations/       Alembic env and versions/
 tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)
@@ -168,7 +178,7 @@ A step is done only when all of these hold:
 
 | Lane | Owns |
 |---|---|
-| API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests. Only this lane changes the schema. |
+| API and database | `src/mca_intake/api/`, `src/mca_intake/services/`, `src/mca_intake/db/`, `migrations/`, their tests. Only this lane changes the schema. |
 | Email reading | `src/mca_intake/adapters/` and its tests. It does not touch the database. |
 | Core | `src/mca_intake/core/` (the code filter, intake logic) and its tests. |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script. It does not touch application code. |
@@ -288,8 +298,8 @@ apply once it does: a `Recipient` built anywhere but the export module
 `float` in money code (`packs/mca/`, `money*.py`). Each rule has a test
 file next to it (`# ruleid:` and `# ok:` lines) that `make rules` runs.
 
-A nightly workflow (`mutation.yml`, also started by hand) runs mutmut on the core and the
-adapters against the tests that need no database and publishes the surviving mutants; it is a
+A nightly workflow (`mutation.yml`, also started by hand) runs mutmut on the core, the
+adapters and the service rules (`services/` but `inbound.py`) against the tests that need no database and publishes the surviving mutants; it is a
 report, not a PR check. Surviving mutants go to the test writer as work.
 
 A second nightly workflow (`properties-nightly.yml`, also started by hand) runs the property
@@ -318,9 +328,11 @@ PR.
   statements and 6 arguments per function. pylint fails on 6 or more duplicated lines in
   `src/`. Split a function that hits a limit; never raise the limit.
 - import-linter (`[tool.importlinter]` in `pyproject.toml`) keeps the boundaries: the core
-  does not import `api` or `db`; adapters do not import `api`, `db` or `core`; `api` and `db`
-  do not import `core` or `adapters`; `db` does not import `api`; `domain` imports none of
-  `api`, `db`, `core` and `adapters`.
+  does not import `api`, `db` or `services`; adapters do not import `api`, `db`, `core` or
+  `services`; `api` and `db` do not import `core` or `adapters`; `db` does not import `api` or
+  `services`; `services` does not import `api`, `core`, `adapters` or `fastapi`; the routers
+  (`api/inbound.py`, `api/cases.py`, `api/decisions.py`) do not import `db` or `sqlalchemy`;
+  `domain` imports none of `api`, `db`, `core`, `adapters` and `services`.
 
 ## Python conventions
 

@@ -11,10 +11,33 @@ from sqlalchemy.exc import SQLAlchemyError
 from mca_intake import __version__
 from mca_intake.api.cases import router as cases_router
 from mca_intake.api.decisions import router as decisions_router
+from mca_intake.api.deps import rollback_request_session
 from mca_intake.api.inbound import router as inbound_router
 from mca_intake.db.session import get_engine
+from mca_intake.errors import (
+    ConflictError,
+    ExternalIdConflictError,
+    IntakeError,
+    NotFoundError,
+    ValidationFailed,
+)
 
 logger = logging.getLogger(__name__)
+
+# The HTTP status of each project exception a service raises; its message is the `detail`.
+ERROR_STATUS: dict[type[IntakeError], int] = {
+    NotFoundError: status.HTTP_404_NOT_FOUND,
+    ConflictError: status.HTTP_409_CONFLICT,
+    ExternalIdConflictError: status.HTTP_409_CONFLICT,
+    ValidationFailed: status.HTTP_422_UNPROCESSABLE_CONTENT,
+}
+
+
+def service_error(request: Request, exc: Exception) -> JSONResponse:
+    """A service's error: the request's work is rolled back, the message becomes `detail`."""
+    rollback_request_session(request)
+    code = next(ERROR_STATUS[cls] for cls in type(exc).__mro__ if cls in ERROR_STATUS)
+    return JSONResponse(status_code=code, content={"detail": str(exc)})
 
 
 def create_app() -> FastAPI:
@@ -49,6 +72,9 @@ def create_app() -> FastAPI:
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             content={"detail": "database error"},
         )
+
+    for error in ERROR_STATUS:
+        app.add_exception_handler(error, service_error)
 
     app.include_router(inbound_router)
     app.include_router(cases_router)

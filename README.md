@@ -65,7 +65,9 @@ src/mca_intake/
   core/           intake logic: code filter, agent tools
   adapters/       Source interface, InboundItem, FolderSource; source and service adapters
   db/             SQLAlchemy models and sessions
-  api/            FastAPI app: /health, the inbound email API, cases, decisions and flags
+  services/       the intake rules: emails, cases, decisions, flags and events, without HTTP
+  api/            FastAPI app: /health and thin routers over the services for emails, cases,
+                  decisions and flags
 packs/            domain packs: mca/ and construction/ (configuration, not core code)
 migrations/       Alembic migrations
 tests/            pytest tests; fixtures/ holds the exam emails per case

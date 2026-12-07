@@ -15,3 +15,7 @@ class NotFoundError(IntakeError):
 
 class ConflictError(IntakeError):
     """A request contradicts what is already stored; the message says what."""
+
+
+class ValidationFailed(IntakeError):  # noqa: N818 - the project's error names say what failed
+    """Input breaks a rule of the intake; the message says which rule."""

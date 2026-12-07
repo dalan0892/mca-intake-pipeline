@@ -1,0 +1,127 @@
+"""Implementer's own checks of the author (`actor`) of decisions and flags in the services."""
+
+import re
+import uuid
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from factories import seed_case, seed_email
+from mca_intake.api import decisions as api_decisions
+from mca_intake.db.models import CaseFlag, Event, InboundItemRecord
+from mca_intake.domain import DecisionKind, EventType, Role
+from mca_intake.errors import NotFoundError, ValidationFailed
+from mca_intake.services.decisions import (
+    DecisionIn,
+    FlagIn,
+    confidence_problem,
+    create_flag,
+    record_decision,
+)
+
+
+def events_of(session: Session, item_id: uuid.UUID) -> list[Event]:
+    return list(
+        session.scalars(
+            select(Event)
+            .where(Event.payload["inbound_item_id"].astext == str(item_id))
+            .order_by(Event.created_at, Event.id)
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "confidence", "actor", "expected"),
+    [
+        ("link", 0.79, Role.AGENT, "an agent's link needs confidence >= 0.8"),
+        ("new_case", None, Role.AGENT, "an agent's new_case needs confidence >= 0.8"),
+        ("link", 0.8, Role.AGENT, None),
+        ("noise", None, Role.AGENT, None),
+        ("link", None, Role.HUMAN, None),
+        ("new_case", 0.1, Role.FILTER, None),
+    ],
+)
+def test_confidence_problem_applies_to_an_agents_link_and_new_case(
+    kind: str, confidence: float | None, actor: Role, expected: str | None
+) -> None:
+    assert confidence_problem(DecisionKind(kind), confidence, actor) == expected
+
+
+@pytest.mark.db
+def test_an_agent_below_the_threshold_is_refused_whatever_the_body_says(session: Session) -> None:
+    item_id = seed_email(session)
+    decision = DecisionIn(kind="new_case", decided_by="human", company="Acme", confidence=0.5)
+    with pytest.raises(
+        ValidationFailed, match=re.escape("an agent's new_case needs confidence >= 0.8")
+    ):
+        record_decision(session, item_id, decision, actor=Role.AGENT)
+    item = session.get(InboundItemRecord, item_id)
+    assert item is not None
+    assert item.decision is None
+    assert events_of(session, item_id) == []
+
+
+@pytest.mark.db
+def test_the_event_names_the_actor_not_the_body(session: Session) -> None:
+    item_id = seed_email(session)
+    case_id = seed_case(session)
+    decision = DecisionIn(kind="link", decided_by="human", case_id=case_id, confidence=0.95)
+    record_decision(session, item_id, decision, actor=Role.AGENT)
+    (event,) = events_of(session, item_id)
+    assert event.type == EventType.CASE_LINKED
+    assert event.payload["decided_by"] == "agent"
+
+
+@pytest.mark.db
+def test_a_flag_decision_names_the_actor_on_the_flag_and_the_event(session: Session) -> None:
+    item_id = seed_email(session)
+    decision = DecisionIn(
+        kind="flag", decided_by="human", flag_kind="company_mismatch", classification="reply"
+    )
+    result = record_decision(session, item_id, decision, actor=Role.AGENT)
+    flag = session.get(CaseFlag, result.flag_id)
+    assert flag is not None
+    assert flag.created_by == "agent"
+    (event,) = events_of(session, item_id)
+    assert event.payload["decided_by"] == "agent"
+
+
+@pytest.mark.db
+def test_create_flag_names_the_actor(session: Session) -> None:
+    item_id = seed_email(session)
+    flag_in = FlagIn(
+        inbound_item_id=item_id, kind="missing_statement", severity="soft", created_by="human"
+    )
+    result = create_flag(session, flag_in, actor=Role.AGENT)
+    assert result.created_by == "agent"
+    (event,) = events_of(session, item_id)
+    assert event.type == EventType.FLAG_RAISED
+    assert event.payload["created_by"] == "agent"
+
+
+@pytest.mark.db
+def test_api_wrappers_take_the_author_from_the_body_unless_given(session: Session) -> None:
+    item_id = seed_email(session)
+    noise = DecisionIn(kind="noise", decided_by="human")
+    api_decisions.record_decision(session, item_id, noise)
+    soft = FlagIn(inbound_item_id=item_id, kind="a", severity="soft", created_by="human")
+    assert api_decisions.create_flag(session, soft).created_by == "human"
+    other = FlagIn(inbound_item_id=item_id, kind="b", severity="soft", created_by="human")
+    assert api_decisions.create_flag(session, other, actor=Role.FILTER).created_by == "filter"
+    second = seed_email(session)
+    api_decisions.record_decision(session, second, noise, actor=Role.AGENT)
+    decided_by = [e.payload.get("decided_by") for e in events_of(session, item_id)]
+    assert "human" in decided_by
+    assert events_of(session, second)[0].payload["decided_by"] == "agent"
+
+
+@pytest.mark.db
+def test_a_link_without_a_case_is_not_found(session: Session) -> None:
+    item_id = seed_email(session)
+    # The model refuses a link without case_id; a caller that skips validation still gets 404.
+    decision = DecisionIn.model_construct(
+        kind=DecisionKind.LINK, decided_by=Role.HUMAN, reason="", confidence=None, case_id=None
+    )
+    with pytest.raises(NotFoundError, match="case not found"):
+        record_decision(session, item_id, decision, actor=Role.HUMAN)

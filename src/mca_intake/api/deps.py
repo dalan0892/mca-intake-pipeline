@@ -3,7 +3,7 @@
 from collections.abc import Iterator
 from typing import Annotated
 
-from fastapi import Depends
+from fastapi import Depends, Request
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
@@ -14,3 +14,20 @@ def get_session(engine: Annotated[Engine, Depends(get_engine)]) -> Iterator[Sess
     """One session per request; work that is not committed is rolled back."""
     with Session(engine, expire_on_commit=False) as session:
         yield session
+
+
+def request_session(request: Request, session: Annotated[Session, Depends(get_session)]) -> Session:
+    """The request's session, kept on the request so an error handler can roll it back."""
+    request.state.session = session
+    return session
+
+
+def rollback_request_session(request: Request) -> None:
+    """Roll back the session of the request, if it has one; errors of a service call this."""
+    session = getattr(request.state, "session", None)
+    if isinstance(session, Session):
+        session.rollback()
+
+
+SessionDep = Annotated[Session, Depends(request_session)]
+"""The session parameter of a route."""
