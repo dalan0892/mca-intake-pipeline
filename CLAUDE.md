@@ -169,7 +169,7 @@ A step is done only when all of these hold:
 | Email reading | `src/mca_intake/adapters/` and its tests. It does not touch the database. |
 | Core | `src/mca_intake/core/` (the code filter, intake logic) and its tests. |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script. It does not touch application code. |
-| Test writer | the acceptance tests of its step in `tests/`. It does not touch application code. |
+| Test writer | the acceptance tests of its step in `tests/`, the property tests in `tests/properties/` and the shared factories in `tests/factories.py`. It does not touch application code. |
 | Refactor | the coordinator's lane for refactoring steps: application code, migrations and their unit tests; never the acceptance tests in `tests/acceptance/`. |
 
 Shared files (`CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `packs/`, `pyproject.toml`,

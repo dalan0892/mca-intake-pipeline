@@ -43,6 +43,8 @@ paths = [
 description = "Test writer: the acceptance tests of its step; no application code"
 paths = [
     "tests/acceptance/*",
+    "tests/properties/*",
+    "tests/factories.py",
     "tests/test_*.py",
     "tests/conftest.py",
 ]

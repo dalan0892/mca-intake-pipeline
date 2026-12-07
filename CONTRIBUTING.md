@@ -75,7 +75,7 @@ as one PR.
 | Email reading | `src/mca_intake/adapters/` and its tests; no database |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script; no application code |
 | Core | `src/mca_intake/core/` (code filter, intake logic) and its tests |
-| Test writer | the acceptance tests of its step in `tests/`; no application code |
+| Test writer | the acceptance tests of its step in `tests/`, the property tests in `tests/properties/`, the factories in `tests/factories.py`; no application code |
 | Refactor | the coordinator's refactoring steps: application code, migrations and their unit tests; never `tests/acceptance/` |
 
 Shared files (docs, `packs/`, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`,
