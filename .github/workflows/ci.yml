@@ -49,11 +49,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      # The script and the lane map come from the base branch, so a PR cannot widen its own
+      # lane. Only when the base has no lane check yet does the PR's own copy run.
       - name: Changed files belong to the PR's lanes (lane:<name> labels, .github/lanes.toml)
         env:
           BASE: origin/${{ github.base_ref }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: python scripts/check_lane.py --base "$BASE" --labels "$LABELS"
+        run: |
+          if git cat-file -e "$BASE:scripts/check_lane.py" && git cat-file -e "$BASE:.github/lanes.toml"; then
+            git show "$BASE:scripts/check_lane.py" > "$RUNNER_TEMP/check_lane.py"
+            git show "$BASE:.github/lanes.toml" > "$RUNNER_TEMP/lanes.toml"
+          else
+            echo "::notice::the base branch has no lane check yet; using this PR's copy"
+            cp scripts/check_lane.py "$RUNNER_TEMP/check_lane.py"
+            cp .github/lanes.toml "$RUNNER_TEMP/lanes.toml"
+          fi
+          python "$RUNNER_TEMP/check_lane.py" --base "$BASE" --labels "$LABELS" \
+            --lanes-file "$RUNNER_TEMP/lanes.toml"
 
   secrets:
     name: Secrets

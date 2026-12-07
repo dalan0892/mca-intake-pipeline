@@ -18,6 +18,10 @@ from pathlib import Path
 
 LABEL_PREFIX = "lane:"
 DEFAULT_LANES_FILE = Path(".github/lanes.toml")
+# The check itself: CI runs it from the base branch, and only the coordinator's shared lane
+# may change it.
+GUARD_FILES = (".github/lanes.toml", "scripts/check_lane.py", ".github/workflows/*")
+GUARD_LANE = "shared"
 
 Lanes = Mapping[str, tuple[str, ...]]
 
@@ -46,6 +50,13 @@ def lane_problems(changed: Sequence[str], lanes: Lanes, chosen: Sequence[str]) -
     unknown = [name for name in chosen if name not in lanes]
     if unknown:
         return [f"unknown lane label: {LABEL_PREFIX}{name}" for name in unknown]
+    if GUARD_LANE not in chosen:
+        guarded = [path for path in changed if is_owned(path, GUARD_FILES)]
+        if guarded:
+            return [
+                f"{path} changes the lane check; only {LABEL_PREFIX}{GUARD_LANE} may"
+                for path in guarded
+            ]
     patterns = [pattern for name in chosen for pattern in lanes[name]]
     lane_list = ", ".join(chosen)
     return [

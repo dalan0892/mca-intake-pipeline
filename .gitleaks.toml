@@ -25,8 +25,10 @@ regexes = [
     '''^\$\{[A-Z0-9_]+(?::-(?:mca)?)?\}$''',
 ]
 
-# A fake key (in a test or an example) must say so in the value itself: FAKE or DUMMY.
+# A fake key in a test or an example is a whole placeholder value that starts with FAKE or
+# DUMMY (`fake-anthropic-key`, `dummy_token_1`). A real-looking key with FAKE inside it is
+# still reported.
 [[allowlists]]
-description = "values marked as fake"
+description = "placeholder values"
 regexTarget = "secret"
-regexes = ['''(?i)(?:fake|dummy)''']
+regexes = ['''(?i)^(?:fake|dummy)[-_a-z0-9]*$''']

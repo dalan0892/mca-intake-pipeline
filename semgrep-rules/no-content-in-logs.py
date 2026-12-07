@@ -22,6 +22,14 @@ def examples(item, settings, err, body, case_id):
     raise ValueError(f"bad email: {item.headers}")
     # ruleid: no-content-in-errors
     raise HTTPException(status_code=422, detail=item.reason)
+    # ruleid: no-content-in-logs
+    logger.info("email", body=item.body)
+    # ruleid: no-content-in-logs
+    logger.info("email", extra={"subject": item.subject})
+    # ruleid: no-content-in-logs
+    logger.warning("email", extra={"text": body})
+    # ok: no-content-in-logs
+    logger.info("email", extra={"inbound_item_id": item.id})
     # ok: no-content-in-logs
     logger.info("filter outcome=%s inbound_item_id=%s", item.outcome, item.id)
     # ok: no-content-in-logs

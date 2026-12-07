@@ -19,3 +19,28 @@ def examples(work):
         work()
     except ValueError:
         pass
+    # ruleid: no-broad-except
+    try:
+        work()
+    except Exception as err:
+        if err.args:
+            raise
+    # ruleid: no-broad-except
+    try:
+        work()
+    except Exception as err:
+        if err.args:
+            raise RuntimeError("x") from err
+        work()
+    # ok: no-broad-except
+    try:
+        work()
+    except Exception:
+        work()
+        raise
+    for _ in range(2):
+        # ruleid: no-broad-except
+        try:
+            work()
+        except Exception:
+            work()

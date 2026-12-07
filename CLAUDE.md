@@ -184,7 +184,11 @@ start.
 ownership" reads the PR's `lane:<name>` labels (`api-db`, `email-reading`, `core`, `exam`,
 `test-writer`, `refactor`, `shared`) and fails on any changed file that none of them owns, and
 on a PR without a lane label. A step's PR carries its lane plus `test-writer` for its
-acceptance tests.
+acceptance tests. Only the coordinator sets lane labels, and `lane:shared` (which owns
+`scripts/`, `.github/` and the other shared files) is the coordinator's alone. The check
+runs the script and the lane map from the base branch, so a PR cannot widen its own lane;
+a PR that changes `.github/lanes.toml`, `scripts/check_lane.py` or a workflow fails unless it
+carries `lane:shared`.
 
 ## What is allowed
 
@@ -269,9 +273,12 @@ CI checks every PR; any failed check blocks the merge:
 | Docker build | the image does not build |
 
 The semgrep rules in `semgrep-rules/` forbid: email or document content and secrets in log
-lines, exception messages and API error details; a `Recipient` built anywhere but the export
-module, and a recipient address taken from model output; float money; `except Exception`
-that does not re-raise; the core or the API importing a domain pack. Each rule has a test
+lines (positional, keyword and `extra=` arguments), exception messages and API error details;
+`except Exception` whose last statement is not a re-raise; the core or the API importing a
+domain pack; a `Decimal` made from a float. Three rules guard code that does not exist yet and
+apply once it does: a `Recipient` built anywhere but the export module
+(`src/mca_intake/export/recipients.py`), a recipient address taken from model output, and
+`float` in money code (`packs/mca/`, `money*.py`). Each rule has a test
 file next to it (`# ruleid:` and `# ok:` lines) that `make rules` runs.
 
 A nightly workflow (`mutation.yml`, also started by hand) runs mutmut on the core and the

@@ -11,6 +11,8 @@ rules:
           - pattern: $LOGGER.$METHOD(..., <... $OBJ.$ATTR ...>, ...)
           - pattern: $LOGGER.$METHOD(..., <... $ATTR ...>, ...)
           - pattern: $LOGGER.$METHOD(..., <... $SECRET.get_secret_value() ...>, ...)
+          - pattern: $LOGGER.$METHOD(..., $KW=<... $OBJ.$ATTR ...>, ...)
+          - pattern: $LOGGER.$METHOD(..., $KW=<... $ATTR ...>, ...)
       - metavariable-regex:
           metavariable: $LOGGER
           regex: (?i)^(.*log.*|structlog)$

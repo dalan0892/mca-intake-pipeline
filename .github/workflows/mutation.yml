@@ -33,7 +33,11 @@ jobs:
       - name: Report
         if: always()
         run: |
-          mutmut export-cicd-stats
+          mutmut export-cicd-stats || true
+          if [ ! -f mutants/mutmut-cicd-stats.json ]; then
+            echo "## Mutation testing: no report, the run failed before mutants were tested" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
             echo "## Mutation testing"
             echo '```json'

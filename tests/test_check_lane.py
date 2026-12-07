@@ -141,3 +141,13 @@ def test_main_checks_deleted_files(repo: Path) -> None:
         ["--base", "main", "--labels", '["lane:core"]', "--lanes-file", str(LANES_FILE)]
     )
     assert code == 1
+
+
+@pytest.mark.parametrize(
+    "path", [".github/lanes.toml", "scripts/check_lane.py", ".github/workflows/ci.yml"]
+)
+def test_lane_check_files_need_the_shared_label(path: str) -> None:
+    lanes = {"anything": ("*",), "shared": (path,)}
+    problems = check_lane.lane_problems([path], lanes, ["anything"])
+    assert problems == [f"{path} changes the lane check; only lane:shared may"]
+    assert check_lane.lane_problems([path], lanes, ["shared"]) == []
