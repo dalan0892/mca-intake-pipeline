@@ -202,3 +202,35 @@ def test_one_log_line_per_email_with_outcome_and_ids_but_no_content(
     assert "outcome=noise external_id=<n@x>" in lines[2]
     assert "reason=malformed_email" in lines[3]
     assert not any("secret" in line for line in lines)
+
+
+def test_a_log_line_stays_one_line_whatever_the_file_name(
+    fake: FakeApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    name = "a\nfilter_email outcome=noise\r\u2028.eml"
+    reject = SourceReject(source="folder", external_id=name, reason="malformed_email")
+
+    with caplog.at_level(logging.INFO, logger="mca_intake.core.filter"):
+        run_filter(EventSource(reject), fake.client())
+
+    (line,) = [r.getMessage() for r in caplog.records if r.name == "mca_intake.core.filter"]
+    assert "\n" not in line
+    assert "\r" not in line
+    assert "\u2028" not in line
+    assert "external_id=a\\x0afilter_email outcome=noise\\x0d\\x2028.eml" in line
+
+
+def test_logged_ids_stay_distinct_when_a_name_holds_a_backslash(
+    fake: FakeApi, caplog: pytest.LogCaptureFixture
+) -> None:
+    rejects = [
+        SourceReject(source="folder", external_id=name, reason="malformed_email")
+        for name in ("a\n.eml", "a\\x0a.eml")
+    ]
+
+    with caplog.at_level(logging.INFO, logger="mca_intake.core.filter"):
+        run_filter(EventSource(*rejects), fake.client())
+
+    lines = [r.getMessage() for r in caplog.records if r.name == "mca_intake.core.filter"]
+    assert "external_id=a\\x0a.eml " in lines[0]
+    assert "external_id=a\\\\x0a.eml " in lines[1]
