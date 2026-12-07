@@ -69,6 +69,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: hypothesis-examples
+          name: hypothesis-examples-${{ github.run_attempt }}
           path: .hypothesis
           include-hidden-files: true
