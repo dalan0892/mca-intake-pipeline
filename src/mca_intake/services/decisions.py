@@ -48,6 +48,9 @@ from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
 from mca_intake.services.cases import CASE_NOT_FOUND, ITEM_NOT_FOUND, is_open
 from mca_intake.services.events import record_event
 
+AGENT_NOISE_FLAG = "agent_noise"
+"""The flag kind of an agent's noise; no other flag decision may use it."""
+
 # A flag decision says what the email is; noise is a decision of its own.
 DECISION_CLASSES = (Classification.NEW_APPLICATION, Classification.REPLY)
 
@@ -74,7 +77,6 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: DecisionKind
-    decided_by: Role
     reason: str = Field(default="", max_length=2000)
     confidence: float | None = Field(default=None, ge=0, le=1)
     case_id: uuid.UUID | None = None
@@ -104,15 +106,14 @@ def decision_input_problems(decision: DecisionIn) -> list[str]:
         decision.flag_kind is None or decision.classification is None
     ):
         problems.append("flag needs flag_kind and classification")
+    if decision.flag_kind == AGENT_NOISE_FLAG:
+        problems.append(f"flag_kind {AGENT_NOISE_FLAG} is kept for an agent's noise")
     if decision.kind != DecisionKind.NEW_CASE and decision.previous_case_id is not None:
         problems.append("previous_case_id is only for new_case")
     if decision.kind != DecisionKind.FLAG and (
         decision.flag_kind is not None or decision.classification is not None
     ):
         problems.append("flag_kind and classification are only for flag")
-    threshold = confidence_problem(decision.kind, decision.confidence, decision.decided_by)
-    if threshold is not None:
-        problems.append(threshold)
     return problems
 
 
@@ -125,6 +126,28 @@ def confidence_problem(kind: DecisionKind, confidence: float | None, actor: Role
     ):
         return f"an agent's {kind} needs confidence >= {CONFIDENCE_THRESHOLD}"
     return None
+
+
+def as_recorded(decision: DecisionIn, actor: Role) -> DecisionIn:
+    """The decision as it is recorded: an agent's noise becomes a flag for a human."""
+    if actor != Role.AGENT or decision.kind != DecisionKind.NOISE:
+        return decision
+    return decision.model_copy(
+        update={
+            "kind": DecisionKind.FLAG,
+            "flag_kind": AGENT_NOISE_FLAG,
+            "classification": Classification.NOISE,
+        }
+    )
+
+
+def _same_flag_purpose(session: Session, item: InboundItemRecord, decision: DecisionIn) -> bool:
+    """For a flag, whether the request and the stored flag are both, or both not, agent noise."""
+    if decision.kind != DecisionKind.FLAG or item.decision_flag_id is None:
+        return True
+    stored = session.get(CaseFlag, item.decision_flag_id)
+    stored_is_noise = stored is not None and stored.kind == AGENT_NOISE_FLAG
+    return stored_is_noise == (decision.flag_kind == AGENT_NOISE_FLAG)
 
 
 class DecisionOut(BaseModel):
@@ -147,7 +170,6 @@ class FlagIn(BaseModel):
     inbound_item_id: uuid.UUID | None = None
     kind: str = Field(min_length=1, max_length=50)
     severity: FlagSeverity
-    created_by: Role
     reason: str = Field(default="", max_length=2000)
 
     @model_validator(mode="after")
@@ -236,12 +258,15 @@ def _add_documents(session: Session, case_id: uuid.UUID, item: InboundItemRecord
         )
 
 
-def raise_flag(session: Session, flag_in: FlagIn) -> tuple[CaseFlag, bool]:
-    """The open flag with this case, email and kind, and whether this call created it."""
+def raise_flag(session: Session, flag_in: FlagIn, *, created_by: Role) -> tuple[CaseFlag, bool]:
+    """The open flag with this case, email and kind, and whether this call created it.
+
+    A new flag names `created_by` as its author; an open one keeps its own.
+    """
     case_id, item_id, kind = flag_in.case_id, flag_in.inbound_item_id, flag_in.kind
     inserted = session.execute(
         insert(CaseFlag)
-        .values(id=uuid.uuid4(), **flag_in.model_dump())
+        .values(id=uuid.uuid4(), created_by=created_by, **flag_in.model_dump())
         .on_conflict_do_nothing(
             index_elements=["case_id", "inbound_item_id", "kind"],
             index_where=text("resolved_at IS NULL"),
@@ -327,10 +352,9 @@ def _flag(
         inbound_item_id=item.id,
         kind=decision.flag_kind or "",
         severity=FlagSeverity.HARD,
-        created_by=fields.decided_by,
         reason=decision.reason,
     )
-    flag, created = raise_flag(session, flag_in)
+    flag, created = raise_flag(session, flag_in, created_by=fields.decided_by)
     severity_before = None if created else FlagSeverity(flag.severity)
     # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
     # The decision is recorded once, so its event is written whether the flag is new or not.
@@ -350,8 +374,9 @@ def record_decision(
 ) -> DecisionOut:
     """Apply a decision to an email once on behalf of `actor`; the caller commits.
 
-    `actor` is the author of the decision: the confidence threshold applies to an agent, and
-    the events and the flag name `actor` as their author.
+    `actor` is the author of the decision: the confidence threshold applies to an agent, an
+    agent's noise is recorded as a flag for a human, and the events and the flag name `actor`
+    as their author.
 
     Raises:
         ValidationFailed: an agent's link or new case is below the confidence threshold.
@@ -361,13 +386,16 @@ def record_decision(
     threshold = confidence_problem(decision.kind, decision.confidence, actor)
     if threshold is not None:
         raise ValidationFailed(threshold)
+    decision = as_recorded(decision, actor)
     item = session.get(InboundItemRecord, item_id, with_for_update=True, populate_existing=True)
     if item is None:
         raise NotFoundError(ITEM_NOT_FOUND)
     case = _require_case(session, decision.case_id)
     _require_case(session, decision.previous_case_id)
     if item.decision is not None:
-        if is_same_decision(decision, StoredDecision(item.decision, item.decision_case_id)):
+        if is_same_decision(
+            decision, StoredDecision(item.decision, item.decision_case_id)
+        ) and _same_flag_purpose(session, item, decision):
             return _repeat(item, decision)
         raise ConflictError("inbound item already has another decision")
     flag_id = None
@@ -401,11 +429,14 @@ def record_decision(
 def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
     """Raise a flag on behalf of `actor` unless the same one is open; the caller commits.
 
-    `actor` is the author of the flag and of its event, whatever `flag_in.created_by` says.
+    `actor` is the author of the flag and of its event.
 
     Raises:
+        ValidationFailed: the flag takes the kind kept for an agent's noise.
         NotFoundError: the case or the email it names does not exist.
     """
+    if flag_in.kind == AGENT_NOISE_FLAG:
+        raise ValidationFailed(f"flag kind {AGENT_NOISE_FLAG} is kept for an agent's noise")
     # Lock in the decision path's order (email, then case) before the insert, so a
     # concurrent flag decision on the same email cannot deadlock with this call.
     # KEY SHARE is the lock the foreign-key check would take anyway.
@@ -421,7 +452,7 @@ def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
         and session.get(Case, flag_in.case_id, with_for_update=key_share) is None
     ):
         raise NotFoundError(CASE_NOT_FOUND)
-    flag, created = raise_flag(session, flag_in.model_copy(update={"created_by": actor}))
+    flag, created = raise_flag(session, flag_in, created_by=actor)
     if created:
         record_event(session, flag.case_id, _flag_payload(flag))
     session.flush()

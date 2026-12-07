@@ -13,7 +13,8 @@ from pydantic import ValidationError
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
-from mca_intake.api.decisions import CONFIDENCE_THRESHOLD, DecisionIn, decision_input_problems
+from factories import bearer
+from mca_intake.api.decisions import DecisionIn, decision_input_problems
 from mca_intake.db.models import (
     DECISION_KINDS,
     FLAG_AUTHORS,
@@ -22,6 +23,7 @@ from mca_intake.db.models import (
     Event,
     InboundItemRecord,
 )
+from mca_intake.domain import Role
 from properties.api import api_on_rollback
 
 # NUL is left out: a NUL in a decision or a flag is a known 500 with its own tests below,
@@ -43,13 +45,19 @@ def _ids(case_ids: tuple[str, ...]) -> st.SearchStrategy[str]:
     return st.sampled_from(case_ids) | unknown if case_ids else unknown
 
 
+# The roles whose key may record a decision of each kind; any other kind is refused by the
+# body's validation, so every role may send it.
+DECIDERS = {"noise": FLAG_AUTHORS}
+DEFAULT_DECIDERS = ("agent", "human")
+
+
 @st.composite
 def _fitting_decision(draw: st.DrawFn, case_ids: tuple[str, ...]) -> dict[str, Any]:
-    """A decision whose fields fit its kind."""
+    """A decision whose fields fit its kind; `decided_by` names the role whose key sends it."""
     kind = draw(st.sampled_from(DECISION_KINDS))
     body: dict[str, Any] = {
         "kind": kind,
-        "decided_by": draw(st.sampled_from(FLAG_AUTHORS)),
+        "decided_by": draw(st.sampled_from(DECIDERS.get(kind, DEFAULT_DECIDERS))),
         "reason": draw(_TEXT),
         "confidence": draw(st.none() | st.sampled_from([0.8, 0.9, 1.0])),
     }
@@ -67,11 +75,14 @@ def _fitting_decision(draw: st.DrawFn, case_ids: tuple[str, ...]) -> dict[str, A
 
 
 @st.composite
-def decision_body(draw: st.DrawFn, case_ids: tuple[str, ...] = ()) -> dict[str, Any]:
-    """A decision body: mostly one that fits its kind, sometimes with one field broken."""
+def decision_body(draw: st.DrawFn, case_ids: tuple[str, ...] = ()) -> tuple[Role, dict[str, Any]]:
+    """The role whose key sends a decision, and its body: mostly one that fits its kind,
+    sometimes with one field broken. An author named in the body is a broken field.
+    """
     body = draw(_fitting_decision(case_ids))
+    role = Role(body.pop("decided_by"))
     if draw(st.integers(0, 2)) > 0:
-        return body
+        return role, body
     broken = {
         "kind": st.sampled_from([*DECISION_KINDS, "merge", ""]),
         "decided_by": st.sampled_from([*FLAG_AUTHORS, "robot"]),
@@ -89,25 +100,25 @@ def decision_body(draw: st.DrawFn, case_ids: tuple[str, ...] = ()) -> dict[str, 
         body.pop(name, None)
     else:
         body[name] = value
-    return body
+    if body.get("kind") != "noise" and role == Role.FILTER:
+        role = Role.HUMAN  # the filter's key may only record noise
+    return role, body
 
 
 @given(decision_body())
-def test_an_accepted_decision_fits_the_database_checks(body: dict[str, Any]) -> None:
+def test_an_accepted_decision_fits_the_database_checks(drawn: tuple[Role, dict[str, Any]]) -> None:
+    _, body = drawn
     try:
         decision = DecisionIn.model_validate(body)
     except ValidationError:
         return
+    assert "decided_by" not in body
     assert decision_input_problems(decision) == []
     assert decision.kind in DECISION_KINDS
-    assert decision.decided_by in FLAG_AUTHORS
     assert len(decision.reason) <= 2000
     if decision.kind == "flag":
         assert decision.flag_kind
         assert decision.classification is not None
-    if decision.decided_by == "agent" and decision.kind in ("link", "new_case"):
-        assert decision.confidence is not None
-        assert decision.confidence >= CONFIDENCE_THRESHOLD
 
 
 def counts(session: Session) -> tuple[int, ...]:
@@ -139,9 +150,10 @@ CLOSED_CASE = "00000000-0000-4000-8000-000000000002"
 @settings(max_examples=80)
 @given(decision_body(case_ids=(OPEN_CASE, CLOSED_CASE)))
 def test_a_decision_never_gives_a_server_error_and_a_refusal_writes_nothing(
-    migrated_engine: Engine, body: dict[str, Any]
+    migrated_engine: Engine, drawn: tuple[Role, dict[str, Any]]
 ) -> None:
-    with api_on_rollback(migrated_engine) as (session, client):
+    role, body = drawn
+    with api_on_rollback(migrated_engine, role) as (session, client):
         session.add(Case(id=uuid.UUID(OPEN_CASE), source="folder", status="in_progress"))
         session.add(Case(id=uuid.UUID(CLOSED_CASE), source="folder", status="closed"))
         item_id = stored_email(session)
@@ -164,13 +176,17 @@ def test_a_decision_never_gives_a_server_error_and_a_refusal_writes_nothing(
 
 
 @st.composite
-def flag_body(draw: st.DrawFn, item_id: str, case_ids: tuple[str, ...]) -> dict[str, Any]:
-    """A `POST /flags` body: mostly valid, sometimes with one field broken or left out."""
+def flag_body(
+    draw: st.DrawFn, item_id: str, case_ids: tuple[str, ...]
+) -> tuple[Role, dict[str, Any]]:
+    """The role whose key raises a flag, and a `POST /flags` body: mostly valid, sometimes with
+    one field broken or left out. An author named in the body is a broken field.
+    """
     subject = draw(st.sampled_from(["case", "email", "both"]))
+    role = draw(st.sampled_from([Role.AGENT, Role.HUMAN]))
     body: dict[str, Any] = {
         "kind": draw(_TEXT.filter(bool)),
         "severity": draw(st.sampled_from(["soft", "hard"])),
-        "created_by": draw(st.sampled_from(FLAG_AUTHORS)),
         "reason": draw(_TEXT),
     }
     if subject in ("case", "both"):
@@ -178,7 +194,7 @@ def flag_body(draw: st.DrawFn, item_id: str, case_ids: tuple[str, ...]) -> dict[
     if subject in ("email", "both"):
         body["inbound_item_id"] = draw(st.sampled_from([item_id, str(uuid.uuid4())]))
     if draw(st.integers(0, 2)) > 0:
-        return body
+        return role, body
     broken = {
         "kind": _TEXT,
         "severity": st.sampled_from(["soft", "hard", "loud"]),
@@ -192,7 +208,7 @@ def flag_body(draw: st.DrawFn, item_id: str, case_ids: tuple[str, ...]) -> dict[
         body.pop(name, None)
     else:
         body[name] = value
-    return body
+    return role, body
 
 
 ITEM = "00000000-0000-4000-8000-0000000000a1"
@@ -202,9 +218,10 @@ ITEM = "00000000-0000-4000-8000-0000000000a1"
 @settings(max_examples=60)
 @given(flag_body(ITEM, (OPEN_CASE, CLOSED_CASE)))
 def test_a_flag_never_gives_a_server_error_and_a_refusal_writes_nothing(
-    migrated_engine: Engine, body: dict[str, Any]
+    migrated_engine: Engine, drawn: tuple[Role, dict[str, Any]]
 ) -> None:
-    with api_on_rollback(migrated_engine) as (session, client):
+    role, body = drawn
+    with api_on_rollback(migrated_engine, role) as (session, client):
         session.add(Case(id=uuid.UUID(OPEN_CASE), source="folder", status="in_progress"))
         session.add(Case(id=uuid.UUID(CLOSED_CASE), source="folder", status="closed"))
         stored_email(session, uuid.UUID(ITEM))
@@ -224,36 +241,29 @@ def test_a_flag_never_gives_a_server_error_and_a_refusal_writes_nothing(
 
 
 NUL_BODIES = {
-    "noise_reason": ("decision", {"kind": "noise", "decided_by": "filter", "reason": "a\x00"}),
-    "new_case_company": (
-        "decision",
-        {"kind": "new_case", "decided_by": "human", "company": "A\x00"},
-    ),
+    "noise_reason": ("decision", Role.FILTER, {"kind": "noise", "reason": "a\x00"}),
+    "new_case_company": ("decision", Role.HUMAN, {"kind": "new_case", "company": "A\x00"}),
     "flag_kind": (
         "decision",
-        {"kind": "flag", "decided_by": "human", "flag_kind": "k\x00", "classification": "reply"},
+        Role.HUMAN,
+        {"kind": "flag", "flag_kind": "k\x00", "classification": "reply"},
     ),
     "flags_reason": (
         "flags",
-        {
-            "inbound_item_id": ITEM,
-            "kind": "k",
-            "severity": "soft",
-            "created_by": "human",
-            "reason": "r\x00",
-        },
+        Role.HUMAN,
+        {"inbound_item_id": ITEM, "kind": "k", "severity": "soft", "reason": "r\x00"},
     ),
 }
 
 
 @pytest.mark.db
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIX_NUL)
-@pytest.mark.parametrize(("route", "body"), NUL_BODIES.values(), ids=NUL_BODIES.keys())
+@pytest.mark.parametrize(("route", "role", "body"), NUL_BODIES.values(), ids=NUL_BODIES.keys())
 def test_a_nul_character_in_a_decision_or_flag_is_refused_with_422(
-    migrated_engine: Engine, route: str, body: dict[str, Any]
+    migrated_engine: Engine, route: str, role: Role, body: dict[str, Any]
 ) -> None:
     with api_on_rollback(migrated_engine) as (session, client):
         stored_email(session, uuid.UUID(ITEM))
         path = "/flags" if route == "flags" else f"/inbound/{ITEM}/decision"
-        response = client.post(path, json=body)
+        response = client.post(path, json=body, headers=bearer(role))
     assert response.status_code == 422, response.text

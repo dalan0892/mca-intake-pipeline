@@ -7,8 +7,9 @@ re-exported here.
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from mca_intake.api.auth import current_role
 from mca_intake.api.deps import SessionDep
 from mca_intake.services.cases import (
     CandidateOut,
@@ -44,7 +45,7 @@ __all__ = [
     "router",
 ]
 
-router = APIRouter(tags=["cases"])
+router = APIRouter(tags=["cases"], dependencies=[Depends(current_role)])
 
 
 @router.get("/inbound/{item_id}/candidates")

@@ -1,16 +1,17 @@
 """HTTP routes of decisions and flags: `POST /inbound/{id}/decision`, `POST /flags`.
 
 The rules live in `mca_intake.services.decisions`; the models and functions tests use are
-re-exported here, `record_decision` and `create_flag` with the author taken from the body
-unless one is given. The author of a decision or a flag is the one the request body names.
+re-exported here. The author of a decision or a flag is the role of the request's API key.
 """
 
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Response, status
+from fastapi import APIRouter, Depends, Request, Response, status
 
+from mca_intake.api.auth import RoleDep, current_role, forbid, require_role
 from mca_intake.api.deps import SessionDep
-from mca_intake.domain import CONFIDENCE_THRESHOLD, Role
+from mca_intake.domain import CONFIDENCE_THRESHOLD, DecisionKind, Role
 from mca_intake.services import decisions
 from mca_intake.services.decisions import (
     DecisionIn,
@@ -29,37 +30,30 @@ __all__ = [
     "FlagIn",
     "FlagOut",
     "StoredDecision",
-    "create_flag",
     "decision_input_problems",
     "is_same_decision",
-    "record_decision",
     "router",
 ]
 
+# The filter decides only noise; every other decision needs the agent or a human.
+FILTER_DECISIONS = frozenset({DecisionKind.NOISE})
 
-def record_decision(
-    session: SessionDep, item_id: uuid.UUID, decision: DecisionIn, *, actor: Role | None = None
-) -> DecisionOut:
-    """`services.decisions.record_decision`; the author defaults to the body's `decided_by`."""
-    author = Role(decision.decided_by) if actor is None else actor
-    return decisions.record_decision(session, item_id, decision, actor=author)
-
-
-def create_flag(session: SessionDep, flag_in: FlagIn, *, actor: Role | None = None) -> FlagOut:
-    """`services.decisions.create_flag`; the author defaults to the body's `created_by`."""
-    author = flag_in.created_by if actor is None else actor
-    return decisions.create_flag(session, flag_in, actor=author)
-
-
-router = APIRouter(tags=["decisions"])
+router = APIRouter(tags=["decisions"], dependencies=[Depends(current_role)])
 
 
 @router.post("/inbound/{item_id}/decision", status_code=status.HTTP_201_CREATED)
 def post_decision(
-    item_id: uuid.UUID, decision: DecisionIn, response: Response, session: SessionDep
+    item_id: uuid.UUID,
+    decision: DecisionIn,
+    request: Request,
+    response: Response,
+    session: SessionDep,
+    role: RoleDep,
 ) -> DecisionOut:
     """Record a decision about an email: 201 when applied, 200 when it repeats the stored one."""
-    result = decisions.record_decision(session, item_id, decision, actor=Role(decision.decided_by))
+    if role == Role.FILTER and decision.kind not in FILTER_DECISIONS:
+        raise forbid(request, role, f"record a {decision.kind.value} decision")
+    result = decisions.record_decision(session, item_id, decision, actor=role)
     session.commit()
     if result.duplicate:
         response.status_code = status.HTTP_200_OK
@@ -67,9 +61,14 @@ def post_decision(
 
 
 @router.post("/flags", status_code=status.HTTP_201_CREATED)
-def post_flag(flag_in: FlagIn, response: Response, session: SessionDep) -> FlagOut:
+def post_flag(
+    flag_in: FlagIn,
+    response: Response,
+    session: SessionDep,
+    role: Annotated[Role, Depends(require_role(Role.AGENT, Role.HUMAN, action="raise flags"))],
+) -> FlagOut:
     """Raise a flag for a human: 201 when new, 200 when the same flag is already open."""
-    result = decisions.create_flag(session, flag_in, actor=flag_in.created_by)
+    result = decisions.create_flag(session, flag_in, actor=role)
     session.commit()
     if result.duplicate:
         response.status_code = status.HTTP_200_OK

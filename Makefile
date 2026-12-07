@@ -1,4 +1,4 @@
-.PHONY: install lint format typecheck rules secrets test diff-cover check up down logs db migrate migration
+.PHONY: install keys lint format typecheck rules secrets test diff-cover check up down logs db migrate migration
 
 # semgrep and gitleaks are not Python dependencies of the project: semgrep runs through pipx
 # in its own environment, gitleaks is a single binary (https://github.com/gitleaks/gitleaks).
@@ -9,6 +9,10 @@ GITLEAKS ?= gitleaks
 install:
 	pip install -e ".[dev]"
 	pre-commit install
+
+# A new API key for each role, printed for .env; nothing is written to a file.
+keys:
+	@python -c 'import secrets; [print(f"API_KEY_{role}={secrets.token_urlsafe(32)}") for role in ("FILTER", "AGENT", "HUMAN")]'
 
 lint:
 	ruff check .

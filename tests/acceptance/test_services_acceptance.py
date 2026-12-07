@@ -16,14 +16,24 @@ from typing import Annotated, Any
 import pytest
 from fastapi import Depends, HTTPException
 from fastapi.testclient import TestClient
+from httpx import Response
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import factories
-from factories import attachment, email, new_message_id, seed_case, seed_email
+from factories import (
+    api_settings,
+    attachment,
+    bearer,
+    email,
+    new_message_id,
+    seed_case,
+    seed_email,
+)
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
+from mca_intake.config import get_settings
 from mca_intake.db.models import (
     Case,
     CaseFlag,
@@ -173,22 +183,43 @@ def post_submission(client: TestClient, **fields: Any) -> str:
     return factories.post_inbound(client, submission(**fields))
 
 
+AS_ROLE = "as_role"
+"""The key in a body built here that names its author: the role whose API key sends it.
+
+It is taken out before the body goes to the API or to a service; the author is the key's role
+(or the service's `actor`), never a field of the body.
+"""
+
+
+def split_author(body: dict[str, Any]) -> tuple[Role, dict[str, Any]]:
+    """The author a body built here names, and the body without it."""
+    sent = dict(body)
+    return Role(sent.pop(AS_ROLE, Role.HUMAN)), sent
+
+
+def post_keyed(client: TestClient, path: str, body: dict[str, Any]) -> Response:
+    """POST a body built here with the API key of its author."""
+    role, sent = split_author(body)
+    response: Response = client.post(path, json=sent, headers=bearer(role))
+    return response
+
+
 def decision_body(kind: str, case_id: str) -> dict[str, Any]:
     """A valid decision of each kind; `case_id` is an open case of the same company."""
     bodies: dict[str, dict[str, Any]] = {
-        "link": {"kind": "link", "decided_by": "human", "case_id": case_id, "reason": "same"},
+        "link": {"kind": "link", AS_ROLE: "human", "case_id": case_id, "reason": "same"},
         "new_case": {
             "kind": "new_case",
-            "decided_by": "agent",
+            AS_ROLE: "agent",
             "confidence": 0.93,
             "company": COMPANY,
             "previous_case_id": case_id,
             "reason": "new deal",
         },
-        "noise": {"kind": "noise", "decided_by": "filter", "reason": "auto-reply"},
+        "noise": {"kind": "noise", AS_ROLE: "filter", "reason": "auto-reply"},
         "flag": {
             "kind": "flag",
-            "decided_by": "agent",
+            AS_ROLE: "agent",
             "flag_kind": "company_mismatch",
             "classification": "reply",
             "case_id": case_id,
@@ -201,16 +232,17 @@ def decision_body(kind: str, case_id: str) -> dict[str, Any]:
 def service_decide(
     session: Session, item_id: str, body: dict[str, Any], actor: Role | None = None
 ) -> Any:
-    decision = decision_services.DecisionIn.model_validate(body)
+    author, sent = split_author(body)
+    decision = decision_services.DecisionIn.model_validate(sent)
     out = decision_services.record_decision(
-        session, uuid.UUID(item_id), decision, actor=actor or Role(body["decided_by"])
+        session, uuid.UUID(item_id), decision, actor=actor or author
     )
     session.flush()
     return dumped(out)
 
 
 def http_decide(client: TestClient, item_id: str, body: dict[str, Any]) -> Any:
-    response = client.post(f"/inbound/{item_id}/decision", json=body)
+    response = post_keyed(client, f"/inbound/{item_id}/decision", body)
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -219,7 +251,7 @@ def flag_in(**fields: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "kind": "missing_statement",
         "severity": "soft",
-        "created_by": "human",
+        AS_ROLE: "human",
         "reason": "November statement missing",
     }
     body.update(fields)
@@ -227,8 +259,9 @@ def flag_in(**fields: Any) -> dict[str, Any]:
 
 
 def service_flag(session: Session, body: dict[str, Any], actor: Role) -> Any:
+    _, sent = split_author(body)
     out = decision_services.create_flag(
-        session, decision_services.FlagIn.model_validate(body), actor=actor
+        session, decision_services.FlagIn.model_validate(sent), actor=actor
     )
     session.flush()
     return dumped(out)
@@ -422,7 +455,7 @@ class TestRule1ServicesMatchTheApi:
         first = service_decide(session, item_id, body)
 
         before = counts(session)
-        response = client.post(f"/inbound/{item_id}/decision", json=body)
+        response = post_keyed(client, f"/inbound/{item_id}/decision", body)
         assert response.status_code == 200, response.text
         assert response.json() == {**first, "duplicate": True}
         assert delta(before, counts(session)) == {}
@@ -434,7 +467,7 @@ class TestRule1ServicesMatchTheApi:
             case_id = str(seed_case(session))
             item_id = str(seed_email(session))
             labels = {item_id: "ITEM", case_id: "CASE"}
-            body = flag_in(case_id=case_id, inbound_item_id=item_id, created_by="agent")
+            body = flag_in(case_id=case_id, inbound_item_id=item_id, as_role="agent")
             before = counts(session)
             out = create(body)
             changes = delta(before, counts(session))
@@ -456,11 +489,11 @@ class TestRule1ServicesMatchTheApi:
             )
 
         def by_http(body: dict[str, Any]) -> Any:
-            response = client.post("/flags", json=body)
+            response = post_keyed(client, "/flags", body)
             assert response.status_code in (200, 201), response.text
             return response.json()
 
-        by_service = run(lambda body: service_flag(session, body, Role(body["created_by"])))
+        by_service = run(lambda body: service_flag(session, body, split_author(body)[0]))
         assert by_service == run(by_http)
         out, again, changes, repeat_changes, _ = by_service
         assert (out["duplicate"], again["duplicate"]) == (False, True)
@@ -504,8 +537,8 @@ class TestRule1ServicesMatchTheApi:
         case_id = str(seed_case(session, company_name=COMPANY, thread_key=new_message_id()))
         item_id = post_submission(client)
         http_decide(client, item_id, decision_body("link", case_id))
-        client.post("/flags", json=flag_in(case_id=case_id, severity="hard"))
-        client.post("/flags", json=flag_in(case_id=case_id, kind="other"))
+        post_keyed(client, "/flags", flag_in(case_id=case_id, severity="hard"))
+        post_keyed(client, "/flags", flag_in(case_id=case_id, kind="other"))
 
         out = case_services.get_case_detail(session, uuid.UUID(case_id))
         response = client.get(f"/cases/{case_id}")
@@ -530,7 +563,7 @@ class TestRule2ActorDecides:
     ) -> None:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
-        body = {**decision_body(kind, case_id), "decided_by": "human", "confidence": confidence}
+        body = {**decision_body(kind, case_id), AS_ROLE: "human", "confidence": confidence}
         before = counts(session)
 
         with pytest.raises(ValidationFailed) as caught:
@@ -550,7 +583,7 @@ class TestRule2ActorDecides:
     ) -> None:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
-        body = {**decision_body(kind, case_id), "decided_by": "human", "confidence": 0.8}
+        body = {**decision_body(kind, case_id), AS_ROLE: "human", "confidence": 0.8}
 
         out = service_decide(session, item_id, body, actor=Role.AGENT)
 
@@ -565,7 +598,7 @@ class TestRule2ActorDecides:
     ) -> None:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
-        body = {**decision_body(kind, case_id), "decided_by": "human", "confidence": confidence}
+        body = {**decision_body(kind, case_id), AS_ROLE: "human", "confidence": confidence}
 
         out = service_decide(session, item_id, body, actor=Role.HUMAN)
 
@@ -578,7 +611,7 @@ class TestRule2ActorDecides:
         ("kind", "body_author", "actor", "event_type"),
         [
             ("noise", "human", Role.FILTER, "noise_received"),
-            ("noise", "filter", Role.AGENT, "noise_received"),
+            ("noise", "filter", Role.AGENT, "flag_raised"),
             ("link", "human", Role.AGENT, "case_linked"),
             ("new_case", "agent", Role.HUMAN, "case_created"),
             ("flag", "human", Role.AGENT, "flag_raised"),
@@ -596,7 +629,7 @@ class TestRule2ActorDecides:
     ) -> None:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
-        body = {**decision_body(kind, case_id), "decided_by": body_author, "confidence": 0.95}
+        body = {**decision_body(kind, case_id), AS_ROLE: body_author, "confidence": 0.95}
 
         service_decide(session, item_id, body, actor=actor)
 
@@ -609,7 +642,7 @@ class TestRule2ActorDecides:
     ) -> None:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
-        body = {**decision_body("flag", case_id), "decided_by": "human"}
+        body = {**decision_body("flag", case_id), AS_ROLE: "human"}
 
         out = service_decide(session, item_id, body, actor=Role.AGENT)
 
@@ -632,7 +665,7 @@ class TestRule3FlagActor:
     ) -> None:
         case_id = seed_case(session)
         item_id = seed_email(session)
-        body = flag_in(case_id=str(case_id), inbound_item_id=str(item_id), created_by=body_author)
+        body = flag_in(case_id=str(case_id), inbound_item_id=str(item_id), as_role=body_author)
 
         out = service_flag(session, body, actor)
 
@@ -854,7 +887,7 @@ class TestRule7HttpErrors:
             (decided, decision_body("link", open_case), 409, ANOTHER_DECISION),
         ]
         for target, body, code, text in cases:
-            response = client.post(f"/inbound/{target}/decision", json=body)
+            response = post_keyed(client, f"/inbound/{target}/decision", body)
             assert (response.status_code, response.json()) == (code, {"detail": text}), body
             assert delta(before, counts(session)) == {}, body
         item = stored_item(session, item_id)
@@ -873,7 +906,8 @@ class TestRule7HttpErrors:
         other = "inbound_item_id" if field == "case_id" else "case_id"
         known = str(seed_email(session)) if other == "inbound_item_id" else str(seed_case(session))
         before = counts(session)
-        response = client.post("/flags", json=flag_in(**{field: str(uuid.uuid4()), other: known}))
+        body = flag_in(**{field: str(uuid.uuid4()), other: known})
+        response = post_keyed(client, "/flags", body)
         assert (response.status_code, response.json()) == (404, {"detail": text})
         assert delta(before, counts(session)) == {}
 
@@ -910,7 +944,8 @@ def raising_client(session: Session) -> Iterator[TestClient]:
         raise errors[name]
 
     app.dependency_overrides[get_session] = lambda: session
-    yield TestClient(app)
+    app.dependency_overrides[get_settings] = api_settings
+    yield TestClient(app, headers=bearer(Role.HUMAN))
     app.dependency_overrides.clear()
 
 

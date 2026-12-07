@@ -8,10 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from factories import seed_case, seed_email
-from mca_intake.api import decisions as api_decisions
 from mca_intake.db.models import CaseFlag, Event, InboundItemRecord
 from mca_intake.domain import DecisionKind, EventType, Role
-from mca_intake.errors import NotFoundError, ValidationFailed
+from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
 from mca_intake.services.decisions import (
     DecisionIn,
     FlagIn,
@@ -51,7 +50,7 @@ def test_confidence_problem_applies_to_an_agents_link_and_new_case(
 @pytest.mark.db
 def test_an_agent_below_the_threshold_is_refused_whatever_the_body_says(session: Session) -> None:
     item_id = seed_email(session)
-    decision = DecisionIn(kind="new_case", decided_by="human", company="Acme", confidence=0.5)
+    decision = DecisionIn(kind="new_case", company="Acme", confidence=0.5)
     with pytest.raises(
         ValidationFailed, match=re.escape("an agent's new_case needs confidence >= 0.8")
     ):
@@ -66,7 +65,7 @@ def test_an_agent_below_the_threshold_is_refused_whatever_the_body_says(session:
 def test_the_event_names_the_actor_not_the_body(session: Session) -> None:
     item_id = seed_email(session)
     case_id = seed_case(session)
-    decision = DecisionIn(kind="link", decided_by="human", case_id=case_id, confidence=0.95)
+    decision = DecisionIn(kind="link", case_id=case_id, confidence=0.95)
     record_decision(session, item_id, decision, actor=Role.AGENT)
     (event,) = events_of(session, item_id)
     assert event.type == EventType.CASE_LINKED
@@ -76,9 +75,7 @@ def test_the_event_names_the_actor_not_the_body(session: Session) -> None:
 @pytest.mark.db
 def test_a_flag_decision_names_the_actor_on_the_flag_and_the_event(session: Session) -> None:
     item_id = seed_email(session)
-    decision = DecisionIn(
-        kind="flag", decided_by="human", flag_kind="company_mismatch", classification="reply"
-    )
+    decision = DecisionIn(kind="flag", flag_kind="company_mismatch", classification="reply")
     result = record_decision(session, item_id, decision, actor=Role.AGENT)
     flag = session.get(CaseFlag, result.flag_id)
     assert flag is not None
@@ -90,9 +87,7 @@ def test_a_flag_decision_names_the_actor_on_the_flag_and_the_event(session: Sess
 @pytest.mark.db
 def test_create_flag_names_the_actor(session: Session) -> None:
     item_id = seed_email(session)
-    flag_in = FlagIn(
-        inbound_item_id=item_id, kind="missing_statement", severity="soft", created_by="human"
-    )
+    flag_in = FlagIn(inbound_item_id=item_id, kind="missing_statement", severity="soft")
     result = create_flag(session, flag_in, actor=Role.AGENT)
     assert result.created_by == "agent"
     (event,) = events_of(session, item_id)
@@ -101,27 +96,54 @@ def test_create_flag_names_the_actor(session: Session) -> None:
 
 
 @pytest.mark.db
-def test_api_wrappers_take_the_author_from_the_body_unless_given(session: Session) -> None:
-    item_id = seed_email(session)
-    noise = DecisionIn(kind="noise", decided_by="human")
-    api_decisions.record_decision(session, item_id, noise)
-    soft = FlagIn(inbound_item_id=item_id, kind="a", severity="soft", created_by="human")
-    assert api_decisions.create_flag(session, soft).created_by == "human"
-    other = FlagIn(inbound_item_id=item_id, kind="b", severity="soft", created_by="human")
-    assert api_decisions.create_flag(session, other, actor=Role.FILTER).created_by == "filter"
-    second = seed_email(session)
-    api_decisions.record_decision(session, second, noise, actor=Role.AGENT)
-    decided_by = [e.payload.get("decided_by") for e in events_of(session, item_id)]
-    assert "human" in decided_by
-    assert events_of(session, second)[0].payload["decided_by"] == "agent"
-
-
-@pytest.mark.db
 def test_a_link_without_a_case_is_not_found(session: Session) -> None:
     item_id = seed_email(session)
     # The model refuses a link without case_id; a caller that skips validation still gets 404.
     decision = DecisionIn.model_construct(
-        kind=DecisionKind.LINK, decided_by=Role.HUMAN, reason="", confidence=None, case_id=None
+        kind=DecisionKind.LINK, reason="", confidence=None, case_id=None
     )
     with pytest.raises(NotFoundError, match="case not found"):
         record_decision(session, item_id, decision, actor=Role.HUMAN)
+
+
+@pytest.mark.db
+def test_an_agents_noise_is_no_repeat_of_another_flag(session: Session) -> None:
+    item_id = seed_email(session)
+    flag = DecisionIn(
+        kind="flag", flag_kind="company_mismatch", classification="reply", reason="names differ"
+    )
+    record_decision(session, item_id, flag, actor=Role.HUMAN)
+    with pytest.raises(ConflictError):
+        record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+
+
+@pytest.mark.db
+def test_another_flag_is_no_repeat_of_an_agents_noise(session: Session) -> None:
+    item_id = seed_email(session)
+    record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+    flag = DecisionIn(
+        kind="flag", flag_kind="company_mismatch", classification="reply", reason="names differ"
+    )
+    with pytest.raises(ConflictError):
+        record_decision(session, item_id, flag, actor=Role.HUMAN)
+
+
+@pytest.mark.db
+def test_an_agents_noise_again_is_a_repeat(session: Session) -> None:
+    item_id = seed_email(session)
+    first = record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+    again = record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+    assert (again.duplicate, again.flag_id) == (True, first.flag_id)
+
+
+def test_a_flag_decision_cannot_take_the_agent_noise_kind() -> None:
+    with pytest.raises(ValueError, match="kept for an agent's noise"):
+        DecisionIn(kind="flag", flag_kind="agent_noise", classification="reply", reason="r")
+
+
+@pytest.mark.db
+def test_a_flag_cannot_take_the_agent_noise_kind(session: Session) -> None:
+    item_id = seed_email(session)
+    flag = FlagIn(inbound_item_id=item_id, kind="agent_noise", severity="hard", reason="r")
+    with pytest.raises(ValidationFailed, match="kept for an agent's noise"):
+        create_flag(session, flag, actor=Role.HUMAN)

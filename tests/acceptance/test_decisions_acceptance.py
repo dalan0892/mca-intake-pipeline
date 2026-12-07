@@ -19,8 +19,9 @@ from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
 import factories
-from factories import attachment, seed_case, seed_document
+from factories import api_settings, attachment, bearer, seed_case, seed_document
 from mca_intake.api.app import create_app
+from mca_intake.config import get_settings
 from mca_intake.db.models import (
     Case,
     CaseFlag,
@@ -31,6 +32,7 @@ from mca_intake.db.models import (
     InboundItemRecord,
 )
 from mca_intake.db.session import get_engine
+from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
@@ -70,27 +72,43 @@ def add_case(
     return str(case_id)
 
 
+AS_ROLE = "as_role"
+"""The key in a decision built here that names the role whose API key sends it.
+
+It is taken out of the body before the request: the author of a decision is the role of the
+key, never a field of the body.
+"""
+
+
+def keyed(body: dict[str, Any]) -> tuple[dict[str, str], dict[str, Any]]:
+    """The headers and the body of a decision built here: its `as_role` becomes the key."""
+    sent = dict(body)
+    role = Role(sent.pop(AS_ROLE, Role.HUMAN))
+    return bearer(role), sent
+
+
 def decide(client: TestClient, item_id: str, **body: Any) -> Response:
-    response: Response = client.post(f"/inbound/{item_id}/decision", json=body)
+    headers, sent = keyed(body)
+    response: Response = client.post(f"/inbound/{item_id}/decision", json=sent, headers=headers)
     return response
 
 
 def link(case_id: str, **extra: Any) -> dict[str, Any]:
-    return {"kind": "link", "decided_by": "human", "case_id": case_id, **extra}
+    return {"kind": "link", AS_ROLE: "human", "case_id": case_id, **extra}
 
 
 def new_case(company: str = "Marbleton Deli Corp", **extra: Any) -> dict[str, Any]:
-    return {"kind": "new_case", "decided_by": "human", "company": company, **extra}
+    return {"kind": "new_case", AS_ROLE: "human", "company": company, **extra}
 
 
 def noise(**extra: Any) -> dict[str, Any]:
-    return {"kind": "noise", "decided_by": "filter", **extra}
+    return {"kind": "noise", AS_ROLE: "filter", **extra}
 
 
 def flag(**extra: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "kind": "flag",
-        "decided_by": "agent",
+        AS_ROLE: "agent",
         "flag_kind": "company_mismatch",
         "classification": "reply",
     }
@@ -182,14 +200,14 @@ class TestInputRules:
     def test_r1_link_without_case_id_is_422(self, client: TestClient, session: Session) -> None:
         item_id = post_email(client)
         before = snapshot(session)
-        assert_invalid(decide(client, item_id, kind="link", decided_by="human"))
-        assert_invalid(decide(client, item_id, kind="link", decided_by="human", case_id=None))
+        assert_invalid(decide(client, item_id, kind="link", as_role="human"))
+        assert_invalid(decide(client, item_id, kind="link", as_role="human", case_id=None))
         assert snapshot(session) == before
 
     def test_r2_new_case_without_company_is_422(self, client: TestClient) -> None:
         item_id = post_email(client)
-        assert_invalid(decide(client, item_id, kind="new_case", decided_by="human"))
-        assert_invalid(decide(client, item_id, kind="new_case", decided_by="human", company=None))
+        assert_invalid(decide(client, item_id, kind="new_case", as_role="human"))
+        assert_invalid(decide(client, item_id, kind="new_case", as_role="human", company=None))
 
     def test_r2_new_case_with_case_id_is_422(self, client: TestClient, session: Session) -> None:
         case_id = add_case(session)
@@ -238,11 +256,13 @@ class TestInputRules:
         case_id = add_case(session)
         item_id = post_email(client)
         body = link(case_id) if kind == "link" else new_case()
-        body["decided_by"] = "agent"
+        body[AS_ROLE] = "agent"
         if confidence is not None:
             body["confidence"] = confidence
         before = snapshot(session)
-        assert_invalid(decide(client, item_id, **body))
+        # The agent's key carries the threshold: the service refuses it with its own text.
+        response = decide(client, item_id, **body)
+        assert_error(response, 422, f"an agent's {kind} needs confidence >= 0.8")
         assert snapshot(session) == before
 
     def test_r5_agent_link_with_confidence_0_8_is_accepted(
@@ -250,35 +270,37 @@ class TestInputRules:
     ) -> None:
         case_id = add_case(session)
         item_id = post_email(client)
-        response = decide(client, item_id, **link(case_id, decided_by="agent", confidence=0.8))
+        response = decide(client, item_id, **link(case_id, as_role="agent", confidence=0.8))
         assert response.status_code == 201, response.text
 
     def test_r5_agent_new_case_with_confidence_0_8_is_accepted(self, client: TestClient) -> None:
         item_id = post_email(client)
-        response = decide(client, item_id, **new_case(decided_by="agent", confidence=0.8))
+        response = decide(client, item_id, **new_case(as_role="agent", confidence=0.8))
         assert response.status_code == 201, response.text
 
     def test_r5_agent_noise_and_flag_need_no_confidence(self, client: TestClient) -> None:
         """The threshold applies only to `link` and `new_case`."""
         noise_item = post_email(client)
         flag_item = post_email(client)
-        assert decide(client, noise_item, **noise(decided_by="agent")).status_code == 201
+        assert decide(client, noise_item, **noise(as_role="agent")).status_code == 201
         assert decide(client, flag_item, **flag(confidence=0.3)).status_code == 201
 
-    @pytest.mark.parametrize("decided_by", ["human", "filter"])
+    # The filter's key may not record a link at all (403), so only the human is left here.
+    @pytest.mark.parametrize("decided_by", ["human"])
     def test_r5_threshold_does_not_apply_to_human_or_filter(
         self, client: TestClient, session: Session, decided_by: str
     ) -> None:
         case_id = add_case(session)
         item_id = post_email(client)
-        response = decide(client, item_id, **link(case_id, decided_by=decided_by))
+        response = decide(client, item_id, **link(case_id, as_role=decided_by))
         assert response.status_code == 201, response.text
 
     def test_r6_item_id_that_is_not_a_uuid_is_422(
         self, client: TestClient, session: Session
     ) -> None:
         case_id = add_case(session)
-        assert_invalid(client.post("/inbound/not-a-uuid/decision", json=link(case_id)))
+        headers, body = keyed(link(case_id))
+        assert_invalid(client.post("/inbound/not-a-uuid/decision", json=body, headers=headers))
 
     @pytest.mark.parametrize(
         "change",
@@ -334,7 +356,7 @@ class TestInputRules:
 
     def test_input_is_checked_before_the_email_is_looked_up(self, client: TestClient) -> None:
         """A bad body for an unknown email is 422, not 404: input comes first."""
-        assert_invalid(decide(client, str(uuid.uuid4()), kind="link", decided_by="human"))
+        assert_invalid(decide(client, str(uuid.uuid4()), kind="link", as_role="human"))
 
 
 # --- order of checks: R7-R10 ---------------------------------------------------------------
@@ -383,7 +405,7 @@ class TestCheckOrder:
         before = snapshot(session)
 
         second = decide(
-            client, item_id, **link(case_id, reason="again", decided_by="agent", confidence=0.9)
+            client, item_id, **link(case_id, reason="again", as_role="agent", confidence=0.9)
         )
 
         assert second.status_code == 200, second.text
@@ -647,7 +669,7 @@ class TestLink:
         decide(
             client,
             item_id,
-            **link(case_id, decided_by="agent", confidence=0.93, reason="same company"),
+            **link(case_id, as_role="agent", confidence=0.93, reason="same company"),
         )
         [event] = decision_events(session)
         assert event.type == "case_linked"
@@ -751,7 +773,7 @@ class TestNewCase:
         created = decide(
             client,
             item_id,
-            **new_case(previous_case_id=old, decided_by="agent", confidence=0.85, reason="r"),
+            **new_case(previous_case_id=old, as_role="agent", confidence=0.85, reason="r"),
         ).json()["case_id"]
         [event] = decision_events(session)
         assert event.type == "case_created"
@@ -880,7 +902,7 @@ class TestFlagDecision:
         decide(
             client,
             item_id,
-            **flag(case_id=case_id, decided_by="human", reason="company differs"),
+            **flag(case_id=case_id, as_role="human", reason="company differs"),
         )
         [created] = flags(session)
         assert str(created.case_id) == case_id
@@ -911,9 +933,9 @@ class TestFlagDecision:
                 "inbound_item_id": item_id,
                 "kind": "company_mismatch",
                 "severity": "soft",
-                "created_by": "filter",
                 "reason": "first",
             },
+            headers=bearer(Role.AGENT),
         ).json()
         events_before = len(decision_events(session))
 
@@ -949,8 +971,8 @@ class TestFlagDecision:
                 "inbound_item_id": item_id,
                 "kind": "company_mismatch",
                 "severity": "soft",
-                "created_by": "filter",
             },
+            headers=bearer(Role.AGENT),
         )
         first = decide(client, item_id, **flag(case_id=case_id))
         assert first.status_code == 201, first.text
@@ -1056,6 +1078,7 @@ def live_client(migrated_engine: Engine) -> Iterator[TestClient]:
     """A client whose requests commit to the test database, each in its own session."""
     app = create_app()
     app.dependency_overrides[get_engine] = lambda: migrated_engine
+    app.dependency_overrides[get_settings] = api_settings
     yield TestClient(app)
     app.dependency_overrides.clear()
 
@@ -1126,7 +1149,8 @@ def _race(
 
     def send(body: dict[str, Any]) -> None:
         start.wait()
-        responses.append(client.post(f"/inbound/{item_id}/decision", json=body))
+        headers, sent = keyed(body)
+        responses.append(client.post(f"/inbound/{item_id}/decision", json=sent, headers=headers))
 
     workers = [threading.Thread(target=send, args=(body,)) for body in bodies]
     all_waited = False

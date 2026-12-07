@@ -13,8 +13,9 @@ from httpx import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from factories import seed_case, seed_email
+from factories import bearer, seed_case, seed_email
 from mca_intake.db.models import CaseFlag, Event
+from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
@@ -27,17 +28,17 @@ def add_email(session: Session) -> str:
     return str(seed_email(session))
 
 
-def raise_flag(client: TestClient, **overrides: Any) -> Response:
+def raise_flag(client: TestClient, *, as_role: str = "agent", **overrides: Any) -> Response:
+    """`POST /flags` with the key of `as_role`, the author of the flag."""
     body: dict[str, Any] = {
         "case_id": None,
         "inbound_item_id": None,
         "kind": "missing_statement",
         "severity": "soft",
-        "created_by": "filter",
         "reason": "November statement missing",
     }
     body.update(overrides)
-    response: Response = client.post("/flags", json=body)
+    response: Response = client.post("/flags", json=body, headers=bearer(Role(as_role)))
     return response
 
 
@@ -69,7 +70,9 @@ class TestFlagInput:
     ) -> None:
         assert_invalid(raise_flag(client))
         assert_invalid(
-            client.post("/flags", json={"kind": "x", "severity": "soft", "created_by": "human"})
+            client.post(
+                "/flags", json={"kind": "x", "severity": "soft"}, headers=bearer(Role.HUMAN)
+            )
         )
         assert flag_count(session) == 0
 
@@ -96,7 +99,8 @@ class TestFlagInput:
         case_id = add_case(session)
         response = client.post(
             "/flags",
-            json={"case_id": case_id, "kind": "x", "severity": "hard", "created_by": "human"},
+            json={"case_id": case_id, "kind": "x", "severity": "hard"},
+            headers=bearer(Role.HUMAN),
         )
         assert response.status_code == 201, response.text
         assert response.json()["reason"] == ""
@@ -139,7 +143,7 @@ class TestFlagCreated:
         case_id = add_case(session)
         item_id = add_email(session)
         response = raise_flag(
-            client, case_id=case_id, inbound_item_id=item_id, severity="hard", created_by="agent"
+            client, case_id=case_id, inbound_item_id=item_id, severity="hard", as_role="agent"
         )
         assert response.status_code == 201, response.text
         body = response.json()
@@ -178,9 +182,7 @@ class TestFlagCreated:
     def test_b5_flag_raised_event(self, client: TestClient, session: Session) -> None:
         case_id = add_case(session)
         item_id = add_email(session)
-        body = raise_flag(
-            client, case_id=case_id, inbound_item_id=item_id, created_by="human"
-        ).json()
+        body = raise_flag(client, case_id=case_id, inbound_item_id=item_id, as_role="human").json()
         [event] = flag_events(session)
         assert str(event.case_id) == case_id
         assert event.payload["flag_id"] == body["id"]
@@ -237,7 +239,7 @@ class TestFlagRepeated:
             case_id=case_id,
             inbound_item_id=item_id,
             severity="hard",
-            created_by="human",
+            as_role="human",
             reason="changed reason",
         )
 

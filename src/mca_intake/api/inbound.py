@@ -7,9 +7,11 @@ re-exported here.
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Query, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 
+from mca_intake.api.auth import current_role, require_role
 from mca_intake.api.deps import SessionDep
+from mca_intake.domain import Role
 from mca_intake.services.inbound import (
     AttachmentIn,
     AttachmentOut,
@@ -35,10 +37,14 @@ __all__ = [
     "store_inbound",
 ]
 
-router = APIRouter(prefix="/inbound", tags=["inbound"])
+router = APIRouter(prefix="/inbound", tags=["inbound"], dependencies=[Depends(current_role)])
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_role(Role.FILTER, Role.HUMAN, action="store emails"))],
+)
 def post_inbound(email: InboundIn, response: Response, session: SessionDep) -> InboundStored:
     """Store an email: 201 when new, 200 with `duplicate: true` when already stored.
 

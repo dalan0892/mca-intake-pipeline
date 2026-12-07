@@ -249,7 +249,6 @@ def test_noise_is_recorded_in_first_candidate_case() -> None:
     decision = next(body for _, path, body in api.requests if path.endswith("/decision"))
     assert decision == {
         "kind": "noise",
-        "decided_by": "filter",
         "confidence": None,
         "case_id": str(CASE),
         "reason": result.reason,
