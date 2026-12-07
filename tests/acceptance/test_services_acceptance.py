@@ -611,7 +611,7 @@ class TestRule2ActorDecides:
         ("kind", "body_author", "actor", "event_type"),
         [
             ("noise", "human", Role.FILTER, "noise_received"),
-            ("noise", "filter", Role.AGENT, "noise_received"),
+            ("noise", "filter", Role.AGENT, "flag_raised"),
             ("link", "human", Role.AGENT, "case_linked"),
             ("new_case", "agent", Role.HUMAN, "case_created"),
             ("flag", "human", Role.AGENT, "flag_raised"),
