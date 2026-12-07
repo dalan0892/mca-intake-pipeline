@@ -11,7 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from mca_intake import __version__
 from mca_intake.api.cases import router as cases_router
 from mca_intake.api.decisions import router as decisions_router
-from mca_intake.api.deps import rollback_request_session
+from mca_intake.api.deps import request_session, rollback_request_session
 from mca_intake.api.inbound import router as inbound_router
 from mca_intake.db.session import get_engine
 from mca_intake.errors import (
@@ -42,7 +42,13 @@ def service_error(request: Request, exc: Exception) -> JSONResponse:
 
 def create_app() -> FastAPI:
     """Build the FastAPI application; tests call it to get a fresh app."""
-    app = FastAPI(title="MCA intake pipeline", version=__version__)
+    # Every request keeps its session on `request.state`, whichever way a route asks for it,
+    # so the service error handler can roll it back. A session connects only when used.
+    app = FastAPI(
+        title="MCA intake pipeline",
+        version=__version__,
+        dependencies=[Depends(request_session)],
+    )
 
     @app.get("/health")
     def health(
