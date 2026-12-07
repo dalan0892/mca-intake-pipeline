@@ -164,9 +164,20 @@ def test_ci_gate_files_need_the_shared_label(path: str) -> None:
     assert check_lane.lane_problems([path], lanes, ["shared"]) == []
 
 
-@pytest.mark.parametrize("path", ["src/mca_intake/config.py", "src/mca_intake/errors.py"])
+@pytest.mark.parametrize(
+    "path", ["src/mca_intake/config.py", "src/mca_intake/errors.py", "src/mca_intake/domain.py"]
+)
 def test_refactor_lane_does_not_own_shared_package_files(
     lanes: dict[str, tuple[str, ...]], path: str
 ) -> None:
     assert check_lane.lane_problems([path], lanes, ["refactor"]) != []
     assert check_lane.lane_problems([path], lanes, ["refactor", "shared"]) == []
+
+
+@pytest.mark.parametrize("lane", ["api-db", "refactor"])
+def test_service_layer_belongs_to_the_api_and_refactor_lanes(
+    lanes: dict[str, tuple[str, ...]], lane: str
+) -> None:
+    path = "src/mca_intake/services/decisions.py"
+    assert check_lane.lane_problems([path], lanes, [lane]) == []
+    assert check_lane.lane_problems([path], lanes, ["core"]) != []
