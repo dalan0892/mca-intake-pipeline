@@ -18,11 +18,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from exam.expected import Decision, Expected, load_expected
-from factories import FIXTURES
+from factories import FIXTURES, bearer
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
 from mca_intake.db.models import Event, InboundItemRecord, Outbox
+from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
@@ -48,8 +49,9 @@ def copy_emails(folder: Path, *names: str) -> Path:
 
 
 @pytest.fixture
-def api(client: TestClient) -> IntakeApiClient:
-    return IntakeApiClient(client)
+def api(client_as: Callable[[Role], TestClient]) -> IntakeApiClient:
+    """The filter's client of the API: it sends the filter's key."""
+    return IntakeApiClient(client_as(Role.FILTER))
 
 
 @pytest.fixture
@@ -97,10 +99,10 @@ def case_a(run: Filter, client: TestClient) -> uuid.UUID:
         f"/inbound/{result.inbound_item_id}/decision",
         json={
             "kind": "new_case",
-            "decided_by": "agent",
             "confidence": 0.95,
             "company": expected("01").decision.company,
         },
+        headers=bearer(Role.AGENT),
     )
     assert response.status_code in (200, 201), response.text
     return uuid.UUID(response.json()["case_id"])

@@ -8,10 +8,12 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from factories import email, new_message_id
+from factories import api_settings, bearer, email, new_message_id
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import SessionDep, get_session
+from mca_intake.config import get_settings
 from mca_intake.db.models import Case, Event, InboundItemRecord
+from mca_intake.domain import Role
 from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
 
 
@@ -40,7 +42,8 @@ def test_a_service_error_answers_its_status_with_the_message_as_detail(
         raise error
 
     app.dependency_overrides[get_session] = lambda: session
-    response = TestClient(app).post("/boom")
+    app.dependency_overrides[get_settings] = api_settings
+    response = TestClient(app, headers=bearer(Role.HUMAN)).post("/boom")
     assert response.status_code == code
     assert response.json() == {"detail": str(error)}
     assert not session.new  # the handler rolled the request's session back
@@ -59,7 +62,8 @@ def test_a_route_with_get_session_directly_is_rolled_back_on_a_service_error(
         raise ConflictError("case is closed")
 
     app.dependency_overrides[get_session] = lambda: session
-    response = TestClient(app).post("/boom")
+    app.dependency_overrides[get_settings] = api_settings
+    response = TestClient(app, headers=bearer(Role.HUMAN)).post("/boom")
     assert response.status_code == 409
     assert response.json() == {"detail": "case is closed"}
     stored = session.scalars(select(Case).where(Case.company_name == "Rollback Probe LLC")).all()

@@ -21,6 +21,7 @@ from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import REASON_LIMIT, noise_reason, run_filter
 from mca_intake.db.models import Case, CaseFlag, CaseThread, Event, InboundItemRecord
+from mca_intake.domain import Role
 from properties.api import api_on_rollback
 from properties.emails import SIGNAL_HEADERS
 
@@ -222,8 +223,11 @@ def decisions(session: Session) -> dict[str, tuple[str | None, str | None, uuid.
 
 @contextmanager
 def filter_api(engine: Engine, *, with_case: bool) -> Iterator[tuple[Session, IntakeApiClient]]:
-    """The real API on a rolled-back transaction, with a case on `THREAD_OF_CASE` if asked."""
-    with api_on_rollback(engine) as (session, client):
+    """The real API, called with the filter's key on a rolled-back transaction.
+
+    A case on `THREAD_OF_CASE` is seeded if asked.
+    """
+    with api_on_rollback(engine, Role.FILTER) as (session, client):
         if with_case:
             case = Case(source="folder", company_name="Marbleton Deli")
             session.add(case)

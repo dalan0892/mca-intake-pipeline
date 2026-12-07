@@ -1,4 +1,4 @@
-"""Test data shared by the test files: request bodies, seeded rows and sources.
+"""Test data shared by the test files: API keys, request bodies, seeded rows and sources.
 
 Factories only build inputs. They know the shape of the API's requests and of the database
 rows, never how the application handles them, and they hold no assertions about behaviour
@@ -13,10 +13,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy.orm import Session
 
 from mca_intake.adapters import InboundItem
+from mca_intake.config import Settings
 from mca_intake.db.models import Case, CaseFlag, CaseThread, Document, InboundItemRecord
+from mca_intake.domain import Role
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 """The exam emails, one folder per intake case."""
@@ -28,6 +31,31 @@ RECEIVED_AT = "2026-12-04T13:47:00Z"
 def new_message_id(domain: str = "mail.gmail.com") -> str:
     """A fresh, unique Message-ID in angle brackets."""
     return f"<{uuid.uuid4()}@{domain}>"
+
+
+# --- API keys ------------------------------------------------------------------------------
+
+API_KEYS: dict[Role, str] = {
+    Role.FILTER: "test-key-of-the-filter-role-0000000000",
+    Role.AGENT: "test-key-of-the-agent-role-11111111111",
+    Role.HUMAN: "test-key-of-the-human-role-22222222222",
+}
+"""The key of each role in the test settings: known, distinct and at least 32 characters."""
+
+
+def api_settings() -> Settings:
+    """Settings with the three known role keys and nothing read from `.env`."""
+    return Settings(
+        _env_file=None,
+        api_key_filter=SecretStr(API_KEYS[Role.FILTER]),
+        api_key_agent=SecretStr(API_KEYS[Role.AGENT]),
+        api_key_human=SecretStr(API_KEYS[Role.HUMAN]),
+    )
+
+
+def bearer(role: Role | str) -> dict[str, str]:
+    """The `Authorization` header that makes a request on behalf of `role`."""
+    return {"Authorization": f"Bearer {API_KEYS[Role(role)]}"}
 
 
 # --- request bodies ------------------------------------------------------------------------
