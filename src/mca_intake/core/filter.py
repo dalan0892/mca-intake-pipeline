@@ -34,7 +34,7 @@ REASON_LIMIT = 2000
 """The longest reason the Intake API accepts for a decision."""
 _ELLIPSIS = "…"
 _DELIVERY_STATUS_PART = "message/delivery-status"
-_LINE_BREAKING = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
+_LINE_BREAKING = re.compile(r"[\\\x00-\x1f\x7f\x85\u2028\u2029]")
 _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
 
 
@@ -152,8 +152,13 @@ def _rejection_code(result: FilterResult) -> str:
 
 
 def _one_line(value: str) -> str:
-    """`value` with control characters and line breaks escaped: a log record stays one line."""
-    return _LINE_BREAKING.sub(lambda match: f"\\x{ord(match.group()):02x}", value)
+    """`value` with backslashes, control characters and line breaks escaped, on one line."""
+    return _LINE_BREAKING.sub(_escaped, value)
+
+
+def _escaped(match: re.Match[str]) -> str:
+    char = match.group()
+    return "\\\\" if char == "\\" else f"\\x{ord(char):02x}"
 
 
 def _log(result: FilterResult) -> None:
