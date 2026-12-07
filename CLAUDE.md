@@ -238,8 +238,8 @@ repository hygiene) fails unless it carries `lane:shared`, whatever other lane o
   (`make migration name=...`). Read the generated file: autogenerate misses renames and
   server-default changes. `tests/test_migrations.py` fails if models and migrations differ.
 - Constraint names come from the naming convention in `db/models.py`; statuses are strings
-  with CHECK constraints, not enums. Each CHECK takes its values from the `StrEnum` of
-  `domain.py`.
+  with CHECK constraints, not PostgreSQL enum types. Each CHECK takes its values from the
+  `StrEnum` of `domain.py`.
 - `events.type` has a CHECK from `EventType`; every event payload is built by its model in
   `domain.py` (`EVENT_PAYLOADS`), so a new event type or field starts there.
 - `outbox` has a CHECK that a row cannot be `approved` or `sent` without `approved_at`.
