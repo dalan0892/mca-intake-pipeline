@@ -11,19 +11,28 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from factories import api_settings, bearer
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
+from mca_intake.config import get_settings
+from mca_intake.domain import Role
 
 
 @contextmanager
-def api_on_rollback(engine: Engine) -> Iterator[tuple[Session, TestClient]]:
-    """A session and an API client on one transaction that is rolled back afterwards."""
+def api_on_rollback(
+    engine: Engine, role: Role = Role.HUMAN
+) -> Iterator[tuple[Session, TestClient]]:
+    """A session and an API client on one transaction that is rolled back afterwards.
+
+    The client sends the key of `role`; a request may pass `headers=bearer(...)` for another.
+    """
     with engine.connect() as conn:
         trans = conn.begin()
         try:
             with Session(bind=conn, join_transaction_mode="create_savepoint") as session:
                 app = create_app()
                 app.dependency_overrides[get_session] = lambda: session
-                yield session, TestClient(app, raise_server_exceptions=False)
+                app.dependency_overrides[get_settings] = api_settings
+                yield session, TestClient(app, raise_server_exceptions=False, headers=bearer(role))
         finally:
             trans.rollback()

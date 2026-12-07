@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import factories
-from factories import seed_case
+from factories import bearer, seed_case
 from mca_intake import domain
 from mca_intake.db.models import Event
 
@@ -77,8 +77,11 @@ def add_case(session: Session, *, status: str = "in_progress") -> str:
     return str(seed_case(session, status=status, company_name="Marbleton Deli Corp"))
 
 
-def decide(client: TestClient, item_id: str, **body: Any) -> Response:
-    response: Response = client.post(f"/inbound/{item_id}/decision", json=body)
+def decide(client: TestClient, item_id: str, *, as_role: str, **body: Any) -> Response:
+    """A decision sent with the key of `as_role`, its author."""
+    response: Response = client.post(
+        f"/inbound/{item_id}/decision", json=body, headers=bearer(Role(as_role))
+    )
     return response
 
 
@@ -86,7 +89,7 @@ def flag_decision(case_id: str | None, **extra: Any) -> dict[str, Any]:
     """A flag decision by the agent; without `case_id` the flag has no case."""
     body: dict[str, Any] = {
         "kind": "flag",
-        "decided_by": "agent",
+        "as_role": "agent",
         "flag_kind": "company_mismatch",
         "classification": "reply",
     }
@@ -96,17 +99,17 @@ def flag_decision(case_id: str | None, **extra: Any) -> dict[str, Any]:
     return body
 
 
-def raise_flag(client: TestClient, **fields: Any) -> Response:
+def raise_flag(client: TestClient, *, as_role: str = "agent", **fields: Any) -> Response:
+    """`POST /flags` with the key of `as_role`, the author of the flag."""
     body: dict[str, Any] = {
         "case_id": None,
         "inbound_item_id": None,
         "kind": "company_mismatch",
         "severity": "soft",
-        "created_by": "filter",
         "reason": "first",
     }
     body.update(fields)
-    response: Response = client.post("/flags", json=body)
+    response: Response = client.post("/flags", json=body, headers=bearer(Role(as_role)))
     return response
 
 
@@ -286,14 +289,14 @@ def scenario(client: TestClient, session: Session) -> Iterator[list[Event]]:
     link_case = add_case(session)
 
     created = factories.post_email(client)
-    response = decide(client, created, kind="new_case", decided_by="human", company="A")
+    response = decide(client, created, kind="new_case", as_role="human", company="A")
     assert response.status_code == 201, response.text
     created_agent = factories.post_email(client)
     response = decide(
         client,
         created_agent,
         kind="new_case",
-        decided_by="agent",
+        as_role="agent",
         company="B",
         confidence=0.9,
         reason="new company",
@@ -301,10 +304,10 @@ def scenario(client: TestClient, session: Session) -> Iterator[list[Event]]:
     )
     assert response.status_code == 201, response.text
     linked = factories.post_email(client)
-    response = decide(client, linked, kind="link", decided_by="human", case_id=link_case)
+    response = decide(client, linked, kind="link", as_role="human", case_id=link_case)
     assert response.status_code == 201, response.text
     noise = factories.post_email(client)
-    response = decide(client, noise, kind="noise", decided_by="filter", reason="auto-reply")
+    response = decide(client, noise, kind="noise", as_role="filter", reason="auto-reply")
     assert response.status_code == 201, response.text
     flagged = factories.post_email(client)
     response = decide(client, flagged, **flag_decision(link_case, confidence=0.5, reason="?"))
@@ -314,7 +317,7 @@ def scenario(client: TestClient, session: Session) -> Iterator[list[Event]]:
     assert response.status_code == 201, response.text
     response = raise_flag(client, case_id=link_case, kind="missing_statement")
     assert response.status_code == 201, response.text
-    response = raise_flag(client, inbound_item_id=noise, kind="other", created_by="human")
+    response = raise_flag(client, inbound_item_id=noise, kind="other", as_role="human")
     assert response.status_code == 201, response.text
 
     yield events_after(session, start)

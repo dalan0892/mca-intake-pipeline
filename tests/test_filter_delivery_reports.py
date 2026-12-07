@@ -8,15 +8,17 @@ Each report carries `Auto-Submitted: auto-replied`, so without rule N4 it would 
 """
 
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from factories import FIXTURES
+from factories import FIXTURES, bearer
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
+from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
@@ -90,8 +92,9 @@ def report(report_params: str, *parts: str, report_type: str = "multipart/report
 
 
 @pytest.fixture
-def api(client: TestClient) -> IntakeApiClient:
-    return IntakeApiClient(client)
+def api(client_as: Callable[[Role], TestClient]) -> IntakeApiClient:
+    """The filter's client of the API: it sends the filter's key."""
+    return IntakeApiClient(client_as(Role.FILTER))
 
 
 def run_one(api: IntakeApiClient, folder: Path, raw: bytes) -> FilterResult:
@@ -267,10 +270,10 @@ def test_n4_6_cases_1_2_and_8_keep_their_outcomes(
         f"/inbound/{first.inbound_item_id}/decision",
         json={
             "kind": "new_case",
-            "decided_by": "agent",
             "confidence": 0.95,
             "company": "Marbleton Deli Corp",
         },
+        headers=bearer(Role.AGENT),
     )
     assert decision.status_code in (200, 201), decision.text
     auto_reply = run_fixture("eight", "case_08/01_auto_reply.eml")

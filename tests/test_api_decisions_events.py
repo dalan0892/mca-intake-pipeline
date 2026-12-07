@@ -8,9 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 import factories
-from factories import new_message_id
+from factories import bearer, new_message_id
 from mca_intake.db.models import Event
-from mca_intake.domain import EVENT_PAYLOADS, EventType
+from mca_intake.domain import EVENT_PAYLOADS, EventType, Role
 
 
 def post_email(client: TestClient) -> str:
@@ -23,12 +23,8 @@ def post_email(client: TestClient) -> str:
 def flag_decision(client: TestClient, item_id: str) -> int:
     response = client.post(
         f"/inbound/{item_id}/decision",
-        json={
-            "kind": "flag",
-            "decided_by": "agent",
-            "flag_kind": "other_company",
-            "classification": "reply",
-        },
+        json={"kind": "flag", "flag_kind": "other_company", "classification": "reply"},
+        headers=bearer(Role.AGENT),
     )
     code: int = response.status_code
     return code
@@ -41,8 +37,8 @@ def raise_flag(client: TestClient, item_id: str, severity: str) -> None:
             "inbound_item_id": item_id,
             "kind": "other_company",
             "severity": severity,
-            "created_by": "human",
         },
+        headers=bearer(Role.HUMAN),
     )
     assert response.status_code == 201
 
@@ -75,15 +71,17 @@ def test_every_written_event_fits_its_payload_model(client: TestClient, session:
     first = post_email(client)
     created = client.post(
         f"/inbound/{first}/decision",
-        json={"kind": "new_case", "decided_by": "human", "company": "Deli Corp"},
+        json={"kind": "new_case", "company": "Deli Corp"},
+        headers=bearer(Role.HUMAN),
     ).json()
     reply = post_email(client)
     client.post(
         f"/inbound/{reply}/decision",
-        json={"kind": "link", "decided_by": "human", "case_id": created["case_id"]},
+        json={"kind": "link", "case_id": created["case_id"]},
+        headers=bearer(Role.HUMAN),
     )
     noise = post_email(client)
-    client.post(f"/inbound/{noise}/decision", json={"kind": "noise", "decided_by": "filter"})
+    client.post(f"/inbound/{noise}/decision", json={"kind": "noise"}, headers=bearer(Role.FILTER))
     flagged = post_email(client)
     raise_flag(client, flagged, "soft")
     flag_decision(client, flagged)

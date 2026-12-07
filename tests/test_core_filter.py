@@ -2,13 +2,15 @@
 
 Each test name starts with the rule id it checks (F1-F5, N1-N6, Z1-Z3, A1, P1-P2).
 `noise_reason` tests are pure; `run_filter` tests run against the real API on the test
-database through `IntakeApiClient(TestClient(app))`, with every HTTP request recorded.
+database through `IntakeApiClient(TestClient(app))` with the filter's key, with every HTTP
+request recorded.
 """
 
 import json
 import logging
 import socket
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -19,12 +21,13 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from factories import FIXTURES, ListSource, seed_case
+from factories import FIXTURES, ListSource, bearer, seed_case
 from mca_intake.adapters import Attachment, InboundItem, Source
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
 from mca_intake.core.filter import FilterResult, noise_reason, run_filter
 from mca_intake.db.models import Case, InboundItemRecord, Outbox
+from mca_intake.domain import Role
 from mca_intake.errors import IntakeError
 
 SUBMISSION_ID = "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>"
@@ -91,16 +94,22 @@ def source(*items: InboundItem) -> Source:
 
 
 @pytest.fixture
-def requests(client: TestClient) -> list[httpx.Request]:
-    """Every request the filter sends through the test client, in order."""
+def filter_client(client_as: Callable[[Role], TestClient]) -> TestClient:
+    """The test client the filter calls the API through: it sends the filter's key."""
+    return client_as(Role.FILTER)
+
+
+@pytest.fixture
+def requests(filter_client: TestClient) -> list[httpx.Request]:
+    """Every request the filter sends through its test client, in order."""
     sent: list[httpx.Request] = []
-    client.event_hooks = {"request": [sent.append], "response": []}
+    filter_client.event_hooks = {"request": [sent.append], "response": []}
     return sent
 
 
 @pytest.fixture
-def api(client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
-    return IntakeApiClient(client)
+def api(filter_client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
+    return IntakeApiClient(filter_client)
 
 
 def body_of(request: httpx.Request) -> Any:
@@ -627,12 +636,14 @@ class TestRunFilter:
         assert decision_calls(requests, result.inbound_item_id) == [
             {
                 "kind": "noise",
-                "decided_by": "filter",
                 "confidence": None,
                 "case_id": None,
                 "reason": CASE_8_REASON,
             }
         ]
+        assert [
+            r.headers.get("Authorization") for r in requests if r.url.path.endswith("/decision")
+        ] == [bearer(Role.FILTER)["Authorization"]]
         saved = stored(client, result.inbound_item_id)
         assert saved["classification"] == "noise"
         assert saved["case_id"] is None
@@ -652,7 +663,7 @@ class TestRunFilter:
         [decision] = decision_calls(requests, result.inbound_item_id)
         assert decision["case_id"] == str(case_id)
         assert decision["kind"] == "noise"
-        assert decision["decided_by"] == "filter"
+        assert "decided_by" not in decision
         assert decision["confidence"] is None
         assert stored(client, result.inbound_item_id)["case_id"] == str(case_id)
         assert session.get(Case, case_id).status == "in_progress"  # type: ignore[union-attr]
@@ -847,7 +858,7 @@ class TestRunFilter:
 
     # P1
     def test_p1_no_network_and_no_other_http_client(
-        self, api: IntakeApiClient, client: TestClient, monkeypatch: pytest.MonkeyPatch
+        self, api: IntakeApiClient, filter_client: TestClient, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         def no_connect(*args: object, **kwargs: object) -> None:
             raise AssertionError("the filter opened a network connection")
@@ -857,7 +868,7 @@ class TestRunFilter:
         def only_our_client(
             self: httpx.Client, request: httpx.Request, **kw: Any
         ) -> httpx.Response:
-            if self is not client:
+            if self is not filter_client:
                 raise AssertionError(f"request through another client: {request.url}")
             return original_send(self, request, **kw)
 

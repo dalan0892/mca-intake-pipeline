@@ -11,18 +11,18 @@ from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
 import factories
-from factories import attachment, new_message_id
+from factories import attachment, bearer, new_message_id
 from mca_intake.api.decisions import (
     DecisionIn,
     FlagIn,
     FlagOut,
     StoredDecision,
-    create_flag,
     is_same_decision,
-    record_decision,
 )
 from mca_intake.api.inbound import InboundIn, store_inbound
 from mca_intake.db.models import Case, CaseFlag, CaseThread, Document, Event, InboundItemRecord
+from mca_intake.domain import Role
+from mca_intake.services.decisions import create_flag, record_decision
 
 SHA_A = "a" * 64
 SHA_B = "b" * 64
@@ -41,8 +41,10 @@ def post_email(client: TestClient, **overrides: Any) -> str:
     return factories.post_email(client, **body)
 
 
-def decide(client: TestClient, item_id: str, **body: Any) -> tuple[int, dict[str, Any]]:
-    response = client.post(f"/inbound/{item_id}/decision", json=body)
+def decide(
+    client: TestClient, item_id: str, *, role: Role, **body: Any
+) -> tuple[int, dict[str, Any]]:
+    response = client.post(f"/inbound/{item_id}/decision", json=body, headers=bearer(role))
     result: dict[str, Any] = response.json()
     return response.status_code, result
 
@@ -54,7 +56,7 @@ def count(session: Session, model: type[Any]) -> int:
 def new_case(client: TestClient, session: Session) -> str:
     item_id = post_email(client)
     code, body = decide(
-        client, item_id, kind="new_case", decided_by="agent", confidence=0.95, company="Deli Corp"
+        client, item_id, kind="new_case", role=Role.AGENT, confidence=0.95, company="Deli Corp"
     )
     assert code == 201
     case_id: str = body["case_id"]
@@ -89,7 +91,7 @@ class TestDecisions:
         reply = post_email(client, thread_key="<other@x>")
 
         code, body = decide(
-            client, reply, kind="link", decided_by="agent", confidence=0.9, case_id=case_id
+            client, reply, kind="link", role=Role.AGENT, confidence=0.9, case_id=case_id
         )
 
         assert (code, body["classification"], body["case_id"]) == (201, "reply", case_id)
@@ -103,11 +105,11 @@ class TestDecisions:
     ) -> None:
         case_id = new_case(client, session)
         reply = post_email(client)
-        first = decide(client, reply, kind="link", decided_by="human", case_id=case_id)
+        first = decide(client, reply, kind="link", role=Role.HUMAN, case_id=case_id)
         events = count(session, Event)
 
-        again = decide(client, reply, kind="link", decided_by="human", case_id=case_id)
-        other = decide(client, reply, kind="noise", decided_by="filter")
+        again = decide(client, reply, kind="link", role=Role.HUMAN, case_id=case_id)
+        other = decide(client, reply, kind="noise", role=Role.FILTER)
 
         assert first[0] == 201
         assert again == (200, {**first[1], "duplicate": True})
@@ -122,7 +124,7 @@ class TestDecisions:
         session.flush()
 
         code, body = decide(
-            client, post_email(client), kind="link", decided_by="human", case_id=case_id
+            client, post_email(client), kind="link", role=Role.HUMAN, case_id=case_id
         )
 
         assert (code, body) == (409, {"detail": "case is closed"})
@@ -137,7 +139,7 @@ class TestDecisions:
             client,
             item_id,
             kind="flag",
-            decided_by="agent",
+            role=Role.AGENT,
             case_id=case_id,
             flag_kind="company_mismatch",
             classification="new_application",
@@ -155,7 +157,7 @@ class TestDecisions:
             client,
             item_id,
             kind="flag",
-            decided_by="agent",
+            role=Role.AGENT,
             case_id=case_id,
             flag_kind="company_mismatch",
             classification="new_application",
@@ -169,7 +171,7 @@ class TestDecisions:
         documents = count(session, Document)
 
         code, body = decide(
-            client, post_email(client), kind="noise", decided_by="filter", case_id=case_id
+            client, post_email(client), kind="noise", role=Role.FILTER, case_id=case_id
         )
 
         assert (code, body["case_id"], body["classification"]) == (201, case_id, "noise")
@@ -177,32 +179,33 @@ class TestDecisions:
 
     def test_unknown_email_and_case_are_404(self, client: TestClient) -> None:
         missing = str(uuid.uuid4())
-        assert decide(client, missing, kind="noise", decided_by="filter") == (
+        assert decide(client, missing, kind="noise", role=Role.FILTER) == (
             404,
             {"detail": "inbound item not found"},
         )
         assert decide(
-            client, post_email(client), kind="link", decided_by="human", case_id=missing
+            client, post_email(client), kind="link", role=Role.HUMAN, case_id=missing
         ) == (404, {"detail": "case not found"})
 
     @pytest.mark.parametrize(
-        "body",
+        ("role", "body"),
         [
-            pytest.param({"kind": "link", "decided_by": "human"}, id="link-without-case"),
-            pytest.param({"kind": "new_case", "decided_by": "human"}, id="new-case-no-company"),
+            pytest.param(Role.HUMAN, {"kind": "link"}, id="link-without-case"),
+            pytest.param(Role.HUMAN, {"kind": "new_case"}, id="new-case-no-company"),
             pytest.param(
-                {"kind": "new_case", "decided_by": "agent", "company": "X", "confidence": 0.7},
+                Role.AGENT,
+                {"kind": "new_case", "company": "X", "confidence": 0.7},
                 id="agent-below-threshold",
             ),
-            pytest.param({"kind": "flag", "decided_by": "agent"}, id="flag-without-kind"),
-            pytest.param(
-                {"kind": "noise", "decided_by": "filter", "flag_kind": "x"}, id="foreign-field"
-            ),
-            pytest.param({"kind": "noise", "decided_by": "filter", "x": 1}, id="unknown-field"),
+            pytest.param(Role.AGENT, {"kind": "flag"}, id="flag-without-kind"),
+            pytest.param(Role.FILTER, {"kind": "noise", "flag_kind": "x"}, id="foreign-field"),
+            pytest.param(Role.FILTER, {"kind": "noise", "x": 1}, id="unknown-field"),
         ],
     )
-    def test_invalid_decision_is_422(self, client: TestClient, body: dict[str, Any]) -> None:
-        assert decide(client, post_email(client), **body)[0] == 422
+    def test_invalid_decision_is_422(
+        self, client: TestClient, role: Role, body: dict[str, Any]
+    ) -> None:
+        assert decide(client, post_email(client), role=role, **body)[0] == 422
 
 
 @pytest.mark.db
@@ -214,7 +217,7 @@ class TestFlags:
         other_case = new_case(client, session)
         item_id = post_email(client)
         soft = {"case_id": case_id, "inbound_item_id": item_id, "kind": "company_mismatch"}
-        standalone = {**soft, "severity": "soft", "created_by": "human"}
+        standalone = {**soft, "severity": "soft"}
         assert client.post("/flags", json=standalone).json()["severity"] == "soft"
         assert (
             client.post("/flags", json={**standalone, "severity": "hard"}).json()["severity"]
@@ -222,7 +225,7 @@ class TestFlags:
         )
         decision = {
             "kind": "flag",
-            "decided_by": "agent",
+            "role": Role.AGENT,
             "case_id": case_id,
             "flag_kind": "company_mismatch",
             "classification": "reply",
@@ -231,7 +234,7 @@ class TestFlags:
         code, body = decide(client, item_id, **decision)
         client.post(
             "/flags",
-            json={**soft, "case_id": other_case, "severity": "hard", "created_by": "human"},
+            json={**soft, "case_id": other_case, "severity": "hard"},
         )
 
         flag = session.get(CaseFlag, uuid.UUID(body["flag_id"]))
@@ -246,10 +249,10 @@ class TestFlags:
     ) -> None:
         item_id = post_email(client)
         standalone = {"inbound_item_id": item_id, "kind": "x", "severity": "soft"}
-        client.post("/flags", json={**standalone, "created_by": "human"})
+        client.post("/flags", json=standalone)
         decision = {
             "kind": "flag",
-            "decided_by": "agent",
+            "role": Role.AGENT,
             "confidence": 0.6,
             "reason": "unsure",
             "flag_kind": "x",
@@ -267,7 +270,7 @@ class TestFlags:
 
     def test_same_open_flag_is_not_doubled(self, client: TestClient, session: Session) -> None:
         case_id = new_case(client, session)
-        flag = {"case_id": case_id, "kind": "x", "severity": "soft", "created_by": "human"}
+        flag = {"case_id": case_id, "kind": "x", "severity": "soft"}
 
         first = client.post("/flags", json=flag)
         second = client.post("/flags", json={**flag, "severity": "hard", "reason": "again"})
@@ -280,7 +283,7 @@ class TestFlags:
         ]
 
     def test_flag_needs_a_subject_and_known_ids(self, client: TestClient) -> None:
-        base = {"kind": "x", "severity": "soft", "created_by": "human"}
+        base = {"kind": "x", "severity": "soft"}
         assert client.post("/flags", json=base).status_code == 422
         missing = client.post("/flags", json={**base, "inbound_item_id": str(uuid.uuid4())})
         assert (missing.status_code, missing.json()) == (
@@ -293,12 +296,11 @@ def test_repeat_needs_same_kind_and_case_except_for_new_case() -> None:
     case_id = uuid.uuid4()
     flag = DecisionIn(
         kind="flag",
-        decided_by="agent",
         case_id=case_id,
         flag_kind="company_mismatch",
         classification="reply",
     )
-    new_case = DecisionIn(kind="new_case", decided_by="human", company="X")
+    new_case = DecisionIn(kind="new_case", company="X")
 
     assert is_same_decision(flag, StoredDecision("flag", case_id))
     assert not is_same_decision(flag, StoredDecision("flag", uuid.uuid4()))
@@ -347,9 +349,7 @@ def test_standalone_flag_waits_for_concurrent_flag_decision_without_deadlock(
             ),
         ).id
         setup.commit()
-    flag_in = FlagIn(
-        inbound_item_id=item_id, kind="company_mismatch", severity="soft", created_by="human"
-    )
+    flag_in = FlagIn(inbound_item_id=item_id, kind="company_mismatch", severity="soft")
     results: list[FlagOut] = []
     waiter_pids: list[int] = []
     try:
@@ -359,7 +359,7 @@ def test_standalone_flag_waits_for_concurrent_flag_decision_without_deadlock(
             def standalone() -> None:
                 with Session(migrated_engine) as other:
                     waiter_pids.append(_backend_pid(other))
-                    results.append(create_flag(other, flag_in))
+                    results.append(create_flag(other, flag_in, actor=Role.HUMAN))
                     other.commit()
 
             thread = threading.Thread(target=standalone)
@@ -370,10 +370,10 @@ def test_standalone_flag_waits_for_concurrent_flag_decision_without_deadlock(
                 item_id,
                 DecisionIn(
                     kind="flag",
-                    decided_by="agent",
                     flag_kind="company_mismatch",
                     classification="new_application",
                 ),
+                actor=Role.AGENT,
             )
             deciding.commit()
             thread.join(timeout=10)

@@ -6,21 +6,24 @@ which turns that into a failure.
 """
 
 import os
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from factories import api_settings, bearer
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
-from mca_intake.config import DEFAULT_DATABASE_URL
+from mca_intake.config import DEFAULT_DATABASE_URL, get_settings
+from mca_intake.domain import Role
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_TEST_DATABASE_URL = DEFAULT_DATABASE_URL.rsplit("/", 1)[0] + "/mca_intake_test"
@@ -111,9 +114,29 @@ def session(db_conn: Connection) -> Iterator[Session]:
 
 
 @pytest.fixture
-def client(session: Session) -> Iterator[TestClient]:
-    """An API client whose requests use the test's session."""
+def api_app(session: Session) -> Iterator[FastAPI]:
+    """The API on the test's session, with the known role keys of `factories.API_KEYS`."""
     app = create_app()
     app.dependency_overrides[get_session] = lambda: session
-    yield TestClient(app)
+    app.dependency_overrides[get_settings] = api_settings
+    yield app
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def client_as(api_app: FastAPI) -> Callable[[Role], TestClient]:
+    """Builds an API client that sends the key of the given role with every request."""
+
+    def build(role: Role) -> TestClient:
+        return TestClient(api_app, headers=bearer(role))
+
+    return build
+
+
+@pytest.fixture
+def client(client_as: Callable[[Role], TestClient]) -> TestClient:
+    """An API client with the human key, whose requests use the test's session.
+
+    A request made on behalf of another role passes `headers=bearer(role)`.
+    """
+    return client_as(Role.HUMAN)

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import factories
-from factories import attachment, seed_case, seed_document, seed_flag
+from factories import attachment, bearer, seed_case, seed_document, seed_flag
 from mca_intake.db.models import (
     Case,
     CaseFlag,
@@ -26,6 +26,7 @@ from mca_intake.db.models import (
     InboundItemRecord,
     Outbox,
 )
+from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
@@ -82,8 +83,9 @@ def post_email(client: TestClient, **overrides: Any) -> str:
     return factories.post_email(client, **body)
 
 
-def decide(client: TestClient, item_id: str, **body: Any) -> dict[str, Any]:
-    response = client.post(f"/inbound/{item_id}/decision", json=body)
+def decide(client: TestClient, item_id: str, *, as_role: Role, **body: Any) -> dict[str, Any]:
+    """A decision sent with the key of `as_role`, its author."""
+    response = client.post(f"/inbound/{item_id}/decision", json=body, headers=bearer(as_role))
     assert response.status_code == 201, response.text
     result: dict[str, Any] = response.json()
     return result
@@ -93,14 +95,14 @@ def open_case(client: TestClient, **email: Any) -> tuple[str, str]:
     """A case made by a `new_case` decision; returns the case id and the email id."""
     item_id = post_email(client, **email)
     result = decide(
-        client, item_id, kind="new_case", decided_by="human", company="Marbleton Deli Corp"
+        client, item_id, kind="new_case", as_role=Role.HUMAN, company="Marbleton Deli Corp"
     )
     return result["case_id"], item_id
 
 
 def link(client: TestClient, case_id: str, **email: Any) -> str:
     item_id = post_email(client, **email)
-    decide(client, item_id, kind="link", decided_by="human", case_id=case_id)
+    decide(client, item_id, kind="link", as_role=Role.HUMAN, case_id=case_id)
     return item_id
 
 
@@ -371,7 +373,7 @@ class TestEmails:
             client,
             flagged,
             kind="flag",
-            decided_by="agent",
+            as_role=Role.AGENT,
             case_id=case_id,
             flag_kind="company_mismatch",
             classification="reply",
@@ -383,9 +385,9 @@ class TestEmails:
     ) -> None:
         case_id, first = open_case(client, received_at="2026-12-01T14:05:00Z")
         loose = post_email(client, received_at="2026-12-02T09:00:00Z")
-        decide(client, loose, kind="noise", decided_by="filter")
+        decide(client, loose, kind="noise", as_role=Role.FILTER)
         attached = post_email(client, received_at="2026-12-03T09:00:00Z")
-        decide(client, attached, kind="noise", decided_by="filter", case_id=case_id)
+        decide(client, attached, kind="noise", as_role=Role.FILTER, case_id=case_id)
         emails = get_case(client, case_id)["emails"]
         assert [(e["id"], e["classification"]) for e in emails] == [
             (first, "new_application"),
@@ -501,9 +503,9 @@ class TestFlags:
                 "inbound_item_id": item_id,
                 "kind": "missing_statement",
                 "severity": "soft",
-                "created_by": "agent",
                 "reason": "November statement missing",
             },
+            headers=bearer(Role.AGENT),
         )
         assert response.status_code == 201, response.text
         created = response.json()
@@ -526,7 +528,7 @@ class TestFlags:
             client,
             other,
             kind="flag",
-            decided_by="agent",
+            as_role=Role.AGENT,
             case_id=case_id,
             flag_kind="company_mismatch",
             classification="reply",
@@ -560,8 +562,8 @@ class TestFlags:
                 "inbound_item_id": item_id,
                 "kind": "suspicious_instructions",
                 "severity": "hard",
-                "created_by": "filter",
             },
+            headers=bearer(Role.AGENT),
         )
         assert response.status_code == 201, response.text
         assert get_case(client, case_id)["flags"] == []
