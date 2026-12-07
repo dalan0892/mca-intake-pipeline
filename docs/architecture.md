@@ -104,7 +104,9 @@ from HTTP:
 Every route but `GET /health` needs a key: `Authorization: Bearer <key>`. Each role has one
 static key in `.env`: `API_KEY_FILTER`, `API_KEY_AGENT`, `API_KEY_HUMAN` (`make keys` prints a
 new set; a key has at least 32 characters, the three differ, an empty one means the role
-cannot call the API). A key is rotated by changing `.env` and restarting the API.
+cannot call the API). A key is rotated by changing `.env` and recreating the API container (`make up`, which
+recreates a container whose environment changed; a plain restart keeps the old keys), then
+checking that the new key is accepted and the old one gets 401.
 
 - `api/auth.py` compares the token with every configured key with `hmac.compare_digest`; a
   header longer than 1000 characters is refused without comparing.
@@ -121,8 +123,11 @@ cannot call the API). A key is rotated by changing `.env` and restarting the API
   (`an agent's <kind> needs confidence >= 0.8`) and nothing is written; a human's key has
   no threshold.
 - An agent's `noise` is recorded as a `flag` decision for a human: a hard flag of kind
-  `agent_noise` on the email, which stays out of any case, and a `flag_raised` event. Noise
-  from the filter or a human is recorded as noise.
+  `agent_noise` on the email, which stays out of any case, and a `flag_raised` event. When
+  the request names a case, the flag carries that case too, so it blocks the case's outgoing
+  work; the API has no route to clear a flag yet. Noise from the filter or a human is recorded as noise. A flag
+  decision or `POST /flags` with kind `agent_noise` from a caller is refused (422): the kind is
+  kept for an agent's noise.
 
 | Route | filter | agent | human |
 |---|---|---|---|

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from factories import seed_case, seed_email
 from mca_intake.db.models import CaseFlag, Event, InboundItemRecord
 from mca_intake.domain import DecisionKind, EventType, Role
-from mca_intake.errors import NotFoundError, ValidationFailed
+from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
 from mca_intake.services.decisions import (
     DecisionIn,
     FlagIn,
@@ -104,3 +104,46 @@ def test_a_link_without_a_case_is_not_found(session: Session) -> None:
     )
     with pytest.raises(NotFoundError, match="case not found"):
         record_decision(session, item_id, decision, actor=Role.HUMAN)
+
+
+@pytest.mark.db
+def test_an_agents_noise_is_no_repeat_of_another_flag(session: Session) -> None:
+    item_id = seed_email(session)
+    flag = DecisionIn(
+        kind="flag", flag_kind="company_mismatch", classification="reply", reason="names differ"
+    )
+    record_decision(session, item_id, flag, actor=Role.HUMAN)
+    with pytest.raises(ConflictError):
+        record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+
+
+@pytest.mark.db
+def test_another_flag_is_no_repeat_of_an_agents_noise(session: Session) -> None:
+    item_id = seed_email(session)
+    record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+    flag = DecisionIn(
+        kind="flag", flag_kind="company_mismatch", classification="reply", reason="names differ"
+    )
+    with pytest.raises(ConflictError):
+        record_decision(session, item_id, flag, actor=Role.HUMAN)
+
+
+@pytest.mark.db
+def test_an_agents_noise_again_is_a_repeat(session: Session) -> None:
+    item_id = seed_email(session)
+    first = record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+    again = record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
+    assert (again.duplicate, again.flag_id) == (True, first.flag_id)
+
+
+def test_a_flag_decision_cannot_take_the_agent_noise_kind() -> None:
+    with pytest.raises(ValueError, match="kept for an agent's noise"):
+        DecisionIn(kind="flag", flag_kind="agent_noise", classification="reply", reason="r")
+
+
+@pytest.mark.db
+def test_a_flag_cannot_take_the_agent_noise_kind(session: Session) -> None:
+    item_id = seed_email(session)
+    flag = FlagIn(inbound_item_id=item_id, kind="agent_noise", severity="hard", reason="r")
+    with pytest.raises(ValidationFailed, match="kept for an agent's noise"):
+        create_flag(session, flag, actor=Role.HUMAN)

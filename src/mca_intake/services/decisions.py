@@ -49,6 +49,9 @@ from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
 from mca_intake.services.cases import CASE_NOT_FOUND, ITEM_NOT_FOUND, is_open
 from mca_intake.services.events import record_event
 
+AGENT_NOISE_FLAG = "agent_noise"
+"""The flag kind of an agent's noise; no other flag decision may use it."""
+
 # A flag decision says what the email is; noise is a decision of its own.
 DECISION_CLASSES = (Classification.NEW_APPLICATION, Classification.REPLY)
 
@@ -113,6 +116,8 @@ def decision_input_problems(decision: DecisionIn) -> list[str]:
         decision.flag_kind is None or decision.classification is None
     ):
         problems.append("flag needs flag_kind and classification")
+    if decision.flag_kind == AGENT_NOISE_FLAG:
+        problems.append(f"flag_kind {AGENT_NOISE_FLAG} is kept for an agent's noise")
     if decision.kind != DecisionKind.NEW_CASE and decision.previous_case_id is not None:
         problems.append("previous_case_id is only for new_case")
     if decision.kind != DecisionKind.FLAG and (
@@ -133,9 +138,6 @@ def confidence_problem(kind: DecisionKind, confidence: float | None, actor: Role
     return None
 
 
-AGENT_NOISE_FLAG = "agent_noise"
-
-
 def as_recorded(decision: DecisionIn, actor: Role) -> DecisionIn:
     """The decision as it is recorded: an agent's noise becomes a flag for a human."""
     if actor != Role.AGENT or decision.kind != DecisionKind.NOISE:
@@ -147,6 +149,15 @@ def as_recorded(decision: DecisionIn, actor: Role) -> DecisionIn:
             "classification": Classification.NOISE,
         }
     )
+
+
+def _same_flag_purpose(session: Session, item: InboundItemRecord, decision: DecisionIn) -> bool:
+    """For a flag, whether the request and the stored flag are both, or both not, agent noise."""
+    if decision.kind != DecisionKind.FLAG or item.decision_flag_id is None:
+        return True
+    stored = session.get(CaseFlag, item.decision_flag_id)
+    stored_is_noise = stored is not None and stored.kind == AGENT_NOISE_FLAG
+    return stored_is_noise == (decision.flag_kind == AGENT_NOISE_FLAG)
 
 
 class DecisionOut(BaseModel):
@@ -392,7 +403,9 @@ def record_decision(
     case = _require_case(session, decision.case_id)
     _require_case(session, decision.previous_case_id)
     if item.decision is not None:
-        if is_same_decision(decision, StoredDecision(item.decision, item.decision_case_id)):
+        if is_same_decision(
+            decision, StoredDecision(item.decision, item.decision_case_id)
+        ) and _same_flag_purpose(session, item, decision):
             return _repeat(item, decision)
         raise ConflictError("inbound item already has another decision")
     flag_id = None
@@ -429,8 +442,11 @@ def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
     `actor` is the author of the flag and of its event.
 
     Raises:
+        ValidationFailed: the flag takes the kind kept for an agent's noise.
         NotFoundError: the case or the email it names does not exist.
     """
+    if flag_in.kind == AGENT_NOISE_FLAG:
+        raise ValidationFailed(f"flag kind {AGENT_NOISE_FLAG} is kept for an agent's noise")
     # Lock in the decision path's order (email, then case) before the insert, so a
     # concurrent flag decision on the same email cannot deadlock with this call.
     # KEY SHARE is the lock the foreign-key check would take anyway.
