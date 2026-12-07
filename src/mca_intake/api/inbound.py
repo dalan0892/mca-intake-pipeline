@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session, load_only
 
 from mca_intake.api.deps import get_session
 from mca_intake.db.models import HEADER_LENGTH, Event, InboundAttachment, InboundItemRecord
+from mca_intake.domain import EventType, InboundReceivedPayload
 from mca_intake.errors import ExternalIdConflictError
 
 MESSAGE_ID_PATTERN = r"^<[^<>\s]+>$"
@@ -172,8 +173,10 @@ def store_inbound(session: Session, email: InboundIn) -> StoreResult:
     session.add(
         Event(
             case_id=None,
-            type="inbound_received",
-            payload={"inbound_item_id": str(item_id), "source": email.source},
+            type=EventType.INBOUND_RECEIVED.value,
+            payload=InboundReceivedPayload(inbound_item_id=item_id, source=email.source).model_dump(
+                mode="json"
+            ),
         )
     )
     session.flush()

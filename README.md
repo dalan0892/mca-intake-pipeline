@@ -61,6 +61,7 @@ skipped locally; CI sets `REQUIRE_DB=1`, so there they fail instead.
 ```
 src/mca_intake/
   config.py       settings from the environment and .env
+  domain.py       types dictionary: statuses, decisions, roles, event types and payloads
   core/           intake logic: code filter, agent tools
   adapters/       Source interface, InboundItem, FolderSource; source and service adapters
   db/             SQLAlchemy models and sessions

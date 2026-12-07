@@ -80,7 +80,7 @@ as one PR.
 
 Shared files (docs, `packs/`, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`,
 `scripts/`, `semgrep-rules/`, `.gitleaks.toml`, `.pre-commit-config.yaml`, Docker files,
-`.env.example`, the package's `config.py` and `errors.py`) change only through the
+`.env.example`, the package's `config.py`, `errors.py` and `domain.py`) change only through the
 coordinator, under the `shared` lane.
 
 The exact map of lanes to paths is `.github/lanes.toml`. Every PR carries a `lane:<name>`
@@ -124,6 +124,12 @@ ruff enforces the mechanical rules (see `pyproject.toml`); the conventions it ca
 (typed data instead of dicts, `Decimal` for money, dependencies as parameters, own
 exceptions, structured logging, one test per behaviour) are listed under
 "Python conventions" in [CLAUDE.md](CLAUDE.md).
+
+`src/mca_intake/domain.py` is the types dictionary: the `StrEnum`s of statuses, decisions,
+roles, flag severities, classifications and event types, and the event payload schema
+(`EVENT_PAYLOADS`). The database CHECKs take their values from these enums, `events.type`
+included, and every event payload is built by its model there. It imports nothing from
+`api`, `db`, `core` or `adapters`.
 
 ## Development commands
 

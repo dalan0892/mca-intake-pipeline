@@ -25,6 +25,7 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | Component | Where | Status |
 |---|---|---|
 | Settings | `src/mca_intake/config.py` | built |
+| Types dictionary and event payload schema | `src/mca_intake/domain.py` | built |
 | Schema and migrations | `src/mca_intake/db/`, `migrations/` | built |
 | `Source` interface, `FolderSource` | `src/mca_intake/adapters/` | built |
 | Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py` | built |
@@ -157,7 +158,10 @@ PostgreSQL 16, SQLAlchemy 2, psycopg 3, Alembic.
 | `events` | every decision and state change, the audit log |
 | `outbox` | outgoing work: drafts, approvals, sends; `message_id_header` of our sent emails |
 
-Statuses are strings with CHECK constraints. Every schema change is a model change plus an
+Statuses are strings with CHECK constraints whose values come from the `StrEnum`s of
+`src/mca_intake/domain.py`. `events.type` is one of `inbound_received`, `case_created`,
+`case_linked`, `noise_received` and `flag_raised` (`EventType`), and each type's payload is
+the model `EVENT_PAYLOADS` names for it. Every schema change is a model change plus an
 Alembic migration; a test fails if the two differ.
 
 ## Exam

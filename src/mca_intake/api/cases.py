@@ -17,7 +17,6 @@ from sqlalchemy.orm import Session, load_only
 
 from mca_intake.api.deps import get_session
 from mca_intake.db.models import (
-    CLOSED_CASE_STATUSES,
     Case,
     CaseFlag,
     CaseThread,
@@ -25,6 +24,7 @@ from mca_intake.db.models import (
     InboundItemRecord,
     Outbox,
 )
+from mca_intake.domain import CLOSED_CASE_STATUSES, FlagSeverity
 
 COMPANY_SEARCH_LIMIT = 50
 
@@ -215,7 +215,7 @@ class CaseDetail(BaseModel):
 
 def order_flags(flags: list[CaseFlagOut]) -> list[CaseFlagOut]:
     """Hard flags before soft ones, each oldest first."""
-    return sorted(flags, key=lambda f: (f.severity != "hard", f.created_at, f.id))
+    return sorted(flags, key=lambda f: (f.severity != FlagSeverity.HARD, f.created_at, f.id))
 
 
 def load_case_detail(session: Session, case: Case) -> CaseDetail:

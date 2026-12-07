@@ -25,6 +25,15 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
+from mca_intake.domain import (
+    CaseStatus,
+    DecisionKind,
+    EventType,
+    FlagSeverity,
+    OutboxStatus,
+    Role,
+)
+
 # Deterministic constraint names, so Alembic can find and drop them later.
 NAMING_CONVENTION = {
     "ix": "ix_%(column_0_label)s",
@@ -34,18 +43,16 @@ NAMING_CONVENTION = {
     "pk": "pk_%(table_name)s",
 }
 
-CASE_STATUSES = ("new", "in_progress", "complete", "awaiting_client", "needs_review", "closed")
-# Nothing more is added to a case in these statuses; a reply to one starts a new case.
-CLOSED_CASE_STATUSES = ("complete", "closed")
 # Message-IDs and ids derived from them (thread keys, external ids) can be as long as an email
 # header line allows.
 HEADER_LENGTH = 998
 
-
-FLAG_SEVERITIES = ("soft", "hard")
-FLAG_AUTHORS = ("filter", "agent", "human")
-DECISION_KINDS = ("link", "new_case", "noise", "flag")
-OUTBOX_STATUSES = ("draft", "approved", "sent", "failed", "cancelled")
+CASE_STATUSES = tuple(member.value for member in CaseStatus)
+FLAG_SEVERITIES = tuple(member.value for member in FlagSeverity)
+FLAG_AUTHORS = tuple(member.value for member in Role)
+DECISION_KINDS = tuple(member.value for member in DecisionKind)
+OUTBOX_STATUSES = tuple(member.value for member in OutboxStatus)
+EVENT_TYPES = tuple(member.value for member in EventType)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -76,7 +83,7 @@ class Case(TimestampMixin, Base):
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     pack: Mapped[str] = mapped_column(String(50), server_default="mca")
-    status: Mapped[str] = mapped_column(String(30), server_default="new", index=True)
+    status: Mapped[str] = mapped_column(String(30), server_default=CaseStatus.NEW.value, index=True)
     source: Mapped[str] = mapped_column(String(50))
     thread_key: Mapped[str | None] = mapped_column(String(HEADER_LENGTH), index=True)
     sender: Mapped[str | None] = mapped_column(String(320))
@@ -240,6 +247,7 @@ class Event(Base):
     """Append-only audit log of what happened to a case."""
 
     __tablename__ = "events"
+    __table_args__ = (CheckConstraint(_in("type", EVENT_TYPES), name="type"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     case_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -270,7 +278,7 @@ class Outbox(TimestampMixin, Base):
     recipient: Mapped[str | None] = mapped_column(String(320))
     subject: Mapped[str] = mapped_column(String(255), server_default="")
     body: Mapped[str] = mapped_column(Text, server_default="")
-    status: Mapped[str] = mapped_column(String(20), server_default="draft")
+    status: Mapped[str] = mapped_column(String(20), server_default=OutboxStatus.DRAFT.value)
     approved_by: Mapped[str | None] = mapped_column(String(320))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -8,6 +8,7 @@ import httpx
 from pydantic import TypeAdapter, ValidationError
 
 from mca_intake.adapters.base import InboundItem
+from mca_intake.domain import DecisionKind, Role
 from mca_intake.errors import IntakeError
 
 
@@ -95,8 +96,8 @@ class IntakeApiClient:
             "POST",
             f"/inbound/{item_id}/decision",
             json={
-                "kind": "noise",
-                "decided_by": "filter",
+                "kind": DecisionKind.NOISE.value,
+                "decided_by": Role.FILTER.value,
                 "confidence": None,
                 "case_id": str(case_id) if case_id else None,
                 "reason": reason,
