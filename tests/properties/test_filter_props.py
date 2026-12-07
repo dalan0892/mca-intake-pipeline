@@ -256,11 +256,7 @@ def test_rerun_of_the_filter_creates_nothing_and_changes_no_decision(
         assert again.outcome == expected
 
 
-FIX_C1 = "known bug (review-1 C1): a copy decides noise for the stored email; fix in P.5b"
-
-
 @pytest.mark.db
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIX_C1)
 @settings(max_examples=25)
 @given(stored_email(), signal_header(), st.booleans())
 @example(
