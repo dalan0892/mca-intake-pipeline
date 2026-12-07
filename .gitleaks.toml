@@ -10,7 +10,7 @@ useDefault = true
 [[rules]]
 id = "database-url-with-password"
 description = "Database connection URL with a password"
-regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis)(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(\$\{[^}\s]*\}|[^@/\s'"]+)@(?:\[[0-9a-fA-F:.]+\]|[^/\s'"?#()\[\]<>,;`])+'''
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?)(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(\$\{[^}\s]*\}|[^@/\s'"]+)@(?:\[[0-9a-fA-F:.]+\]|[^/\s'"?#()\[\]<>;`])+'''
 secretGroup = 1
 keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis"]
 
@@ -27,7 +27,7 @@ regexes = ['''^\$\{[A-Z0-9_]+(?::-(?:mca)?)?\}$''']
 [[rules.allowlists]]
 description = "local development password and placeholders on local hosts"
 regexTarget = "match"
-regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|changeme)@(?:localhost|127\.0\.0\.1|\[::1\]|db|host)(?::\d+)?\.?$''']
+regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|changeme)@(?:localhost|127\.0\.0\.1|\[::1\]|db|host)(?::\d+)?[.,]?$''']
 
 # A fake key in a test or an example is a whole placeholder value that starts with FAKE or
 # DUMMY (`fake-anthropic-key`, `dummy_token_1`). A real-looking key with FAKE inside it is
