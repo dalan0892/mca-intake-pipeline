@@ -8,8 +8,9 @@ this test checks only the rule and its own allowlists.
 
 import re
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Literal
 
 import pytest
 
@@ -17,20 +18,43 @@ ROOT = Path(__file__).resolve().parent.parent
 RULE_ID = "database-url-with-password"
 
 
-def _rule() -> dict[str, Any]:
+@dataclass(frozen=True)
+class Allowlist:
+    """One rule-level allowlist: regexes checked against the secret group or the whole match."""
+
+    target: Literal["secret", "match"]
+    regexes: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Rule:
+    """The database-URL rule: its regex and its allowlists."""
+
+    regex: str
+    allowlists: tuple[Allowlist, ...]
+
+
+def _rule() -> Rule:
     config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
-    rule: dict[str, Any] = next(r for r in config["rules"] if r["id"] == RULE_ID)
-    return rule
+    raw = next(r for r in config["rules"] if r["id"] == RULE_ID)
+    allowlists = tuple(
+        Allowlist(
+            target="match" if item["regexTarget"] == "match" else "secret",
+            regexes=tuple(str(pattern) for pattern in item["regexes"]),
+        )
+        for item in raw["allowlists"]
+    )
+    return Rule(regex=str(raw["regex"]), allowlists=allowlists)
 
 
 def _reported(text: str) -> bool:
     rule = _rule()
-    found = re.search(rule["regex"], text)
+    found = re.search(rule.regex, text)
     if found is None:
         return False
-    for allowlist in rule["allowlists"]:
-        target = found.group(0) if allowlist["regexTarget"] == "match" else found.group(1)
-        if any(re.search(pattern, target) for pattern in allowlist["regexes"]):
+    for allowlist in rule.allowlists:
+        target = found.group(0) if allowlist.target == "match" else found.group(1)
+        if any(re.search(pattern, target) for pattern in allowlist.regexes):
             return False
     return True
 

@@ -267,7 +267,7 @@ CI checks every PR; any failed check blocks the merge:
 |---|---|
 | Branch & PR title | a branch other than `feature/<name>` or `fix/<name>`; a title that is not Conventional Commits |
 | Lane ownership | a changed file outside the PR's `lane:<name>` labels, or no lane label |
-| Secrets | gitleaks finds a key, token, private key or database URL with a password anywhere in the git history (`.gitleaks.toml`) |
+| Secrets | gitleaks finds a key, token, private key or database URL with a password anywhere in the git history or the working tree (`.gitleaks.toml`); inline `gitleaks:allow` comments do not count |
 | Lint & type check | ruff (including the complexity limits) or mypy |
 | Architecture rules | `make rules`: an import across a forbidden boundary, duplicated code, a semgrep rule |
 | Tests (Python 3.11), Tests (Python 3.12) | a failing test on PostgreSQL 16 with `REQUIRE_DB=1`; total coverage below 90%; coverage of the PR's changed lines below 90% (diff-cover) |

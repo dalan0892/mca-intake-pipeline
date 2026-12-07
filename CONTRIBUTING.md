@@ -129,7 +129,8 @@ exceptions, structured logging, one test per behaviour) are listed under
 
 `make install` also installs the pre-commit hooks, so lint, format and the gitleaks secret
 scan run on every commit. `make rules` runs semgrep through `pipx`; `make secrets` needs the
-[gitleaks](https://github.com/gitleaks/gitleaks) binary.
+[gitleaks](https://github.com/gitleaks/gitleaks) binary. Both scans ignore inline
+`gitleaks:allow` comments; a false positive is fixed in `.gitleaks.toml` under `lane:shared`.
 
 | Command          | What it does                                  |
 |------------------|-----------------------------------------------|

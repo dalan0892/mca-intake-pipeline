@@ -36,3 +36,9 @@ regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|
 description = "placeholder values"
 regexTarget = "secret"
 regexes = ['''(?i)^(?:fake|dummy)[-_a-z0-9]*$''']
+
+# The directory scan reads the working tree, ignored files included. Tool caches are never
+# committed (the git scan covers every commit) and repeat test ids, so they are skipped.
+[[allowlists]]
+description = "local tool caches"
+paths = ['''(?:^|/)(?:\.pytest_cache|\.mypy_cache|\.ruff_cache|\.hypothesis|mutants)/''']
