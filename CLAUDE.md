@@ -291,8 +291,9 @@ A second nightly workflow (`properties-nightly.yml`, also started by hand) runs 
 tests in `tests/properties/` on PostgreSQL with the hypothesis profile `nightly` (many more
 random examples than the derandomized `ci` profile of PR checks). It is a report, not a PR
 check; a failing example is printed with its reproduction blob, kept in the hypothesis example
-database between runs and goes to the test writer as work. Locally,
-`HYPOTHESIS_PROFILE=nightly pytest tests/properties` runs the same.
+database between runs and goes to the test writer as work. Locally, with PostgreSQL up
+(`make db`), `REQUIRE_DB=1 HYPOTHESIS_PROFILE=nightly pytest tests/properties` runs the same;
+`REQUIRE_DB=1` makes a missing database an error instead of skipped tests.
 
 Locally, the pre-commit hooks run ruff and gitleaks on every commit. CodeRabbit reviews every
 PR.
