@@ -187,8 +187,9 @@ on a PR without a lane label. A step's PR carries its lane plus `test-writer` fo
 acceptance tests. Only the coordinator sets lane labels, and `lane:shared` (which owns
 `scripts/`, `.github/` and the other shared files) is the coordinator's alone. The check
 runs the script and the lane map from the base branch, so a PR cannot widen its own lane;
-a PR that changes `.github/lanes.toml`, `scripts/check_lane.py` or a workflow fails unless it
-carries `lane:shared`.
+a PR that changes a CI gate (`.github/lanes.toml`, `scripts/check_lane.py`, a workflow,
+`.gitleaks.toml`, `.gitleaksignore`, or the tests of the lane check, the gitleaks config and
+repository hygiene) fails unless it carries `lane:shared`, whatever other lane owns the file.
 
 ## What is allowed
 

@@ -144,12 +144,22 @@ def test_main_checks_deleted_files(repo: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    "path", [".github/lanes.toml", "scripts/check_lane.py", ".github/workflows/ci.yml"]
+    "path",
+    [
+        ".github/lanes.toml",
+        "scripts/check_lane.py",
+        ".github/workflows/ci.yml",
+        ".gitleaks.toml",
+        ".gitleaksignore",
+        "tests/test_check_lane.py",
+        "tests/test_gitleaks_config.py",
+        "tests/test_repo_hygiene.py",
+    ],
 )
-def test_lane_check_files_need_the_shared_label(path: str) -> None:
+def test_ci_gate_files_need_the_shared_label(path: str) -> None:
     lanes = {"anything": ("*",), "shared": (path,)}
     problems = check_lane.lane_problems([path], lanes, ["anything"])
-    assert problems == [f"{path} changes the lane check; only lane:shared may"]
+    assert problems == [f"{path} changes a CI gate; only lane:shared may"]
     assert check_lane.lane_problems([path], lanes, ["shared"]) == []
 
 

@@ -88,7 +88,9 @@ label for each lane whose files it changes (`api-db`, `email-reading`, `core`, `
 `test-writer`, `refactor`, `shared`); the CI check "Lane ownership" fails on a file that no
 label covers and on a PR without a lane label. Only the coordinator sets lane labels;
 `lane:shared` is the coordinator's alone. The check runs from the base branch, and a PR that
-changes `.github/lanes.toml`, `scripts/check_lane.py` or a workflow needs `lane:shared`.
+changes a CI gate (`.github/lanes.toml`, `scripts/check_lane.py`, a workflow, `.gitleaks.toml`,
+`.gitleaksignore`, or the tests of the lane check, the gitleaks config and repository hygiene)
+needs `lane:shared`.
 
 ## Allowed
 
