@@ -5,7 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
   workflow_dispatch:
 
 permissions:
@@ -37,6 +37,70 @@ jobs:
             echo "::error::PR title '$TITLE' must look like 'feat: ...' or 'fix(scope): ...'"
             exit 1
           fi
+
+  lane:
+    name: Lane ownership
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The script and the lane map come from the base branch, so a PR cannot widen its own
+      # lane. Only when the base has no lane check yet does the PR's own copy run.
+      - name: Changed files belong to the PR's lanes (lane:<name> labels, .github/lanes.toml)
+        env:
+          BASE: origin/${{ github.base_ref }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: |
+          if git cat-file -e "$BASE:scripts/check_lane.py" && git cat-file -e "$BASE:.github/lanes.toml"; then
+            git show "$BASE:scripts/check_lane.py" > "$RUNNER_TEMP/check_lane.py"
+            git show "$BASE:.github/lanes.toml" > "$RUNNER_TEMP/lanes.toml"
+          else
+            echo "::notice::the base branch has no lane check yet; using this PR's copy"
+            cp scripts/check_lane.py "$RUNNER_TEMP/check_lane.py"
+            cp .github/lanes.toml "$RUNNER_TEMP/lanes.toml"
+          fi
+          python "$RUNNER_TEMP/check_lane.py" --base "$BASE" --labels "$LABELS" \
+            --lanes-file "$RUNNER_TEMP/lanes.toml"
+
+  secrets:
+    name: Secrets
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP" gitleaks
+          rm gitleaks.tar.gz
+      - name: Scan the whole git history
+        run: make secrets GITLEAKS="$RUNNER_TEMP/gitleaks"
+
+  rules:
+    name: Architecture rules
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Import boundaries, duplicated code, semgrep rules
+        run: make rules
 
   lint:
     name: Lint & type check
@@ -84,6 +148,8 @@ jobs:
       REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
@@ -91,8 +157,11 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install
         run: pip install -e ".[dev]"
-      - name: Pytest
-        run: pytest --cov=mca_intake --cov=exam --cov-report=term-missing
+      - name: Pytest, total coverage at least 90%
+        run: make test
+      - name: Coverage of changed lines at least 90%
+        if: github.event_name == 'pull_request'
+        run: diff-cover coverage.xml --compare-branch="origin/${{ github.base_ref }}" --fail-under=90
 
   docker:
     name: Docker build

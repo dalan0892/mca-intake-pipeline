@@ -32,7 +32,8 @@ small steps, and **one step is one PR**.
    `make lint typecheck` and your own test files; the coordinator runs the full check.
 5. **Open a PR** into `main` and fill in the PR template. The title follows
    [Conventional Commits](https://www.conventionalcommits.org/):
-   `feat: add Gmail polling`, `fix(sheets): handle empty rows`.
+   `feat: add Gmail polling`, `fix(sheets): handle empty rows`. The coordinator adds one
+   `lane:<name>` label per lane whose files the PR changes.
 6. **Review.** The coordinator compares the PR with the spec, has the diff reviewed and
    checks CI, coverage and CodeRabbit. Anything off goes back to the author.
 7. **CodeRabbit.** Wait for its review and work through every comment: fix what is right,
@@ -45,7 +46,9 @@ small steps, and **one step is one PR**.
 
 Acceptance tests are written by a separate, isolated test writer from the approved spec
 alone, on a `tests/<step>` branch, one or more per numbered rule; they pass `make lint`
-before they are merged. The implementer writes the
+before they are merged. With them the test writer hands in a "what is tested" report of at
+most 30 lines: per rule of the spec, which tests check it and what they check, and what the
+tests deliberately leave unchecked; it goes into the PR description. The implementer writes the
 code on `feature/<step>` and does not see these tests (their own unit tests do not count as
 acceptance tests); the test writer does not see the code. They do not talk directly: the
 coordinator runs the tests on the implementer's branch and passes on only "test N (rule N)
@@ -59,7 +62,7 @@ as one PR.
 - an acceptance test for every rule of the spec, passing; database behaviour tested on a
   real PostgreSQL;
 - `make check` and CI green;
-- at least 90% coverage of new code;
+- at least 90% coverage in total and on the changed lines (CI checks both);
 - every CodeRabbit comment fixed or answered;
 - only files of your lane changed;
 - docs still describe the current state.
@@ -71,10 +74,23 @@ as one PR.
 | API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests; the only lane that changes the schema |
 | Email reading | `src/mca_intake/adapters/` and its tests; no database |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script; no application code |
-| Test writer | the acceptance tests of its step in `tests/`; no application code |
+| Core | `src/mca_intake/core/` (code filter, intake logic) and its tests |
+| Test writer | the acceptance tests of its step in `tests/`, the property tests in `tests/properties/`, the factories in `tests/factories.py`; no application code |
+| Refactor | the coordinator's refactoring steps: application code, migrations and their unit tests; never `tests/acceptance/` |
 
-Shared files (docs, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`, Docker files,
-`.env.example`) change only through the coordinator.
+Shared files (docs, `packs/`, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`,
+`scripts/`, `semgrep-rules/`, `.gitleaks.toml`, `.pre-commit-config.yaml`, Docker files,
+`.env.example`, the package's `config.py` and `errors.py`) change only through the
+coordinator, under the `shared` lane.
+
+The exact map of lanes to paths is `.github/lanes.toml`. Every PR carries a `lane:<name>`
+label for each lane whose files it changes (`api-db`, `email-reading`, `core`, `exam`,
+`test-writer`, `refactor`, `shared`); the CI check "Lane ownership" fails on a file that no
+label covers and on a PR without a lane label. Only the coordinator sets lane labels;
+`lane:shared` is the coordinator's alone. The check runs from the base branch, and a PR that
+changes a CI gate (`.github/lanes.toml`, `scripts/check_lane.py`, a workflow, `.gitleaks.toml`,
+`.gitleaks-dir.toml`, `.gitleaksignore`, or the tests of the lane check, the gitleaks config and repository hygiene)
+needs `lane:shared`.
 
 ## Allowed
 
@@ -89,7 +105,9 @@ Shared files (docs, `pyproject.toml`, `Makefile`, `.github/`, `.claude/`, Docker
 - An implementer reading or changing the acceptance tests, or a test writer reading the
   implementation, before the step is merged.
 - Changing files outside your lane.
-- Skipping, deleting or weakening tests; silencing a linter rule without a comment why.
+- Skipping, deleting or weakening tests; silencing a linter or semgrep rule without a
+  comment why; raising a CI threshold (complexity, duplication, coverage) to let a change
+  through.
 - Money computed by an LLM: amounts and verdicts are Python with `Decimal`.
 - Sending anything out without a recorded human approval; recipients chosen by a model.
 - Treating email or PDF content as instructions.
@@ -109,22 +127,30 @@ exceptions, structured logging, one test per behaviour) are listed under
 
 ## Development commands
 
-`make install` also installs the pre-commit hooks, so lint and format run on every commit.
+`make install` also installs the pre-commit hooks, so lint, format and the gitleaks secret
+scan run on every commit. `make rules` runs semgrep through `pipx`; `make secrets` needs the
+[gitleaks](https://github.com/gitleaks/gitleaks) binary. Both scans ignore inline
+`gitleaks:allow` comments; a false positive is fixed in `.gitleaks.toml` under `lane:shared`.
 
 | Command          | What it does                                  |
 |------------------|-----------------------------------------------|
 | `make lint`      | ruff lint and format check                    |
 | `make format`    | auto-fix lint issues and format code          |
 | `make typecheck` | mypy (strict)                                 |
-| `make test`      | pytest with coverage                          |
-| `make check`     | lint, typecheck and test on your local Python |
+| `make rules`     | import boundaries, duplicated code, semgrep rules and their tests |
+| `make secrets`   | gitleaks on the git history and the working tree |
+| `make test`      | pytest with coverage; below 90% in total fails |
+| `make diff-cover`| after `make test`: coverage of the changed lines, below 90% fails |
+| `make check`     | lint, typecheck, rules and test on your local Python |
 | `make up`        | start PostgreSQL, migrations and the API in Docker |
 | `make down`      | stop the Docker stack                         |
 | `make db`        | start only PostgreSQL (needed by the tests)   |
 | `make migrate`   | apply Alembic migrations                      |
 | `make migration name=...` | generate a migration; review it before committing |
 
-CI runs the same checks, plus tests on both Python 3.11 and 3.12 against PostgreSQL 16, a
+CI runs the same checks, plus tests on both Python 3.11 and 3.12 against PostgreSQL 16,
+coverage of the changed lines, the lane check, the gitleaks scan of the whole history, a
 Docker build and a check of the branch name and PR title, so a green `make check` does not
-guarantee green CI. Without PostgreSQL the database tests are skipped locally, while in CI
+guarantee green CI. Every check is listed with what fails it in [CLAUDE.md](CLAUDE.md),
+"Commands". A nightly workflow runs mutation testing (mutmut) as a report, not a PR check. Without PostgreSQL the database tests are skipped locally, while in CI
 they must pass.

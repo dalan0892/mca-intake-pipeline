@@ -1,0 +1,33 @@
+rules:
+  - id: no-float-money
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Money is Decimal parsed from a string. A float literal or float() turns into a Decimal
+      with binary rounding errors.
+    pattern-either:
+      - pattern: Decimal(float(...))
+      - patterns:
+          - pattern: Decimal($X)
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^-?(?:(?:\d(?:_?\d)*\.(?:\d(?:_?\d)*)?|\.\d(?:_?\d)*)(?:[eE][-+]?\d(?:_?\d)*)?|\d(?:_?\d)*[eE][-+]?\d(?:_?\d)*)$
+
+  - id: no-float-in-money-code
+    languages: [python]
+    severity: ERROR
+    message: >-
+      float in money code. Amounts, sums and balances are Decimal; parse them from strings and
+      quantize with an explicit rounding mode.
+    paths:
+      include:
+        - packs/mca/
+        - "**/money*.py"
+        - "**/no-float-money.py"
+    pattern-either:
+      - pattern: float(...)
+      - patterns:
+          - pattern: $X
+          - metavariable-regex:
+              metavariable: $X
+              regex: ^-?(?:(?:\d(?:_?\d)*\.(?:\d(?:_?\d)*)?|\.\d(?:_?\d)*)(?:[eE][-+]?\d(?:_?\d)*)?|\d(?:_?\d)*[eE][-+]?\d(?:_?\d)*)$

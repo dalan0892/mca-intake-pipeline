@@ -1,0 +1,39 @@
+# gitleaks: secrets in commits (CI job "Secrets" and the pre-commit hook).
+# The default rule set (API keys of known providers, private keys, tokens) plus a rule for
+# database URLs with a password. Allowlists hold only values that are known to be fake.
+
+title = "mca-intake-pipeline"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "database-url-with-password"
+description = "Database connection URL with a password"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?)(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(\$\{[^}\s]*\}|[^@/\s'"]+)@(?:\[[0-9a-fA-F:.]+\]|[^/\s'"?#()\[\]<>;`])+'''
+secretGroup = 1
+keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis"]
+
+# Not secrets: an environment variable reference with at most the local default `mca`.
+[[rules.allowlists]]
+description = "variable references"
+regexTarget = "secret"
+regexes = ['''^\$\{[A-Z0-9_]+(?::-(?:mca)?)?\}$''']
+
+# Not secrets: the local development password (`mca`) and placeholder words, only in a URL
+# to a local or placeholder host (localhost, 127.0.0.1, [::1], the compose service `db`,
+# `host`).
+# The same password on any other host is reported.
+[[rules.allowlists]]
+description = "local development password and placeholders on local hosts"
+regexTarget = "match"
+regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|changeme)@(?:localhost|127\.0\.0\.1|\[::1\]|db|host)(?::\d+)?[.,]?$''']
+
+# A fake key in a test or an example is a whole placeholder value that starts with FAKE or
+# DUMMY (`fake-anthropic-key`, `dummy_token_1`). A real-looking key with FAKE inside it is
+# still reported.
+[[allowlists]]
+description = "placeholder values"
+regexTarget = "secret"
+regexes = ['''(?i)^(?:fake|dummy)[-_a-z0-9]*$''']
+

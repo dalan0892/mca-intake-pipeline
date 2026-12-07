@@ -1,0 +1,55 @@
+rules:
+  - id: no-broad-except
+    languages: [python]
+    severity: ERROR
+    message: >-
+      `except Exception` (or BaseException) that does not re-raise hides every bug. Catch the narrowest type and
+      re-raise with `raise ... from err` as the handler's last statement.
+    # `...` must not reach into nested blocks: a raise under an `if` is not a re-raise.
+    options:
+      go_deeper_stmt: false
+    patterns:
+      - pattern-either:
+          - pattern: |
+              try:
+                  ...
+              except $EXC:
+                  ...
+          - pattern: |
+              try:
+                  ...
+              except $EXC as $ERR:
+                  ...
+      - pattern-not: |
+          try:
+              ...
+          except $EXC:
+              ...
+              raise ...
+      - pattern-not: |
+          try:
+              ...
+          except $EXC as $ERR:
+              ...
+              raise ...
+      - pattern-not: |
+          try:
+              ...
+          except $EXC:
+              ...
+              raise
+      - pattern-not: |
+          try:
+              ...
+          except $EXC as $ERR:
+              ...
+              raise
+      - pattern-not: |
+          try:
+              ...
+          except $EXC as $ERR:
+              ...
+              raise $NEW from $ERR
+      - metavariable-regex:
+          metavariable: $EXC
+          regex: ^(Exception|BaseException|\(.*\b(Exception|BaseException)\b.*\))$

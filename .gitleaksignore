@@ -1,0 +1,10 @@
+# Findings gitleaks must not report: one fingerprint per line (commit:file:rule:line).
+# Each entry is a fake value, never a real credential.
+# tests/test_gitleaks_config.py test URLs before they were marked fake-:
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:39
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:40
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:41
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:42
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:43
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:44
+e53e9b5d8de03dc9a2711c46ce9b506c5b153c37:tests/test_gitleaks_config.py:database-url-with-password:45

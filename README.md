@@ -10,6 +10,8 @@ How it is built: [docs/architecture.md](docs/architecture.md).
 
 - Python 3.11+
 - Docker with Compose v2.24+ (PostgreSQL 16 and the full stack run in containers)
+- For `make check` and `make secrets`: [pipx](https://pipx.pypa.io) (runs semgrep) and
+  [gitleaks](https://github.com/gitleaks/gitleaks)
 
 ## Setup
 
@@ -47,7 +49,7 @@ make migration name=add_x        # generate a migration from model changes; revi
 
 ```bash
 make db      # tests need PostgreSQL
-make check   # lint, mypy, pytest
+make check   # lint, mypy, architecture rules, pytest with coverage
 ```
 
 Database tests use a separate database, `mca_intake_test` by default (`TEST_DATABASE_URL`),
@@ -66,7 +68,9 @@ src/mca_intake/
 packs/            domain packs: mca/ and construction/ (configuration, not core code)
 migrations/       Alembic migrations
 tests/            pytest tests; fixtures/ holds the exam emails per case
-.github/          CI workflow and PR template
+scripts/          CI helper scripts (lane ownership check)
+semgrep-rules/    the project's semgrep rules, each with its test file
+.github/          CI workflows, PR template, lanes.toml (lanes and the paths they own)
 ```
 
 ## Contributing

@@ -1,0 +1,96 @@
+# Which files each lane may change. The lane check (scripts/check_lane.py) reads the PR's
+# `lane:<name>` labels and fails on any changed file that no labelled lane owns.
+# Patterns are fnmatch patterns on repository paths: `*` also matches `/`.
+# A PR that carries several lanes' work (a step's code plus its acceptance tests, or a
+# shared file the coordinator changes for a step) carries one label per lane.
+
+[lanes.api-db]
+description = "API and database: the only lane that changes the schema"
+paths = [
+    "src/mca_intake/api/*",
+    "src/mca_intake/db/*",
+    "migrations/*",
+    "alembic.ini",
+    "tests/test_api*.py",
+    "tests/test_db*.py",
+    "tests/test_migrations.py",
+]
+
+[lanes.email-reading]
+description = "Email reading: sources and the intake API client; no database"
+paths = [
+    "src/mca_intake/adapters/*",
+    "tests/test_adapters*.py",
+]
+
+[lanes.core]
+description = "Core: the code filter and the intake logic"
+paths = [
+    "src/mca_intake/core/*",
+    "tests/test_core*.py",
+    "tests/test_filter*.py",
+]
+
+[lanes.exam]
+description = "Exam: fixtures, the exam format and the exam script; no application code"
+paths = [
+    "tests/fixtures/*",
+    "tests/exam/*",
+    "tests/test_exam*.py",
+]
+
+[lanes.test-writer]
+description = "Test writer: the acceptance tests of its step; no application code"
+paths = [
+    "tests/acceptance/*",
+    "tests/properties/*",
+    "tests/factories.py",
+    "tests/test_*.py",
+    "tests/conftest.py",
+]
+
+[lanes.refactor]
+description = "Refactor (coordinator): application code and its tests, never the acceptance tests"
+paths = [
+    "src/mca_intake/adapters/*",
+    "src/mca_intake/api/*",
+    "src/mca_intake/core/*",
+    "src/mca_intake/db/*",
+    "migrations/*",
+    "tests/test_*.py",
+    "tests/conftest.py",
+]
+
+[lanes.shared]
+description = "Shared files (coordinator only)"
+paths = [
+    "CLAUDE.md",
+    "CONTRIBUTING.md",
+    "README.md",
+    "docs/*",
+    "packs/*",
+    "pyproject.toml",
+    "Makefile",
+    "Dockerfile",
+    "docker-compose.yml",
+    ".dockerignore",
+    ".editorconfig",
+    ".env.example",
+    ".gitattributes",
+    ".gitignore",
+    ".gitleaks.toml",
+    ".gitleaks-dir.toml",
+    ".gitleaksignore",
+    ".pre-commit-config.yaml",
+    "semgrep-rules/*",
+    ".github/*",
+    ".claude/*",
+    "scripts/*",
+    "src/mca_intake/__init__.py",
+    "src/mca_intake/py.typed",
+    "src/mca_intake/config.py",
+    "src/mca_intake/errors.py",
+    "tests/test_check_lane.py",
+    "tests/test_gitleaks_config.py",
+    "tests/test_repo_hygiene.py",
+]

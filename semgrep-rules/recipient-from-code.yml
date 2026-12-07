@@ -1,0 +1,51 @@
+rules:
+  - id: recipient-only-in-export
+    languages: [python]
+    severity: ERROR
+    message: >-
+      A Recipient is built outside the export module that takes the address from the case's
+      thread or the recorded sender. The recipient always comes from code, never from model
+      output or email content.
+    paths:
+      exclude:
+        - src/mca_intake/export/recipients.py
+    pattern-either:
+      - pattern: Recipient(...)
+      - pattern: $MOD.Recipient(...)
+
+  - id: recipient-not-from-model-output
+    languages: [python]
+    severity: ERROR
+    message: >-
+      An email address to send to comes from model output, directly or through variables.
+      The recipient comes only from code: the case's thread or the recorded sender.
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $SRC
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: (?i)^(response|completion|tool_input|tool_use|model_output|llm_output|agent_output|block)$
+      - patterns:
+          - pattern: $OBJ.$ATTR
+          - metavariable-regex:
+              metavariable: $ATTR
+              regex: ^(input|content|tool_input|output_text)$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $F(..., to=$X, ...)
+              - pattern: $F(..., cc=$X, ...)
+              - pattern: $F(..., bcc=$X, ...)
+              - pattern: $F(..., recipient=$X, ...)
+              - pattern: $F(..., recipients=$X, ...)
+              - pattern: $F(..., reply_to=$X, ...)
+              - pattern: Recipient(..., address=$X, ...)
+              - pattern: $MOD.Recipient(..., address=$X, ...)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: $TO = $X
+          - metavariable-regex:
+              metavariable: $TO
+              regex: (?i)^(to|cc|bcc|recipients?|to_addr(ess)?(es)?|send_to|reply_to)$
+          - focus-metavariable: $X
