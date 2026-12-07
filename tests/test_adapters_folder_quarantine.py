@@ -37,7 +37,7 @@ def sha256_id(raw: bytes) -> str:
 
 @pytest.mark.parametrize(
     "value",
-    [b"<abc", b"abc>", b"abc@x", b"<>", b"<a b@x>", b"<a@x> <b@x>", b"<" + b"a" * 1000 + b"@x>"],
+    [b"<abc", b"abc>", b"a b@x", b"<>", b"<a b@x>", b"<a@x> <b@x>", b"<" + b"a" * 1000 + b"@x>"],
 )
 def test_invalid_message_id_is_none_and_the_key_is_the_file_hash(
     tmp_path: Path, value: bytes
