@@ -89,7 +89,8 @@ migrations/       Alembic env and versions/
 tests/            pytest; tests/fixtures/ (exam emails per case), tests/exam/ (exam format)
 scripts/          check_lane.py (CI lane ownership check)
 semgrep-rules/    project semgrep rules, each with a test file of the same name
-.github/          workflows (ci.yml, nightly mutation.yml), lanes.toml, PR template
+.github/          workflows (ci.yml; nightly mutation.yml, properties-nightly.yml), lanes.toml,
+                  PR template
 docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
 ```
 
@@ -285,6 +286,13 @@ file next to it (`# ruleid:` and `# ok:` lines) that `make rules` runs.
 A nightly workflow (`mutation.yml`, also started by hand) runs mutmut on the core and the
 adapters against the tests that need no database and publishes the surviving mutants; it is a
 report, not a PR check. Surviving mutants go to the test writer as work.
+
+A second nightly workflow (`properties-nightly.yml`, also started by hand) runs the property
+tests in `tests/properties/` on PostgreSQL with the hypothesis profile `nightly` (many more
+random examples than the derandomized `ci` profile of PR checks). It is a report, not a PR
+check; a failing example is printed with its reproduction blob, kept in the hypothesis example
+database between runs and goes to the test writer as work. Locally,
+`HYPOTHESIS_PROFILE=nightly pytest tests/properties` runs the same.
 
 Locally, the pre-commit hooks run ruff and gitleaks on every commit. CodeRabbit reviews every
 PR.

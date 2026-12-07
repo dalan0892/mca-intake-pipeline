@@ -152,5 +152,6 @@ CI runs the same checks, plus tests on both Python 3.11 and 3.12 against Postgre
 coverage of the changed lines, the lane check, the gitleaks scan of the whole history, a
 Docker build and a check of the branch name and PR title, so a green `make check` does not
 guarantee green CI. Every check is listed with what fails it in [CLAUDE.md](CLAUDE.md),
-"Commands". A nightly workflow runs mutation testing (mutmut) as a report, not a PR check. Without PostgreSQL the database tests are skipped locally, while in CI
+"Commands". Two nightly workflows run mutation testing (mutmut) and the property tests with the hypothesis
+profile `nightly`; they are reports, not PR checks. Without PostgreSQL the database tests are skipped locally, while in CI
 they must pass.
