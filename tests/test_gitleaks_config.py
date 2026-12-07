@@ -77,6 +77,7 @@ def _reported(text: str) -> bool:
         "postgresql://mca:mca@" + "[::1]:5432,[2001:db8::10]:5432/db",
         "postgresql://mca:mca@" + "localhost/db?host=prod.example.com",
         "postgresql://mca:mca@" + "localhost:5432/db?sslmode=require&hostaddr=203.0.113.5",
+        "postgresql://${POSTGRES_USER:-mca}:mca@" + "localhost/db?host=prod.example.com",
         "redis://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6379/0",
         "rediss://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6380/0",
         "postgresql://user:fake-Xk9p2LmQz7@[2001:db8::10]/app",

@@ -1,8 +1,8 @@
 # Configuration of the working-tree scan (`gitleaks dir`): the rules of `.gitleaks.toml`
 # plus one exception. The working tree holds git-ignored tool caches that repeat test values
-# (Python bytecode joins the split strings of the tests); they are skipped here only. The
-# history scan (`gitleaks git`) uses `.gitleaks.toml` alone, so a cache file that is ever
-# committed is still scanned.
+# (Python bytecode joins the split strings of the tests); they are skipped here only. None of
+# them may be committed: `tests/test_repo_hygiene.py` fails on a tracked cache file, and the
+# history scan (`gitleaks git`) uses `.gitleaks.toml` alone.
 
 [extend]
 path = ".gitleaks.toml"

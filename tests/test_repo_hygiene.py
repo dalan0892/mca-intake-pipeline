@@ -1,4 +1,4 @@
-"""Secrets stay out of the repository: `.env` and OAuth files are ignored, never tracked."""
+"""Secrets stay out of the repository: `.env`, OAuth files and tool caches are never tracked."""
 
 import subprocess
 from pathlib import Path
@@ -8,6 +8,15 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 SECRET_FILES = [".env", ".env.local", ".env.production", "credentials.json", "token.json"]
 SECRET_NAME_ENDINGS = ("_KEY", "_TOKEN", "_SECRET")
+# The working-tree secrets scan skips these folders (`.gitleaks-dir.toml`), so none is tracked.
+CACHE_DIRS = {
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".hypothesis",
+    "mutants",
+}
 
 
 def _git(*args: str) -> str:
@@ -37,6 +46,15 @@ def test_only_env_example_is_tracked(tracked_files: list[str]) -> None:
 def test_no_oauth_files_are_tracked(tracked_files: list[str]) -> None:
     names = {Path(path).name for path in tracked_files}
     assert not names & {"credentials.json", "token.json"}
+
+
+def test_no_tool_cache_is_tracked(tracked_files: list[str]) -> None:
+    cached = [
+        path
+        for path in tracked_files
+        if CACHE_DIRS & set(Path(path).parts) or path.endswith((".pyc", ".pyo"))
+    ]
+    assert cached == []
 
 
 def test_env_example_has_no_secret_values() -> None:
