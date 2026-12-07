@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time, none cancelled, so each run restores the database the previous one saved.
+concurrency:
+  group: properties-nightly
+  cancel-in-progress: false
+
 jobs:
   properties:
     name: Property tests (nightly)
@@ -45,13 +50,13 @@ jobs:
           cache-dependency-path: pyproject.toml
       - name: Install
         run: pip install -e ".[dev]"
-      # Each run saves a new cache entry, failed runs included; the newest one is restored,
-      # so failing examples found on earlier nights are replayed first.
+      # Each run attempt saves a new cache entry, failed runs included; the newest one is
+      # restored, so failing examples found on earlier nights are replayed first.
       - name: Restore the hypothesis example database
         uses: actions/cache/restore@v4
         with:
           path: .hypothesis
-          key: hypothesis-${{ github.run_id }}
+          key: hypothesis-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: hypothesis-
       - name: Property tests, profile nightly
         run: pytest tests/properties -p no:cacheprovider --durations=10
@@ -60,7 +65,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .hypothesis
-          key: hypothesis-${{ github.run_id }}
+          key: hypothesis-${{ github.run_id }}-${{ github.run_attempt }}
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
