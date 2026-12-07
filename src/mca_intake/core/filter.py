@@ -41,8 +41,9 @@ _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s
 class FilterResult:
     """What the filter did with one email.
 
-    A `rejected` email was not stored: `inbound_item_id` is `None` and `reason` is a code
-    (`malformed_email`, `api_rejected_409`, `api_rejected_422`).
+    A `rejected` email has `inbound_item_id` `None` and `reason` a code (`malformed_email`,
+    `api_rejected_409`, `api_rejected_422`). Refused on storage, it was not stored; refused on a
+    later call, it stays stored as the API left it.
     """
 
     external_id: str

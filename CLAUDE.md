@@ -72,7 +72,8 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   headers of a copy never decide for the original.
 - **One bad email never stops the intake (quarantine).** A permanent refusal
   (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) sets the email aside
-  as `rejected` with a reason code and the run goes on; nothing is stored for it. A transient
+  as `rejected` with a reason code and the run goes on; the filter writes nothing more for it
+  (an email the API stored before a later call was refused stays stored as the API left it). A transient
   failure (`TransientError`: `ApiUnavailable` for the network, a timeout, 429 or 5xx) stops the
   run, and so does any other API error (400, 401, 403, 404: configuration or code); the next run
   goes on without creating anything twice. The filter logs one line per email with the outcome

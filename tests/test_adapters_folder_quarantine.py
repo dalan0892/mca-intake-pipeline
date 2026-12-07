@@ -332,7 +332,7 @@ def test_unreadable_content_types_give_a_default_type(
     assert set(item.part_types) == {"text/plain"}
 
 
-def test_unreadable_disposition_and_file_name_make_no_attachment(
+def test_unreadable_disposition_and_file_name_keep_every_part_as_a_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parsed_first: Callable[[bytes], None]
 ) -> None:
     parsed_first(MULTIPART)
@@ -341,7 +341,27 @@ def test_unreadable_disposition_and_file_name_make_no_attachment(
 
     item = parse(tmp_path, MULTIPART)
 
-    assert [a.filename for a in item.attachments] == ["attachment-1.eml"]
+    assert [a.filename for a in item.attachments] == [
+        "attachment-1.txt",
+        "attachment-2.pdf",
+        "attachment-3.eml",
+    ]
+
+
+def test_file_part_with_a_broken_file_name_parameter_is_kept(tmp_path: Path) -> None:
+    raw = (
+        FROM + b"Auto-Submitted: auto-generated\r\n"
+        b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
+        b"--zz\r\nContent-Type: text/plain\r\n\r\nhello\r\n"
+        b"--zz\r\nContent-Type: application/pdf\r\n"
+        b"Content-Disposition: inline; filename*0*=utf-8''report; filename*1*=.pdf; filename*\r\n"
+        b"\r\nPDF\r\n--zz--\r\n"
+    )
+
+    (attachment,) = parse(tmp_path, raw).attachments
+
+    assert attachment.content == b"PDF"
+    assert attachment.filename in {"report.pdf", "attachment-1.pdf"}
 
 
 def test_unreadable_file_name_gives_a_generated_name(

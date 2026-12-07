@@ -188,8 +188,11 @@ One bad email never stops the intake. Failures are of two kinds:
   from the source, or `ApiRejected` from the API client (409 or 422 on any call for the
   email). The filter sets the email aside as `rejected` with a reason code
   (`malformed_email`, `api_rejected_409`, `api_rejected_422`) and goes on with the next one.
-  Nothing is written for it; a rejected email is tried again on every run and shows only in
-  the run's results and log.
+  The filter writes nothing more for it. When the refusal is the answer to `POST /inbound`,
+  nothing is stored; when a later call is refused (for example a 409 because a decision was
+  already recorded), the stored email stays as the API left it: decided, or still undecided
+  and listed by `GET /inbound/new`. A rejected email is tried again on every run, and the
+  result and the log carry no inbound id for it.
 - **Transient** (`TransientError`): `ApiUnavailable` from the API client (network error,
   timeout, 429, 5xx). The run stops; the emails before it are done, and the next run picks up
   the rest without creating anything twice.

@@ -394,7 +394,8 @@ def _is_attachment(part: EmailMessage) -> bool:
     try:
         return part.get_content_disposition() == "attachment" or bool(part.get_filename())
     except _PARSE_ERRORS:
-        return False
+        # A leaf we cannot read is kept as a file, never dropped; a container is opened up.
+        return not part.is_multipart()
 
 
 def _attachments(parts: list[EmailMessage]) -> tuple[Attachment, ...]:

@@ -51,6 +51,7 @@ def write_eml(folder: Path) -> WriteEml:
 def read_one(folder: Path) -> InboundItem:
     items = list(FolderSource(folder).fetch_new())
     assert len(items) == 1
+    assert isinstance(items[0], InboundItem)
     return items[0]
 
 
@@ -521,7 +522,11 @@ def test_thread_of_submission_auto_reply_and_reply_shares_thread_key(
         make_email(Message_ID="<reply@x>", In_Reply_To=OUR_ID, References=references),
     )
 
-    keys = {item.thread_key for item in FolderSource(folder).fetch_new()}
+    keys = {
+        item.thread_key
+        for item in FolderSource(folder).fetch_new()
+        if isinstance(item, InboundItem)
+    }
 
     assert keys == {ROOT_ID}
 
