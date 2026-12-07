@@ -120,6 +120,9 @@ cannot call the API). A key is rotated by changing `.env` and restarting the API
 - With the agent's key a `link` or `new_case` needs `confidence >= 0.8`, else 422
   (`an agent's <kind> needs confidence >= 0.8`) and nothing is written; a human's key has
   no threshold.
+- An agent's `noise` is recorded as a `flag` decision for a human: a hard flag of kind
+  `agent_noise` on the email, which stays out of any case, and a `flag_raised` event. Noise
+  from the filter or a human is recorded as noise.
 
 | Route | filter | agent | human |
 |---|---|---|---|

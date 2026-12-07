@@ -1,6 +1,6 @@
 """Acceptance tests: API keys per role (`Authorization: Bearer <key>`).
 
-Each test names the rule of the step's contract it checks (1-11) in its name. The API reads
+Each test names the rule of the step's contract it checks (1-11, 13) in its name. The API reads
 its settings through `Depends(get_settings)`; the tests override it with known keys
 (`factories.API_KEYS`) or with settings built here. Rule 12 is the rest of the suite.
 """
@@ -505,6 +505,125 @@ def test_rule7_agent_key_needs_no_confidence_for_noise_or_flag(
 ) -> None:
     response = send(raw, CALLS[kind], ids, bearer(Role.AGENT))
     assert response.status_code == 201, response.text
+
+
+# --- rule 13: an agent's noise becomes a flag for a human -----------------------------------
+
+AGENT_NOISE_REASON = "looks like an auto-reply"
+
+
+def _agent_noise(case_id: str | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"kind": "noise", "reason": AGENT_NOISE_REASON}
+    if case_id is not None:
+        body["case_id"] = case_id
+    return body
+
+
+def _record(session: Session, item_id: str) -> InboundItemRecord:
+    session.expire_all()
+    record = session.get(InboundItemRecord, uuid.UUID(item_id))
+    assert record is not None
+    return record
+
+
+def _flags_of(session: Session, item_id: str) -> list[CaseFlag]:
+    session.expire_all()
+    return list(session.scalars(select(CaseFlag).where(CaseFlag.inbound_item_id == item_id)))
+
+
+def _assert_agent_noise_flag(
+    raw: TestClient, session: Session, ids: Ids, case_id: str | None
+) -> None:
+    response = raw.post(
+        f"/inbound/{ids.item}/decision", json=_agent_noise(case_id), headers=bearer(Role.AGENT)
+    )
+
+    assert response.status_code == 201, response.text
+    answer = response.json()
+    assert answer["kind"] == "flag"
+    assert answer["duplicate"] is False
+    assert answer["flag_id"]
+    [flag] = _flags_of(session, ids.item)
+    assert str(flag.id) == answer["flag_id"]
+    assert flag.kind == "agent_noise"
+    assert flag.severity == "hard"
+    assert str(flag.inbound_item_id) == ids.item
+    assert (str(flag.case_id) if flag.case_id is not None else None) == case_id
+    assert flag.reason == AGENT_NOISE_REASON
+    assert flag.created_by == "agent"
+    record = _record(session, ids.item)
+    assert record.classification == "noise"
+    assert record.case_id is None
+    assert record.decision == "flag"
+    [event] = events_of(session, ids.item)
+    assert event.type == "flag_raised"
+    assert event.payload["decision"] == "flag"
+    assert event.payload["decided_by"] == "agent"
+    assert event.payload["kind"] == "agent_noise"
+
+
+@pytest.mark.db
+def test_rule13_agent_noise_without_a_case_is_a_hard_agent_noise_flag(
+    raw: TestClient, session: Session, ids: Ids
+) -> None:
+    _assert_agent_noise_flag(raw, session, ids, None)
+
+
+@pytest.mark.db
+def test_rule13_agent_noise_with_an_open_case_flags_it_and_leaves_the_email_out(
+    raw: TestClient, session: Session, ids: Ids
+) -> None:
+    _assert_agent_noise_flag(raw, session, ids, ids.case)
+    session.expire_all()
+    threads = session.scalars(
+        select(func.count()).select_from(CaseThread).where(CaseThread.case_id == ids.case)
+    ).one()
+    assert threads == 1  # only the thread the case was seeded with
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("with_case", [False, True])
+def test_rule13_agent_noise_again_is_a_duplicate_with_no_new_flag_or_event(
+    raw: TestClient, session: Session, ids: Ids, with_case: bool
+) -> None:
+    body = _agent_noise(ids.case if with_case else None)
+    path = f"/inbound/{ids.item}/decision"
+    first = raw.post(path, json=body, headers=bearer(Role.AGENT))
+    assert first.status_code == 201, first.text
+    before = counts(session)
+
+    second = raw.post(path, json=body, headers=bearer(Role.AGENT))
+
+    assert second.status_code == 200, second.text
+    assert second.json() == {**first.json(), "duplicate": True}
+    assert second.json()["kind"] == "flag"
+    assert counts(session) == before
+    assert len(_flags_of(session, ids.item)) == 1
+    assert [e.type for e in events_of(session, ids.item)] == ["flag_raised"]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("role", [Role.FILTER, Role.HUMAN])
+@pytest.mark.parametrize("with_case", [False, True])
+def test_rule13_noise_with_the_filter_or_human_key_is_noise_without_a_flag(
+    raw: TestClient, session: Session, ids: Ids, role: Role, with_case: bool
+) -> None:
+    body = _agent_noise(ids.case if with_case else None)
+    flags_before = counts(session)["case_flags"]
+
+    response = raw.post(f"/inbound/{ids.item}/decision", json=body, headers=bearer(role))
+
+    assert response.status_code == 201, response.text
+    assert response.json()["kind"] == "noise"
+    assert response.json().get("flag_id") is None
+    assert counts(session)["case_flags"] == flags_before
+    assert _flags_of(session, ids.item) == []
+    record = _record(session, ids.item)
+    assert record.decision == "noise"
+    assert record.classification == "noise"
+    [event] = events_of(session, ids.item)
+    assert event.type == "noise_received"
+    assert event.payload["decided_by"] == role.value
 
 
 # --- rule 8: settings -----------------------------------------------------------------------
