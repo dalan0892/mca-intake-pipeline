@@ -116,18 +116,19 @@ ignore-signatures = true
 # Import boundaries (make rules). Every package may use config and errors.
 [tool.importlinter]
 root_package = "mca_intake"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "The core reaches the database only through the intake API"
 type = "forbidden"
 source_modules = ["mca_intake.core"]
-forbidden_modules = ["mca_intake.api", "mca_intake.db"]
+forbidden_modules = ["mca_intake.api", "mca_intake.db", "mca_intake.services"]
 
 [[tool.importlinter.contracts]]
 name = "Adapters do not depend on the API, the database or the core"
 type = "forbidden"
 source_modules = ["mca_intake.adapters"]
-forbidden_modules = ["mca_intake.api", "mca_intake.db", "mca_intake.core"]
+forbidden_modules = ["mca_intake.api", "mca_intake.db", "mca_intake.core", "mca_intake.services"]
 
 [[tool.importlinter.contracts]]
 name = "The API and the database do not depend on intake logic or adapters"
@@ -136,24 +137,47 @@ source_modules = ["mca_intake.api", "mca_intake.db"]
 forbidden_modules = ["mca_intake.core", "mca_intake.adapters"]
 
 [[tool.importlinter.contracts]]
-name = "The database layer does not depend on the API"
+name = "The database layer does not depend on the API or the services"
 type = "forbidden"
 source_modules = ["mca_intake.db"]
-forbidden_modules = ["mca_intake.api"]
+forbidden_modules = ["mca_intake.api", "mca_intake.services"]
+
+[[tool.importlinter.contracts]]
+name = "The services know nothing of HTTP, intake logic or adapters"
+type = "forbidden"
+source_modules = ["mca_intake.services"]
+forbidden_modules = ["mca_intake.api", "mca_intake.core", "mca_intake.adapters", "fastapi"]
+
+[[tool.importlinter.contracts]]
+name = "The routers reach the database only through the services"
+type = "forbidden"
+source_modules = ["mca_intake.api.inbound", "mca_intake.api.cases", "mca_intake.api.decisions"]
+forbidden_modules = ["mca_intake.db", "sqlalchemy"]
+# The session type comes through `api.deps` and the services, so only direct imports count.
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "The domain dictionary depends on nothing in the package"
 type = "forbidden"
 source_modules = ["mca_intake.domain"]
-forbidden_modules = ["mca_intake.api", "mca_intake.db", "mca_intake.core", "mca_intake.adapters"]
+forbidden_modules = [
+    "mca_intake.api",
+    "mca_intake.db",
+    "mca_intake.core",
+    "mca_intake.adapters",
+    "mca_intake.services",
+]
 
-# Mutation testing (nightly workflow, report only): the pure decision code of the core and
-# the email reading, against the tests that need no database.
+# Mutation testing (nightly workflow, report only): the pure decision code of the core, the
+# email reading and the service rules (`services/cases.py`, `services/decisions.py`,
+# `services/events.py`), against the tests that need no database.
 [tool.mutmut]
 source_paths = ["src/mca_intake/"]
 do_not_mutate = [
     "src/mca_intake/api/*",
     "src/mca_intake/db/*",
+    "src/mca_intake/services/__init__.py",
+    "src/mca_intake/services/inbound.py",
     "src/mca_intake/config.py",
     "src/mca_intake/errors.py",
 ]

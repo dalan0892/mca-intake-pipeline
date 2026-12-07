@@ -28,11 +28,12 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | Types dictionary and event payload schema | `src/mca_intake/domain.py` | built |
 | Schema and migrations | `src/mca_intake/db/`, `migrations/` | built |
 | `Source` interface, `FolderSource` | `src/mca_intake/adapters/` | built |
-| Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py` | built |
-| Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py` | built |
+| Intake rules (services: inbound, cases, decisions, events) | `src/mca_intake/services/` | built |
+| Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py`, `src/mca_intake/services/inbound.py` | built |
+| Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py`, `src/mca_intake/services/cases.py` | built |
 | Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18, 22 |
-| Decisions and flags (`POST /inbound/{id}/decision`, `POST /flags`) | `src/mca_intake/api/decisions.py` | built |
-| Case detail (`GET /cases/{id}`) | `src/mca_intake/api/cases.py` | built |
+| Decisions and flags (`POST /inbound/{id}/decision`, `POST /flags`) | `src/mca_intake/api/decisions.py`, `src/mca_intake/services/decisions.py` | built |
+| Case detail (`GET /cases/{id}`) | `src/mca_intake/api/cases.py`, `src/mca_intake/services/cases.py` | built |
 | Code filter, intake API client | `src/mca_intake/core/filter.py`, `src/mca_intake/adapters/intake_api.py` | built |
 | Agent and its tools | `src/mca_intake/core/` | not built |
 | Exam script and evals in CI | `tests/exam/` | not built |
@@ -57,7 +58,24 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 
 ## API rules
 
-The API is the only writer to the database. Its rules:
+The API is the only writer to the database. Its rules live in `src/mca_intake/services/`, apart
+from HTTP:
+
+- A service is a function with the session as its first parameter; the author of a decision or
+  a flag is an explicit keyword parameter `actor` (a `Role`), which sets the confidence
+  threshold (it applies to an agent) and the author written to the flag and the event. The
+  routers pass the author the request body names.
+- A service never commits and raises only project exceptions (`NotFoundError`,
+  `ConflictError`, `ExternalIdConflictError`, `ValidationFailed`). The routers in `api/` only
+  parse the request, call a service, commit and answer; one exception handler in `api/app.py`
+  answers 404, 409 or 422 with the exception's message as `detail` and rolls the request's
+  session back, so a failed call leaves nothing in the database.
+- `services/events.py` (`record_event`) is the only place that writes an event. The event
+  type follows from the payload's class (the reverse of `EVENT_PAYLOADS`); `DecisionPayload`
+  serves both `case_linked` and `noise_received`, so the type is named there. A type that does
+  not fit the payload is a `ValueError` and nothing is written.
+
+The rules:
 
 - **Dedup of emails** by Message-ID across the whole database (one email can reach two
   mailboxes), otherwise by `(source, external_id)`. A duplicate writes nothing; the API

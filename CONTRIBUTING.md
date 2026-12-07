@@ -71,7 +71,7 @@ as one PR.
 
 | Lane | Owns |
 |---|---|
-| API and database | `src/mca_intake/api/`, `src/mca_intake/db/`, `migrations/`, their tests; the only lane that changes the schema |
+| API and database | `src/mca_intake/api/`, `src/mca_intake/services/`, `src/mca_intake/db/`, `migrations/`, their tests; the only lane that changes the schema |
 | Email reading | `src/mca_intake/adapters/` and its tests; no database |
 | Exam | `tests/fixtures/`, `tests/exam/`, the exam script; no application code |
 | Core | `src/mca_intake/core/` (code filter, intake logic) and its tests |
@@ -129,7 +129,20 @@ exceptions, structured logging, one test per behaviour) are listed under
 roles, flag severities, classifications and event types, and the event payload schema
 (`EVENT_PAYLOADS`). The database CHECKs take their values from these enums, `events.type`
 included, and every event payload is built by its model there. It imports nothing from
-`api`, `db`, `core` or `adapters`.
+`api`, `db`, `core`, `adapters` or `services`.
+
+The intake rules live in `src/mca_intake/services/`: functions over a session that take the
+author of a decision or a flag as an explicit `actor`, raise only project exceptions and never
+commit. The routers in `src/mca_intake/api/` are only HTTP: parse the request, call a service,
+commit, answer. One exception handler in `api/app.py` turns service errors into 404 / 409 /
+422 and rolls the request back. Events are written only through `services/events.py`
+(`record_event`), which takes the event type from the payload's class.
+
+import-linter keeps the boundaries: the core and the adapters import neither `api`, `db` nor
+`services`; `api` and `db` import neither `core` nor `adapters`; `db` imports neither `api`
+nor `services`; `services` imports none of `api`, `core`, `adapters` and `fastapi`; the
+routers (`api/inbound.py`, `api/cases.py`, `api/decisions.py`) import neither `db` nor
+`sqlalchemy`; adapters do not import `core`.
 
 ## Development commands
 
