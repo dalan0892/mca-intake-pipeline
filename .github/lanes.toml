@@ -90,6 +90,7 @@ paths = [
     "src/mca_intake/py.typed",
     "src/mca_intake/config.py",
     "src/mca_intake/errors.py",
+    "src/mca_intake/domain.py",
     "tests/test_check_lane.py",
     "tests/test_gitleaks_config.py",
     "tests/test_repo_hygiene.py",

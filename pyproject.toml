@@ -141,6 +141,12 @@ type = "forbidden"
 source_modules = ["mca_intake.db"]
 forbidden_modules = ["mca_intake.api"]
 
+[[tool.importlinter.contracts]]
+name = "The domain dictionary depends on nothing in the package"
+type = "forbidden"
+source_modules = ["mca_intake.domain"]
+forbidden_modules = ["mca_intake.api", "mca_intake.db", "mca_intake.core", "mca_intake.adapters"]
+
 # Mutation testing (nightly workflow, report only): the pure decision code of the core and
 # the email reading, against the tests that need no database.
 [tool.mutmut]

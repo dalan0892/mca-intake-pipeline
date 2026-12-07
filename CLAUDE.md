@@ -77,6 +77,8 @@ Details, tables and data flow: `docs/architecture.md`.
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env; get_settings()
   errors.py       project exceptions: IntakeError and its subclasses
+  domain.py       types dictionary: StrEnums of statuses, decisions, roles, flag severities,
+                  classifications and event types; the event payload schema (EVENT_PAYLOADS)
   core/           intake logic: filter.py (code filter); agent tools
   adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource;
                   intake_api.py: IntakeApiClient (HTTP client of the intake API)
@@ -176,7 +178,7 @@ A step is done only when all of these hold:
 Shared files (`CLAUDE.md`, `CONTRIBUTING.md`, `README.md`, `docs/`, `packs/`, `pyproject.toml`,
 `Makefile`, `.github/`, `.claude/`, `scripts/`, `semgrep-rules/`, `.gitleaks.toml`,
 `.pre-commit-config.yaml`, `docker-compose.yml`, `Dockerfile`, `.env.example`, and
-`config.py`, `errors.py` of the package) change only through the coordinator, under the
+`config.py`, `errors.py`, `domain.py` of the package) change only through the coordinator, under the
 `shared` lane. If your step needs a file outside your lane, stop and ask the coordinator; do
 not edit it yourself. New lanes are added to this table and to `.github/lanes.toml` when they
 start.
@@ -236,7 +238,10 @@ repository hygiene) fails unless it carries `lane:shared`, whatever other lane o
   (`make migration name=...`). Read the generated file: autogenerate misses renames and
   server-default changes. `tests/test_migrations.py` fails if models and migrations differ.
 - Constraint names come from the naming convention in `db/models.py`; statuses are strings
-  with CHECK constraints, not enums.
+  with CHECK constraints, not enums. Each CHECK takes its values from the `StrEnum` of
+  `domain.py`.
+- `events.type` has a CHECK from `EventType`; every event payload is built by its model in
+  `domain.py` (`EVENT_PAYLOADS`), so a new event type or field starts there.
 - `outbox` has a CHECK that a row cannot be `approved` or `sent` without `approved_at`.
 - `case_threads` links a case to its threads (one thread can belong to several cases);
   `case_flags` holds what a human must review (a hard flag blocks anything going out for its
@@ -314,7 +319,8 @@ PR.
   `src/`. Split a function that hits a limit; never raise the limit.
 - import-linter (`[tool.importlinter]` in `pyproject.toml`) keeps the boundaries: the core
   does not import `api` or `db`; adapters do not import `api`, `db` or `core`; `api` and `db`
-  do not import `core` or `adapters`; `db` does not import `api`.
+  do not import `core` or `adapters`; `db` does not import `api`; `domain` imports none of
+  `api`, `db`, `core` and `adapters`.
 
 ## Python conventions
 

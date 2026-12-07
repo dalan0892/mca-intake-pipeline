@@ -8,10 +8,18 @@ The reason text comes from a model or a person and is stored as data, never logg
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Annotated, Literal, Self
+from typing import Annotated, Self
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    WithJsonSchema,
+    model_validator,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
@@ -27,14 +35,41 @@ from mca_intake.db.models import (
     InboundAttachment,
     InboundItemRecord,
 )
+from mca_intake.domain import (
+    CONFIDENCE_THRESHOLD,
+    CaseCreatedPayload,
+    CaseStatus,
+    Classification,
+    DecisionKind,
+    DecisionPayload,
+    EventType,
+    FlagDecisionPayload,
+    FlagRaisedPayload,
+    FlagSeverity,
+    Role,
+)
 from mca_intake.errors import ConflictError, NotFoundError
 
-CONFIDENCE_THRESHOLD = 0.8
 ITEM_NOT_FOUND = "inbound item not found"
 CASE_NOT_FOUND = "case not found"
+# A flag decision says what the email is; noise is a decision of its own.
+DECISION_CLASSES = (Classification.NEW_APPLICATION, Classification.REPLY)
 
-DecisionKind = Literal["link", "new_case", "noise", "flag"]
-Author = Literal["filter", "agent", "human"]
+
+def _decision_class(value: object) -> object:
+    if value not in DECISION_CLASSES:
+        expected = " or ".join(repr(c.value) for c in DECISION_CLASSES)
+        raise PydanticCustomError(
+            "literal_error", "Input should be {expected}", {"expected": expected}
+        )
+    return value
+
+
+DecisionClass = Annotated[
+    Classification,
+    BeforeValidator(_decision_class),
+    WithJsonSchema({"type": "string", "enum": [c.value for c in DECISION_CLASSES]}),
+]
 
 
 class DecisionIn(BaseModel):
@@ -43,13 +78,13 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: DecisionKind
-    decided_by: Author
+    decided_by: Role
     reason: str = Field(default="", max_length=2000)
     confidence: float | None = Field(default=None, ge=0, le=1)
     case_id: uuid.UUID | None = None
     company: str | None = Field(default=None, min_length=1, max_length=255)
     previous_case_id: uuid.UUID | None = None
-    classification: Literal["new_application", "reply"] | None = None
+    classification: DecisionClass | None = None
     flag_kind: str | None = Field(default=None, min_length=1, max_length=50)
 
     @model_validator(mode="after")
@@ -62,24 +97,26 @@ class DecisionIn(BaseModel):
 def decision_input_problems(decision: DecisionIn) -> list[str]:
     """Why the fields of a decision do not fit its kind; empty when they do."""
     problems: list[str] = []
-    if decision.kind == "link" and decision.case_id is None:
+    if decision.kind == DecisionKind.LINK and decision.case_id is None:
         problems.append("link needs case_id")
-    if decision.kind == "new_case":
+    if decision.kind == DecisionKind.NEW_CASE:
         if decision.company is None:
             problems.append("new_case needs company")
         if decision.case_id is not None:
             problems.append("new_case takes no case_id")
-    if decision.kind == "flag" and (decision.flag_kind is None or decision.classification is None):
+    if decision.kind == DecisionKind.FLAG and (
+        decision.flag_kind is None or decision.classification is None
+    ):
         problems.append("flag needs flag_kind and classification")
-    if decision.kind != "new_case" and decision.previous_case_id is not None:
+    if decision.kind != DecisionKind.NEW_CASE and decision.previous_case_id is not None:
         problems.append("previous_case_id is only for new_case")
-    if decision.kind != "flag" and (
+    if decision.kind != DecisionKind.FLAG and (
         decision.flag_kind is not None or decision.classification is not None
     ):
         problems.append("flag_kind and classification are only for flag")
     if (
-        decision.decided_by == "agent"
-        and decision.kind in ("link", "new_case")
+        decision.decided_by == Role.AGENT
+        and decision.kind in (DecisionKind.LINK, DecisionKind.NEW_CASE)
         and (decision.confidence is None or decision.confidence < CONFIDENCE_THRESHOLD)
     ):
         problems.append(f"an agent's {decision.kind} needs confidence >= {CONFIDENCE_THRESHOLD}")
@@ -105,8 +142,8 @@ class FlagIn(BaseModel):
     case_id: uuid.UUID | None = None
     inbound_item_id: uuid.UUID | None = None
     kind: str = Field(min_length=1, max_length=50)
-    severity: Literal["soft", "hard"]
-    created_by: Author
+    severity: FlagSeverity
+    created_by: Role
     reason: str = Field(default="", max_length=2000)
 
     @model_validator(mode="after")
@@ -142,23 +179,21 @@ def is_same_decision(request: DecisionIn, stored: StoredDecision) -> bool:
     """Whether the request repeats the stored decision: same kind, and same case unless new."""
     if request.kind != stored.kind:
         return False
-    return request.kind == "new_case" or request.case_id == stored.case_id
+    return request.kind == DecisionKind.NEW_CASE or request.case_id == stored.case_id
 
 
-def _decision_event(
-    case_id: uuid.UUID | None, event_type: str, item_id: uuid.UUID, decision: DecisionIn
-) -> Event:
-    return Event(
-        case_id=case_id,
-        type=event_type,
-        payload={
-            "inbound_item_id": str(item_id),
-            "decision": decision.kind,
-            "decided_by": decision.decided_by,
-            "confidence": decision.confidence,
-            "reason": decision.reason,
-        },
+def _decision_fields(item_id: uuid.UUID, decision: DecisionIn) -> DecisionPayload:
+    return DecisionPayload(
+        inbound_item_id=item_id,
+        decision=decision.kind,
+        decided_by=decision.decided_by,
+        confidence=decision.confidence,
+        reason=decision.reason,
     )
+
+
+def _event(case_id: uuid.UUID | None, event_type: EventType, payload: BaseModel) -> Event:
+    return Event(case_id=case_id, type=event_type.value, payload=payload.model_dump(mode="json"))
 
 
 def _require_case(session: Session, case_id: uuid.UUID | None) -> Case | None:
@@ -225,17 +260,14 @@ def raise_flag(session: Session, flag_in: FlagIn) -> tuple[CaseFlag, bool]:
 
 
 def _flag_event(flag: CaseFlag) -> Event:
-    return Event(
-        case_id=flag.case_id,
-        type="flag_raised",
-        payload={
-            "flag_id": str(flag.id),
-            "inbound_item_id": None if flag.inbound_item_id is None else str(flag.inbound_item_id),
-            "kind": flag.kind,
-            "severity": flag.severity,
-            "created_by": flag.created_by,
-        },
+    payload = FlagRaisedPayload(
+        flag_id=flag.id,
+        inbound_item_id=flag.inbound_item_id,
+        kind=flag.kind,
+        severity=FlagSeverity(flag.severity),
+        created_by=Role(flag.created_by),
     )
+    return _event(flag.case_id, EventType.FLAG_RAISED, payload)
 
 
 def _repeat(item: InboundItemRecord, decision: DecisionIn) -> DecisionOut:
@@ -251,18 +283,18 @@ def _repeat(item: InboundItemRecord, decision: DecisionIn) -> DecisionOut:
 
 def _link(session: Session, item: InboundItemRecord, case: Case, decision: DecisionIn) -> None:
     item.case_id = case.id
-    item.classification = "reply"
+    item.classification = Classification.REPLY
     _add_thread(session, case.id, item)
     _add_documents(session, case.id, item)
-    if case.status == "awaiting_client":
-        case.status = "in_progress"
-    session.add(_decision_event(case.id, "case_linked", item.id, decision))
+    if case.status == CaseStatus.AWAITING_CLIENT:
+        case.status = CaseStatus.IN_PROGRESS
+    session.add(_event(case.id, EventType.CASE_LINKED, _decision_fields(item.id, decision)))
 
 
 def _new_case(session: Session, item: InboundItemRecord, decision: DecisionIn) -> uuid.UUID:
     case = Case(
         id=uuid.uuid4(),
-        status="in_progress",
+        status=CaseStatus.IN_PROGRESS,
         source=item.source,
         sender=item.sender,
         thread_key=item.thread_key,
@@ -273,11 +305,12 @@ def _new_case(session: Session, item: InboundItemRecord, decision: DecisionIn) -
     _add_thread(session, case.id, item)
     _add_documents(session, case.id, item)
     item.case_id = case.id
-    item.classification = "new_application"
-    event = _decision_event(case.id, "case_created", item.id, decision)
-    previous = None if decision.previous_case_id is None else str(decision.previous_case_id)
-    event.payload = {**event.payload, "previous_case_id": previous}
-    session.add(event)
+    item.classification = Classification.NEW_APPLICATION
+    payload = CaseCreatedPayload(
+        **_decision_fields(item.id, decision).model_dump(),
+        previous_case_id=decision.previous_case_id,
+    )
+    session.add(_event(case.id, EventType.CASE_CREATED, payload))
     return case.id
 
 
@@ -287,17 +320,22 @@ def _flag(session: Session, item: InboundItemRecord, decision: DecisionIn) -> uu
         case_id=decision.case_id,
         inbound_item_id=item.id,
         kind=decision.flag_kind or "",
-        severity="hard",
+        severity=FlagSeverity.HARD,
         created_by=decision.decided_by,
         reason=decision.reason,
     )
-    flag, _ = raise_flag(session, flag_in)
+    flag, created = raise_flag(session, flag_in)
+    severity_before = None if created else FlagSeverity(flag.severity)
     # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
     # The decision is recorded once, so its event is written whether the flag is new or not.
-    flag.severity = "hard"
-    event = _decision_event(flag.case_id, "flag_raised", item.id, decision)
-    event.payload = {**event.payload, "flag_id": str(flag.id), "kind": flag.kind}
-    session.add(event)
+    flag.severity = FlagSeverity.HARD
+    payload = FlagDecisionPayload(
+        **_decision_fields(item.id, decision).model_dump(),
+        flag_id=flag.id,
+        kind=flag.kind,
+        severity_before=severity_before,
+    )
+    session.add(_event(flag.case_id, EventType.FLAG_RAISED, payload))
     return flag.id
 
 
@@ -318,22 +356,25 @@ def record_decision(session: Session, item_id: uuid.UUID, decision: DecisionIn) 
             return _repeat(item, decision)
         raise ConflictError("inbound item already has another decision")
     flag_id = None
-    if decision.kind == "link":
+    if decision.kind == DecisionKind.LINK:
         if case is None:
             raise NotFoundError(CASE_NOT_FOUND)
         if not is_open(case.status):
             raise ConflictError("case is closed")
         _link(session, item, case, decision)
-    elif decision.kind == "new_case":
+    elif decision.kind == DecisionKind.NEW_CASE:
         _new_case(session, item, decision)
-    elif decision.kind == "noise":
-        item.classification = "noise"
+    elif decision.kind == DecisionKind.NOISE:
+        item.classification = Classification.NOISE
         item.case_id = decision.case_id
-        session.add(_decision_event(decision.case_id, "noise_received", item.id, decision))
+        payload = _decision_fields(item.id, decision)
+        session.add(_event(decision.case_id, EventType.NOISE_RECEIVED, payload))
     else:
         flag_id = _flag(session, item, decision)
     item.decision = decision.kind
-    item.decision_case_id = item.case_id if decision.kind == "new_case" else decision.case_id
+    item.decision_case_id = (
+        item.case_id if decision.kind == DecisionKind.NEW_CASE else decision.case_id
+    )
     item.decision_flag_id = flag_id
     session.flush()
     return DecisionOut(
