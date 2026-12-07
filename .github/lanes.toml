@@ -9,10 +9,12 @@ description = "API and database: the only lane that changes the schema"
 paths = [
     "src/mca_intake/api/*",
     "src/mca_intake/db/*",
+    "src/mca_intake/services/*",
     "migrations/*",
     "alembic.ini",
     "tests/test_api*.py",
     "tests/test_db*.py",
+    "tests/test_services*.py",
     "tests/test_migrations.py",
 ]
 
@@ -56,6 +58,7 @@ paths = [
     "src/mca_intake/api/*",
     "src/mca_intake/core/*",
     "src/mca_intake/db/*",
+    "src/mca_intake/services/*",
     "migrations/*",
     "tests/test_*.py",
     "tests/conftest.py",

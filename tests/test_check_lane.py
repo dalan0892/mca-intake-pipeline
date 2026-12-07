@@ -172,3 +172,12 @@ def test_refactor_lane_does_not_own_shared_package_files(
 ) -> None:
     assert check_lane.lane_problems([path], lanes, ["refactor"]) != []
     assert check_lane.lane_problems([path], lanes, ["refactor", "shared"]) == []
+
+
+@pytest.mark.parametrize("lane", ["api-db", "refactor"])
+def test_service_layer_belongs_to_the_api_and_refactor_lanes(
+    lanes: dict[str, tuple[str, ...]], lane: str
+) -> None:
+    path = "src/mca_intake/services/decisions.py"
+    assert check_lane.lane_problems([path], lanes, [lane]) == []
+    assert check_lane.lane_problems([path], lanes, ["core"]) != []
