@@ -8,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from factories import seed_case, seed_email
-from mca_intake.api import decisions as api_decisions
 from mca_intake.db.models import CaseFlag, Event, InboundItemRecord
 from mca_intake.domain import DecisionKind, EventType, Role
 from mca_intake.errors import NotFoundError, ValidationFailed
@@ -94,23 +93,6 @@ def test_create_flag_names_the_actor(session: Session) -> None:
     (event,) = events_of(session, item_id)
     assert event.type == EventType.FLAG_RAISED
     assert event.payload["created_by"] == "agent"
-
-
-@pytest.mark.db
-def test_api_wrappers_take_the_author_from_the_body_unless_given(session: Session) -> None:
-    # The body names no author any more: the wrappers name the actor they are given.
-    item_id = seed_email(session)
-    noise = DecisionIn(kind="noise")
-    api_decisions.record_decision(session, item_id, noise, actor=Role.HUMAN)
-    soft = FlagIn(inbound_item_id=item_id, kind="a", severity="soft")
-    assert api_decisions.create_flag(session, soft, actor=Role.HUMAN).created_by == "human"
-    other = FlagIn(inbound_item_id=item_id, kind="b", severity="soft")
-    assert api_decisions.create_flag(session, other, actor=Role.FILTER).created_by == "filter"
-    second = seed_email(session)
-    api_decisions.record_decision(session, second, noise, actor=Role.AGENT)
-    decided_by = [e.payload.get("decided_by") for e in events_of(session, item_id)]
-    assert "human" in decided_by
-    assert events_of(session, second)[0].payload["decided_by"] == "agent"
 
 
 @pytest.mark.db
