@@ -183,6 +183,13 @@ def keys_settings(**keys: str | None) -> Settings:
     return Settings(_env_file=None, **fields)  # type: ignore[arg-type] # keys are str here
 
 
+@pytest.fixture(autouse=True)
+def _no_exported_role_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Role keys exported in the shell never reach the settings built here; tests set their own."""
+    for role in Role:
+        monkeypatch.delenv(f"API_KEY_{role.value.upper()}", raising=False)
+
+
 @pytest.fixture
 def raw(api_app: FastAPI) -> TestClient:
     """A client of the API with the known keys that sends no `Authorization` header itself."""
