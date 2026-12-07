@@ -40,6 +40,7 @@ exits) and `api` (FastAPI on port 8000), which starts only after the migrations 
 Every route but `/health` needs the API key of a role, sent as a Bearer token:
 
 ```bash
+export API_KEY_HUMAN=<the human key from .env>
 curl -H "Authorization: Bearer $API_KEY_HUMAN" "localhost:8000/inbound/new"
 ```
 

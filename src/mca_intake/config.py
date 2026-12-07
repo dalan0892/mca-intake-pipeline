@@ -11,6 +11,9 @@ DEFAULT_DATABASE_URL = "postgresql+psycopg://mca:mca@localhost:5432/mca_intake"
 API_KEY_MIN_LENGTH: Final = 32
 """The shortest API key a role accepts; `make keys` generates 43 characters."""
 
+API_KEY_MAX_LENGTH: Final = 993
+"""The longest API key a role accepts: `Bearer <key>` fits the API's 1000-character header limit."""
+
 API_KEY_FIELDS: Final = ("api_key_filter", "api_key_agent", "api_key_human")
 """The settings that hold the API key of each role."""
 
@@ -51,6 +54,8 @@ class Settings(BaseSettings):
     def _key_is_long_enough(cls, value: SecretStr | None) -> SecretStr | None:
         if value is not None and len(value.get_secret_value()) < API_KEY_MIN_LENGTH:
             raise ValueError(f"an API key needs at least {API_KEY_MIN_LENGTH} characters")
+        if value is not None and len(value.get_secret_value()) > API_KEY_MAX_LENGTH:
+            raise ValueError(f"an API key has at most {API_KEY_MAX_LENGTH} characters")
         return value
 
     @model_validator(mode="after")

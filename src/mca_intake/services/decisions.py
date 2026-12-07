@@ -139,6 +139,15 @@ def as_recorded(decision: DecisionIn, actor: Role) -> DecisionIn:
     )
 
 
+def _same_flag_purpose(session: Session, item: InboundItemRecord, decision: DecisionIn) -> bool:
+    """For a flag, whether the request and the stored flag are both, or both not, agent noise."""
+    if decision.kind != DecisionKind.FLAG or item.decision_flag_id is None:
+        return True
+    stored = session.get(CaseFlag, item.decision_flag_id)
+    stored_is_noise = stored is not None and stored.kind == AGENT_NOISE_FLAG
+    return stored_is_noise == (decision.flag_kind == AGENT_NOISE_FLAG)
+
+
 class DecisionOut(BaseModel):
     """The decision as stored."""
 
@@ -382,7 +391,9 @@ def record_decision(
     case = _require_case(session, decision.case_id)
     _require_case(session, decision.previous_case_id)
     if item.decision is not None:
-        if is_same_decision(decision, StoredDecision(item.decision, item.decision_case_id)):
+        if is_same_decision(
+            decision, StoredDecision(item.decision, item.decision_case_id)
+        ) and _same_flag_purpose(session, item, decision):
             return _repeat(item, decision)
         raise ConflictError("inbound item already has another decision")
     flag_id = None
