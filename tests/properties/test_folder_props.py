@@ -37,11 +37,14 @@ def stdlib_raises_index_error(raw: bytes) -> bool:
     expected to fail exactly where the stdlib does, until `parse_eml` handles it.
     """
     message = BytesParser(policy=policy.default).parsebytes(raw)
-    try:
-        for _, value in message.items():
-            str(value)
-    except IndexError:
-        return True
+    for name in dict.fromkeys(message):
+        try:
+            for value in message.get_all(name) or []:
+                str(value)
+        except IndexError:
+            return True
+        except ValueError:  # another known crash (encoded CR/LF), pinned in `CRASHES`
+            continue
     return False
 
 
@@ -52,13 +55,6 @@ STDLIB_CRASHES = {
     "from_without_domain": b"From: 0@\r\n\r\nhi",
     "from_with_empty_encoded_word": b"From: =??Q??=\r\n\r\nhi",
 }
-STDLIB_IS_BUGGY = any(stdlib_raises_index_error(raw) for raw in STDLIB_CRASHES.values())
-# Where the stdlib itself raises IndexError, that is a known bug pinned by `STDLIB_CRASHES`;
-# the general properties accept it there so that they keep finding other failures.
-KNOWN_PARSER_ERRORS: tuple[type[Exception], ...] = (
-    (MalformedEmailError, IndexError) if STDLIB_IS_BUGGY else (MalformedEmailError,)
-)
-
 # Contract failures of the known classes (review-1 E1), pinned by `CONTRACT_BUGS`.
 KNOWN_CONTRACT_ERRORS = {
     ("message_id", "string_pattern_mismatch"),
@@ -85,6 +81,29 @@ def parse(raw: bytes) -> InboundItem:
         return parse_eml(path, source="folder")
 
 
+def parse_path_or_none(path: Path, raw: bytes) -> InboundItem | None:
+    """The item, or `None` for a refused email or a known stdlib crash on this very input.
+
+    An `IndexError` passes only where this Python's own parser raises it on `raw` (pinned by
+    `STDLIB_CRASHES`), so an unrelated `IndexError` still fails the property.
+    """
+    try:
+        return parse_eml(path, source="folder")
+    except MalformedEmailError:
+        return None
+    except IndexError:
+        if stdlib_raises_index_error(raw):
+            return None
+        raise
+
+
+def parse_or_none(raw: bytes) -> InboundItem | None:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "m.eml"
+        path.write_bytes(raw)
+        return parse_path_or_none(path, raw)
+
+
 def fits_contract(item: InboundItem) -> None:
     """Raise `ValidationError` when `POST /inbound` would answer 422."""
     InboundIn.model_validate(inbound_payload(item))
@@ -101,11 +120,8 @@ def attachments(count: int) -> bytes:
 
 @given(eml_bytes())
 def test_parse_eml_gives_an_item_or_malformed_email_error(raw: bytes) -> None:
-    try:
-        item = parse(raw)
-    except KNOWN_PARSER_ERRORS:
-        return
-    assert isinstance(item, InboundItem)
+    item = parse_or_none(raw)
+    assert item is None or isinstance(item, InboundItem)
 
 
 @given(eml_bytes())
@@ -113,18 +129,16 @@ def test_parse_eml_is_deterministic(raw: bytes) -> None:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "m.eml"
         path.write_bytes(raw)
-        try:
-            first = parse_eml(path, source="folder")
-        except KNOWN_PARSER_ERRORS:
+        first = parse_path_or_none(path, raw)
+        if first is None:
             return
         assert parse_eml(path, source="folder") == first
 
 
 @given(eml_bytes())
 def test_parse_eml_ids_and_thread_key_are_consistent(raw: bytes) -> None:
-    try:
-        item = parse(raw)
-    except KNOWN_PARSER_ERRORS:
+    item = parse_or_none(raw)
+    if item is None:
         return
     if item.message_id is None:
         assert item.external_id.startswith("sha256:")
@@ -146,9 +160,8 @@ def test_well_formed_email_fits_the_intake_contract(raw: bytes) -> None:
 
 @given(eml_bytes())
 def test_any_parsed_email_fits_the_intake_contract_but_for_known_bugs(raw: bytes) -> None:
-    try:
-        item = parse(raw)
-    except KNOWN_PARSER_ERRORS:
+    item = parse_or_none(raw)
+    if item is None:
         return
     try:
         fits_contract(item)
@@ -236,7 +249,5 @@ def test_known_crashing_email_gives_an_item_or_malformed_email_error(raw: bytes)
 
 @given(st.binary(max_size=300))
 def test_random_bytes_give_an_item_or_malformed_email_error(raw: bytes) -> None:
-    try:
-        parse(raw)
-    except KNOWN_PARSER_ERRORS:
-        return
+    item = parse_or_none(raw)
+    assert item is None or isinstance(item, InboundItem)
