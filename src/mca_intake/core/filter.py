@@ -34,6 +34,7 @@ REASON_LIMIT = 2000
 """The longest reason the Intake API accepts for a decision."""
 _ELLIPSIS = "…"
 _DELIVERY_STATUS_PART = "message/delivery-status"
+_LINE_BREAKING = re.compile(r"[\x00-\x1f\x7f\x85\u2028\u2029]")
 _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
 
 
@@ -150,12 +151,17 @@ def _rejection_code(result: FilterResult) -> str:
     return result.reason if result.outcome == "rejected" else ""
 
 
+def _one_line(value: str) -> str:
+    """`value` with control characters and line breaks escaped: a log record stays one line."""
+    return _LINE_BREAKING.sub(lambda match: f"\\x{ord(match.group()):02x}", value)
+
+
 def _log(result: FilterResult) -> None:
     """One line per email: the outcome and ids, and the code of a refusal; never content."""
     logger.info(
         "filter_email outcome=%s external_id=%s inbound_item_id=%s reason=%s",
         result.outcome,
-        result.external_id,
+        _one_line(result.external_id),
         result.inbound_item_id,
         _rejection_code(result),
     )
