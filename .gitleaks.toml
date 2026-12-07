@@ -10,20 +10,23 @@ useDefault = true
 [[rules]]
 id = "database-url-with-password"
 description = "Database connection URL with a password"
-regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis)(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]+):(\$\{[^}\s]*\}|[^@/\s'"]+)@'''
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis)(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]+):(\$\{[^}\s]*\}|[^@/\s'"]+)@[^/\s'"?#]+'''
 secretGroup = 1
 keywords = ["postgres", "mysql", "mariadb", "mongodb", "redis"]
 
-# Not secrets: the local development password of docker-compose and CI (`mca`), an
-# environment variable reference with at most that default, and placeholder words that
-# tests use to prove a secret is not leaked.
+# Not secrets: an environment variable reference with at most the local default `mca`.
 [[rules.allowlists]]
-description = "local development password, variable references and test placeholders"
+description = "variable references"
 regexTarget = "secret"
-regexes = [
-    '''^(?:mca|pass|password|secret|changeme)$''',
-    '''^\$\{[A-Z0-9_]+(?::-(?:mca)?)?\}$''',
-]
+regexes = ['''^\$\{[A-Z0-9_]+(?::-(?:mca)?)?\}$''']
+
+# Not secrets: the local development password (`mca`) and placeholder words, only in a URL
+# to a local or placeholder host (localhost, 127.0.0.1, the compose service `db`, `host`).
+# The same password on any other host is reported.
+[[rules.allowlists]]
+description = "local development password and placeholders on local hosts"
+regexTarget = "match"
+regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]+):(?:mca|pass|password|secret|changeme)@(?:localhost|127\.0\.0\.1|db|host)(?::\d+)?$''']
 
 # A fake key in a test or an example is a whole placeholder value that starts with FAKE or
 # DUMMY (`fake-anthropic-key`, `dummy_token_1`). A real-looking key with FAKE inside it is

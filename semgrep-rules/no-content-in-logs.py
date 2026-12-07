@@ -21,6 +21,8 @@ def examples(item, settings, err, body, case_id):
     # ruleid: no-content-in-errors
     raise ValueError(f"bad email: {item.headers}")
     # ruleid: no-content-in-errors
+    raise ValueError(f"invalid attachment: {item.content}")
+    # ruleid: no-content-in-errors
     raise HTTPException(status_code=422, detail=item.reason)
     # ruleid: no-content-in-logs
     logger.info("email", body=item.body)

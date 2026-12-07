@@ -9,6 +9,9 @@ def examples(response, block, case, outbox, send):
     recipients = block.input["to"]
     # ruleid: recipient-not-from-model-output
     send(subject="x", to=block.input["email"])
+    value = response.content[0].text
+    # ruleid: recipient-not-from-model-output
+    send(subject="x", to=value)
     # ok: recipient-not-from-model-output
     to = case.thread.sender
     # ok: recipient-not-from-model-output

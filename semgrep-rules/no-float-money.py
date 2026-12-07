@@ -8,8 +8,16 @@ def examples(raw):
     b = Decimal(float(raw))
     # ruleid: no-float-in-money-code
     c = float(raw)
+    # ruleid: no-float-money, no-float-in-money-code
+    f = Decimal(1e-3)
+    # ruleid: no-float-money, no-float-in-money-code
+    g = Decimal(.1)
+    # ruleid: no-float-in-money-code
+    h = 2.5
+    # ok: no-float-money, no-float-in-money-code
+    i = 10
     # ok: no-float-money, no-float-in-money-code
     d = Decimal("0.10")
     # ok: no-float-money, no-float-in-money-code
     e = Decimal(raw)
-    return a, b, c, d, e
+    return a, b, c, d, e, f, g, h, i

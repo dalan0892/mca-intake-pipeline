@@ -151,3 +151,11 @@ def test_lane_check_files_need_the_shared_label(path: str) -> None:
     problems = check_lane.lane_problems([path], lanes, ["anything"])
     assert problems == [f"{path} changes the lane check; only lane:shared may"]
     assert check_lane.lane_problems([path], lanes, ["shared"]) == []
+
+
+@pytest.mark.parametrize("path", ["src/mca_intake/config.py", "src/mca_intake/errors.py"])
+def test_refactor_lane_does_not_own_shared_package_files(
+    lanes: dict[str, tuple[str, ...]], path: str
+) -> None:
+    assert check_lane.lane_problems([path], lanes, ["refactor"]) != []
+    assert check_lane.lane_problems([path], lanes, ["refactor", "shared"]) == []

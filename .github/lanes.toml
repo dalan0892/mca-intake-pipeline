@@ -50,7 +50,10 @@ paths = [
 [lanes.refactor]
 description = "Refactor (coordinator): application code and its tests, never the acceptance tests"
 paths = [
-    "src/mca_intake/*",
+    "src/mca_intake/adapters/*",
+    "src/mca_intake/api/*",
+    "src/mca_intake/core/*",
+    "src/mca_intake/db/*",
     "migrations/*",
     "tests/test_*.py",
     "tests/conftest.py",

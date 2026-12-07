@@ -11,7 +11,7 @@ rules:
           - pattern: Decimal($X)
           - metavariable-regex:
               metavariable: $X
-              regex: ^-?\d+\.\d*([eE][-+]?\d+)?$
+              regex: ^-?(?:(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)$
 
   - id: no-float-in-money-code
     languages: [python]
@@ -30,4 +30,4 @@ rules:
           - pattern: $X
           - metavariable-regex:
               metavariable: $X
-              regex: ^\d+\.\d+$
+              regex: ^-?(?:(?:\d+\.\d*|\.\d+)(?:[eE][-+]?\d+)?|\d+[eE][-+]?\d+)$

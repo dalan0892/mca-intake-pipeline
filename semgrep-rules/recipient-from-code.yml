@@ -17,21 +17,33 @@ rules:
     languages: [python]
     severity: ERROR
     message: >-
-      An email address to send to is taken from model output. The recipient comes only from
-      code: the case's thread or the recorded sender.
-    patterns:
-      - pattern-either:
-          - patterns:
-              - pattern: $TO = <... $SRC ...>
-              - metavariable-regex:
-                  metavariable: $TO
-                  regex: (?i)^(to|cc|bcc|recipients?|to_addr(ess)?(es)?|send_to|reply_to|address(es)?)$
-          - pattern: $F(..., to=<... $SRC ...>, ...)
-          - pattern: $F(..., cc=<... $SRC ...>, ...)
-          - pattern: $F(..., bcc=<... $SRC ...>, ...)
-          - pattern: $F(..., recipient=<... $SRC ...>, ...)
-          - pattern: $F(..., recipients=<... $SRC ...>, ...)
-          - pattern: $F(..., reply_to=<... $SRC ...>, ...)
-      - metavariable-regex:
-          metavariable: $SRC
-          regex: (?i)^(response|completion|tool_input|tool_use|model_output|llm_output|agent_output|output|block|message\.content|.*\.input)$
+      An email address to send to comes from model output, directly or through variables.
+      The recipient comes only from code: the case's thread or the recorded sender.
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern: $SRC
+          - metavariable-regex:
+              metavariable: $SRC
+              regex: (?i)^(response|completion|tool_input|tool_use|model_output|llm_output|agent_output|block)$
+      - patterns:
+          - pattern: $OBJ.$ATTR
+          - metavariable-regex:
+              metavariable: $ATTR
+              regex: ^(input|content|tool_input|output_text)$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: $F(..., to=$X, ...)
+              - pattern: $F(..., cc=$X, ...)
+              - pattern: $F(..., bcc=$X, ...)
+              - pattern: $F(..., recipient=$X, ...)
+              - pattern: $F(..., recipients=$X, ...)
+              - pattern: $F(..., reply_to=$X, ...)
+          - focus-metavariable: $X
+      - patterns:
+          - pattern: $TO = $X
+          - metavariable-regex:
+              metavariable: $TO
+              regex: (?i)^(to|cc|bcc|recipients?|to_addr(ess)?(es)?|send_to|reply_to)$
+          - focus-metavariable: $X
