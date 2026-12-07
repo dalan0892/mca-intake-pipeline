@@ -100,9 +100,11 @@ checking that the new key is accepted and the old one gets 401.
   (`an agent's <kind> needs confidence >= 0.8`) and nothing is written; a human's key has
   no threshold.
 - An agent's `noise` is recorded as a `flag` decision for a human: a hard flag of kind
-  `agent_noise` on the email, which stays out of any case, and a `flag_raised` event. Noise
-  from the filter or a human is recorded as noise. A flag decision or `POST /flags` with kind
-  `agent_noise` from a caller is refused (422): the kind is kept for an agent's noise.
+  `agent_noise` on the email, which stays out of any case, and a `flag_raised` event. When
+  the request names a case, the flag carries that case too, so it blocks the case's outgoing
+  work until a human clears it. Noise from the filter or a human is recorded as noise. A flag
+  decision or `POST /flags` with kind `agent_noise` from a caller is refused (422): the kind is
+  kept for an agent's noise.
 
 | Route | filter | agent | human |
 |---|---|---|---|
