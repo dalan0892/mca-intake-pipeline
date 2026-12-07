@@ -55,6 +55,8 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   `sha256:<hex>` of the file when there is no valid one; `thread_key` comes from the References
   chain. A file without email headers gives a `SourceReject` (`malformed_email`). Every item
   fits the contract of `POST /inbound`:
+  - a bare Message-ID (`local@domain`: no angle brackets, whitespace or NUL) is wrapped as
+    `<local@domain>`, so two deliveries of one email share a key;
   - a Message-ID is valid when it is one `<...>` without whitespace (`^<[^<>\s]+>$`) of at most
     998 bytes in UTF-8; an invalid one is left out, and so is each invalid id of `In-Reply-To`
     and `References` (the valid ones keep their order; ids are never joined across

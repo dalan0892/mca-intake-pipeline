@@ -3,7 +3,8 @@
 Pure parsing: no database and no network. The folder is read without state, so every
 `fetch_new()` returns every email in it; the API drops what it has seen before.
 
-Every item fits the contract of the intake API (`POST /inbound`): a Message-ID or a reply id
+Every item fits the contract of the intake API (`POST /inbound`): a bare Message-ID without
+angle brackets or whitespace is wrapped in them; a Message-ID or a reply id
 that is not one `<...>` without whitespace, or is longer than 998 bytes, is left out (an email
 without a valid Message-ID is keyed by the hash of its file); a header the standard library
 cannot parse keeps its raw text (an unreadable `From` gives no sender, an unreadable `Date` the
@@ -55,6 +56,7 @@ _PARSE_ERRORS = (
 )
 _VALID_ID = re.compile(r"<[^<>\s\x00]+>")
 _ID_TOKEN = re.compile(r"<[^<>]*>")
+_NOT_BARE = re.compile(r"[<>\s\x00]")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _NEWLINES = re.compile(r"\r\n?")
 _LINE_BREAKS = re.compile(r"[\r\n]")
@@ -125,7 +127,7 @@ def parse_eml(path: Path, *, source: str) -> InboundItem:
     if not isinstance(message, EmailMessage) or not message.keys():
         raise MalformedEmailError(f"{path.name}: no email headers")
 
-    message_id = _valid_id(_raw_header(message, "Message-ID"))
+    message_id = _valid_id(_bracketed(_raw_header(message, "Message-ID")))
     in_reply_to = next(iter(_ids(_raw_header(message, "In-Reply-To"))), None)
     references = _ids(_raw_header(message, "References"))[:REFERENCES_LIMIT]
     headers = _headers(message)
@@ -188,6 +190,16 @@ def _valid_id(value: str | None) -> str | None:
     candidate = value.strip()
     if not _VALID_ID.fullmatch(candidate) or len(candidate.encode()) > ID_BYTES_LIMIT:
         return None
+    return candidate
+
+
+def _bracketed(value: str | None) -> str | None:
+    """A bare Message-ID (`local@domain`, no brackets, whitespace or NUL) wrapped in `<...>`."""
+    if value is None:
+        return None
+    candidate = value.strip()
+    if candidate and not _NOT_BARE.search(candidate):
+        return f"<{candidate}>"
     return candidate
 
 

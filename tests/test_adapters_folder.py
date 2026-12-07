@@ -88,14 +88,10 @@ def test_message_id_is_trimmed_and_keeps_angle_brackets(folder: Path, write_eml:
     assert read_one(folder).message_id == "<CAJ7kd9Xq3vR@Mail.Gmail.com>"
 
 
-def test_message_id_without_brackets_is_dropped_for_the_content_hash(
-    folder: Path, write_eml: WriteEml
-) -> None:
-    path = write_eml("a.eml", make_email(Message_ID="abc@x"))
+def test_message_id_without_brackets_gets_them(folder: Path, write_eml: WriteEml) -> None:
+    write_eml("a.eml", make_email(Message_ID="abc@x"))
 
-    item = read_one(folder)
-    assert item.message_id is None
-    assert item.external_id == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    assert read_one(folder).message_id == "<abc@x>"
 
 
 # 4. external_id is the Message-ID.
