@@ -48,6 +48,9 @@ from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
 from mca_intake.services.cases import CASE_NOT_FOUND, ITEM_NOT_FOUND, is_open
 from mca_intake.services.events import record_event
 
+AGENT_NOISE_FLAG = "agent_noise"
+"""The flag kind of an agent's noise; no other flag decision may use it."""
+
 # A flag decision says what the email is; noise is a decision of its own.
 DECISION_CLASSES = (Classification.NEW_APPLICATION, Classification.REPLY)
 
@@ -103,6 +106,8 @@ def decision_input_problems(decision: DecisionIn) -> list[str]:
         decision.flag_kind is None or decision.classification is None
     ):
         problems.append("flag needs flag_kind and classification")
+    if decision.flag_kind == AGENT_NOISE_FLAG:
+        problems.append(f"flag_kind {AGENT_NOISE_FLAG} is kept for an agent's noise")
     if decision.kind != DecisionKind.NEW_CASE and decision.previous_case_id is not None:
         problems.append("previous_case_id is only for new_case")
     if decision.kind != DecisionKind.FLAG and (
@@ -121,9 +126,6 @@ def confidence_problem(kind: DecisionKind, confidence: float | None, actor: Role
     ):
         return f"an agent's {kind} needs confidence >= {CONFIDENCE_THRESHOLD}"
     return None
-
-
-AGENT_NOISE_FLAG = "agent_noise"
 
 
 def as_recorded(decision: DecisionIn, actor: Role) -> DecisionIn:

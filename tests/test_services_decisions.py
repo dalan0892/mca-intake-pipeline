@@ -134,3 +134,8 @@ def test_an_agents_noise_again_is_a_repeat(session: Session) -> None:
     first = record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
     again = record_decision(session, item_id, DecisionIn(kind="noise"), actor=Role.AGENT)
     assert (again.duplicate, again.flag_id) == (True, first.flag_id)
+
+
+def test_a_flag_decision_cannot_take_the_agent_noise_kind() -> None:
+    with pytest.raises(ValueError, match="kept for an agent's noise"):
+        DecisionIn(kind="flag", flag_kind="agent_noise", classification="reply", reason="r")
