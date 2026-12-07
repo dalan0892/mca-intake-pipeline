@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from factories import new_message_id, seed_case, seed_email
 from mca_intake.api.cases import (
     CaseFacts,
     CaseFlagOut,
@@ -40,35 +41,21 @@ def add_case(
     age_days: int = 0,
     thread: tuple[str, str] | None = ("folder", THREAD),
 ) -> uuid.UUID:
-    case = Case(
-        source="folder",
+    return seed_case(
+        session,
         status=status,
         company_name=company,
         sender=sender,
         thread_key=thread[1] if thread else None,
+        thread_source=thread[0] if thread else None,
         updated_at=T0 - timedelta(days=age_days),
     )
-    session.add(case)
-    session.flush()
-    if thread is not None:
-        session.add(CaseThread(case_id=case.id, source=thread[0], thread_key=thread[1]))
-    session.flush()
-    return case.id
 
 
 def add_email(session: Session, **fields: Any) -> uuid.UUID:
-    values: dict[str, Any] = {
-        "source": "folder",
-        "external_id": f"<{uuid.uuid4()}@x>",
-        "sender": "mike@summitbridge.example",
-        "received_at": T0,
-    }
+    values: dict[str, Any] = {"external_id": new_message_id("x"), "received_at": T0}
     values.update(fields)
-    values.setdefault("message_id", values["external_id"])
-    item = InboundItemRecord(**values)
-    session.add(item)
-    session.flush()
-    return item.id
+    return seed_email(session, **values)
 
 
 def candidates(client: TestClient, item_id: uuid.UUID) -> list[dict[str, Any]]:
