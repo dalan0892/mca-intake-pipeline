@@ -13,13 +13,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from factories import FIXTURES
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
 
 pytestmark = pytest.mark.db
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
 AUTO_REPLY_REASON = "Auto-Submitted: auto-replied"
 
 TEXT_PART = """\

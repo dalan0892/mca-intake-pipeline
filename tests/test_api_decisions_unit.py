@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
+import factories
+from factories import attachment, new_message_id
 from mca_intake.api.decisions import (
     DecisionIn,
     FlagIn,
@@ -27,24 +29,16 @@ SHA_B = "b" * 64
 
 
 def post_email(client: TestClient, **overrides: Any) -> str:
-    message_id = f"<{uuid.uuid4()}@x>"
+    message_id = new_message_id("x")
     body: dict[str, Any] = {
-        "source": "folder",
         "external_id": message_id,
         "message_id": message_id,
         "thread_key": "<thread@x>",
         "sender": "mike@broker.example",
-        "received_at": "2026-12-04T13:47:00Z",
-        "attachments": [
-            {"filename": "a.pdf", "content_type": "application/pdf", "size": 1, "sha256": SHA_A},
-            {"filename": "b.pdf", "content_type": "application/pdf", "size": 1, "sha256": SHA_B},
-        ],
+        "attachments": [attachment("a.pdf", SHA_A, size=1), attachment("b.pdf", SHA_B, size=1)],
     }
     body.update(overrides)
-    response = client.post("/inbound", json=body)
-    assert response.status_code == 201
-    item_id: str = response.json()["id"]
-    return item_id
+    return factories.post_email(client, **body)
 
 
 def decide(client: TestClient, item_id: str, **body: Any) -> tuple[int, dict[str, Any]]:

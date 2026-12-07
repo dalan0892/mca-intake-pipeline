@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 from exam.expected import Expected, known_letters, letters_before, load_expected, run_order
+from factories import FIXTURES
 
-FIXTURES = Path(__file__).resolve().parent / "fixtures"
 CASE_DIRS = sorted(p for p in FIXTURES.glob("case_*") if p.is_dir())
 CATALOGUE = {d.name.removeprefix("case_"): load_expected(d / "expected.json") for d in CASE_DIRS}
 

@@ -5,7 +5,6 @@ The acceptance tests of the step run against the real API and are written separa
 
 import json
 import uuid
-from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -13,6 +12,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from factories import ListSource
 from mca_intake.adapters import Attachment, InboundItem, IntakeApiClient, IntakeApiError
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.core.filter import REASON_LIMIT, FilterResult, noise_reason, run_filter
@@ -89,16 +89,6 @@ class FakeApi:
     def client(self) -> IntakeApiClient:
         transport = httpx.MockTransport(self.handle)
         return IntakeApiClient(httpx.Client(transport=transport, base_url="http://api"))
-
-
-class ListSource:
-    name = "folder"
-
-    def __init__(self, *items: InboundItem) -> None:
-        self.items = items
-
-    def fetch_new(self) -> Iterator[InboundItem]:
-        yield from self.items
 
 
 def run(api: FakeApi, *items: InboundItem) -> list[FilterResult]:

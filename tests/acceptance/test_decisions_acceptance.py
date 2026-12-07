@@ -18,6 +18,8 @@ from httpx import Response
 from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
+import factories
+from factories import attachment, seed_case, seed_document
 from mca_intake.api.app import create_app
 from mca_intake.db.models import (
     Case,
@@ -42,33 +44,16 @@ DECISION_EVENTS = ("case_linked", "case_created", "noise_received", "flag_raised
 # --- helpers -------------------------------------------------------------------------------
 
 
-def attachment(name: str, sha: str, content_type: str = "application/pdf") -> dict[str, Any]:
-    return {"filename": name, "content_type": content_type, "size": 100, "sha256": sha}
-
-
-def email(**overrides: Any) -> dict[str, Any]:
-    """An inbound email as a source adapter posts it, with a fresh Message-ID."""
-    message_id = f"<{uuid.uuid4()}@mail.gmail.com>"
+def post_email(client: TestClient, **overrides: Any) -> str:
+    """A submission in THREAD with two PDFs, stored through the API; returns its id."""
     body: dict[str, Any] = {
-        "source": "folder",
-        "external_id": message_id,
-        "message_id": message_id,
         "thread_key": THREAD,
-        "sender": "mike@summitbridge.example",
         "subject": "Marbleton Deli Corp / New Submission",
         "body": "Please see attached.",
-        "received_at": "2026-12-04T13:47:00Z",
         "attachments": [attachment("App.pdf", SHA_A), attachment("Oct.pdf", SHA_B)],
     }
     body.update(overrides)
-    return body
-
-
-def post_email(client: TestClient, **overrides: Any) -> str:
-    response = client.post("/inbound", json=email(**overrides))
-    assert response.status_code == 201, response.text
-    item_id: str = response.json()["id"]
-    return item_id
+    return factories.post_email(client, **body)
 
 
 def add_case(
@@ -79,32 +64,10 @@ def add_case(
     source: str = "folder",
     company: str = "Marbleton Deli Corp",
 ) -> str:
-    case = Case(
-        source=source,
-        status=status,
-        sender="mike@summitbridge.example",
-        company_name=company,
-        thread_key=thread_key,
+    case_id = seed_case(
+        session, status=status, thread_key=thread_key, source=source, company_name=company
     )
-    session.add(case)
-    session.flush()
-    if thread_key is not None:
-        session.add(CaseThread(case_id=case.id, source=source, thread_key=thread_key))
-        session.flush()
-    session.commit()
-    return str(case.id)
-
-
-def add_document(session: Session, case_id: str, sha: str, filename: str = "old.pdf") -> None:
-    session.add(
-        Document(
-            case_id=uuid.UUID(case_id),
-            filename=filename,
-            content_type="application/pdf",
-            sha256=sha,
-        )
-    )
-    session.commit()
+    return str(case_id)
 
 
 def decide(client: TestClient, item_id: str, **body: Any) -> Response:
@@ -618,7 +581,7 @@ class TestLink:
         self, client: TestClient, session: Session
     ) -> None:
         case_id = add_case(session)
-        add_document(session, case_id, SHA_A, filename="App_first.pdf")
+        seed_document(session, case_id, sha256=SHA_A, filename="App_first.pdf")
         item_id = post_email(
             client, attachments=[attachment("App_again.pdf", SHA_A), attachment("Nov.pdf", SHA_C)]
         )
@@ -648,7 +611,7 @@ class TestLink:
     ) -> None:
         first_case = add_case(session)
         second_case = add_case(session)
-        add_document(session, first_case, SHA_A)
+        seed_document(session, first_case, sha256=SHA_A, filename="old.pdf")
         item_id = post_email(client, attachments=[attachment("App.pdf", SHA_A)])
         decide(client, item_id, **link(second_case))
         assert [d.sha256 for d in documents(session, second_case)] == [SHA_A]
@@ -765,7 +728,7 @@ class TestNewCase:
         self, client: TestClient, session: Session
     ) -> None:
         old = add_case(session)
-        add_document(session, old, SHA_A)
+        seed_document(session, old, sha256=SHA_A, filename="old.pdf")
         item_id = post_email(client, attachments=[attachment("App.pdf", SHA_A)])
         created = decide(client, item_id, **new_case(previous_case_id=old)).json()["case_id"]
         assert [d.sha256 for d in documents(session, created)] == [SHA_A]
