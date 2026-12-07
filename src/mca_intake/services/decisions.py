@@ -432,8 +432,11 @@ def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
     `actor` is the author of the flag and of its event.
 
     Raises:
+        ValidationFailed: the flag takes the kind kept for an agent's noise.
         NotFoundError: the case or the email it names does not exist.
     """
+    if flag_in.kind == AGENT_NOISE_FLAG:
+        raise ValidationFailed(f"flag kind {AGENT_NOISE_FLAG} is kept for an agent's noise")
     # Lock in the decision path's order (email, then case) before the insert, so a
     # concurrent flag decision on the same email cannot deadlock with this call.
     # KEY SHARE is the lock the foreign-key check would take anyway.

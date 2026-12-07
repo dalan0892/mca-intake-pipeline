@@ -139,3 +139,11 @@ def test_an_agents_noise_again_is_a_repeat(session: Session) -> None:
 def test_a_flag_decision_cannot_take_the_agent_noise_kind() -> None:
     with pytest.raises(ValueError, match="kept for an agent's noise"):
         DecisionIn(kind="flag", flag_kind="agent_noise", classification="reply", reason="r")
+
+
+@pytest.mark.db
+def test_a_flag_cannot_take_the_agent_noise_kind(session: Session) -> None:
+    item_id = seed_email(session)
+    flag = FlagIn(inbound_item_id=item_id, kind="agent_noise", severity="hard", reason="r")
+    with pytest.raises(ValidationFailed, match="kept for an agent's noise"):
+        create_flag(session, flag, actor=Role.HUMAN)
