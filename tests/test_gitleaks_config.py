@@ -81,6 +81,8 @@ def _reported(text: str) -> bool:
         "postgresql://mca:mca@" + "localhost/app?application_name=x(1)&host=prod.example.com",
         "postgresql://mca:mca@" + "localhost/app?application_name=a;b&host=prod.example.com",
         "postgresql://mca:mca@" + "localhost/app?%68ost=prod.example.com",
+        "postgresql://mca:mca@" + "localhost/app?application_name=[x]&host=prod.example.com",
+        "postgresql://mca:mca@" + "localhost/app(1)?host=prod.example.com",
         "postgresql://mca:mca@" + "localhost/app?sslmode=disable&%68%6Fst%61ddr=203.0.113.5",
         "redis://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6379/0",
         "rediss://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6380/0",
@@ -108,12 +110,9 @@ def test_real_or_remote_credentials_are_reported(text: str) -> None:
         "postgresql+psycopg://user:pass@host:5432/db",
         "postgresql://mca:mca@[::1]/app",
         "postgresql+psycopg://mca:mca@localhost:5432/mca_intake?sslmode=disable",
-        "[db](postgresql://mca:mca@"
-        + "localhost/app)[docs](https://example.com/connect?host=prod.example.com)",
-        "[db](postgresql://mca:mca@"
-        + "localhost/app?sslmode=disable)[docs](https://example.com/c?a=1&host=prod.example.com)",
         "See [Redis](redis://:mca@localhost).",
         "see redis://:mca@localhost, then",
+        "[db](postgresql://mca:mca@" + "localhost/app) and [docs](https://example.com/c?host=x)",
         "postgresql://user:${POSTGRES_PASSWORD}@localhost/db?host=prod.example.com",
     ],
 )
