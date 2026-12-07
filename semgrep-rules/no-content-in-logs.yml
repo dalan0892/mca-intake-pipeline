@@ -36,6 +36,7 @@ rules:
           - pattern: HTTPException(..., detail=<... $OBJ.$ATTR ...>, ...)
           - pattern: HTTPException(..., detail=<... $ATTR ...>, ...)
           - pattern: JSONResponse(..., content=<... $OBJ.$ATTR ...>, ...)
+          - pattern: JSONResponse(..., content=<... $ATTR ...>, ...)
       - metavariable-regex:
           metavariable: $ATTR
           regex: ^(body|body_text|body_html|html|content|subject|headers|raw|payload|reason|extracted|attachments|database_url|api_key|token|password|secret|get_secret_value|.*_token|.*_secret|.*_password)$

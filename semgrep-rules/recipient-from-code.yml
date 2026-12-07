@@ -40,6 +40,8 @@ rules:
               - pattern: $F(..., recipient=$X, ...)
               - pattern: $F(..., recipients=$X, ...)
               - pattern: $F(..., reply_to=$X, ...)
+              - pattern: Recipient(..., address=$X, ...)
+              - pattern: $MOD.Recipient(..., address=$X, ...)
           - focus-metavariable: $X
       - patterns:
           - pattern: $TO = $X
