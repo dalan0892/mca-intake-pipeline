@@ -368,7 +368,7 @@ def record_decision(
     threshold = confidence_problem(decision.kind, decision.confidence, actor)
     if threshold is not None:
         raise ValidationFailed(threshold)
-    item = session.get(InboundItemRecord, item_id, with_for_update=True)
+    item = session.get(InboundItemRecord, item_id, with_for_update=True, populate_existing=True)
     if item is None:
         raise NotFoundError(ITEM_NOT_FOUND)
     case = _require_case(session, decision.case_id)
