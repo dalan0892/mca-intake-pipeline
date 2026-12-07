@@ -1,5 +1,6 @@
 """Secrets stay out of the repository: `.env`, OAuth files and tool caches are never tracked."""
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -27,8 +28,11 @@ def _git(*args: str) -> str:
 
 @pytest.fixture(scope="module")
 def tracked_files() -> list[str]:
-    # NUL-separated, so paths with unusual characters come back unquoted.
-    return [path for path in _git("ls-files", "-z").split("\0") if path]
+    # NUL-separated bytes, so no path comes back quoted and none fails to decode.
+    raw = subprocess.run(
+        ["git", "ls-files", "-z"], cwd=ROOT, check=True, capture_output=True
+    ).stdout
+    return [os.fsdecode(path) for path in raw.split(b"\0") if path]
 
 
 @pytest.mark.parametrize("name", SECRET_FILES)

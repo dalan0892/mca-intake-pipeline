@@ -31,11 +31,12 @@ regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|
 
 # A PostgreSQL URL whose query sets `host=` or `hostaddr=` connects where the query says,
 # whatever host the URL names, so its password is reported without the local exceptions above.
-# A variable reference is not a password and does not match.
+# A variable reference is not a password and does not match. The key may be percent-encoded,
+# and earlier query values may hold any character but `[ ] < >`, which end the URL in text.
 [[rules]]
 id = "database-url-host-override"
 description = "PostgreSQL URL with a password and a host set in its query"
-regex = '''(?i)\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):([^@/\s'"$]+)@[^/\s'"?#()<>;`]*(?:/[^\s'"?#()<>;`]*)?\?(?:[^\s'"#&()<>;`]*&)*host(?:addr)?='''
+regex = '''(?i)\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):([^@/\s'"$]+)@[^/\s'"?#()<>;`]*(?:/[^\s'"?#()<>;`]*)?\?(?:[^\s'"#&\[\]<>`]*&)*(?:h|%68)(?:o|%6f)(?:s|%73)(?:t|%74)(?:(?:a|%61)(?:d|%64)(?:d|%64)(?:r|%72))?='''
 secretGroup = 1
 keywords = ["postgres"]
 
