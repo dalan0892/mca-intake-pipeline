@@ -6,7 +6,9 @@ see. Each event type has a payload model; an event payload is built through its 
 """
 
 import uuid
+from collections.abc import Mapping
 from enum import StrEnum
+from types import MappingProxyType
 from typing import Final
 
 from pydantic import BaseModel, ConfigDict, RootModel
@@ -136,11 +138,13 @@ class FlagRaisedEventPayload(RootModel[FlagDecisionPayload | FlagRaisedPayload])
     """Payload of `flag_raised`: from a `flag` decision or from `POST /flags`."""
 
 
-EVENT_PAYLOADS: Final[dict[EventType, type[BaseModel]]] = {
-    EventType.INBOUND_RECEIVED: InboundReceivedPayload,
-    EventType.CASE_CREATED: CaseCreatedPayload,
-    EventType.CASE_LINKED: DecisionPayload,
-    EventType.NOISE_RECEIVED: DecisionPayload,
-    EventType.FLAG_RAISED: FlagRaisedEventPayload,
-}
+EVENT_PAYLOADS: Final[Mapping[EventType, type[BaseModel]]] = MappingProxyType(
+    {
+        EventType.INBOUND_RECEIVED: InboundReceivedPayload,
+        EventType.CASE_CREATED: CaseCreatedPayload,
+        EventType.CASE_LINKED: DecisionPayload,
+        EventType.NOISE_RECEIVED: DecisionPayload,
+        EventType.FLAG_RAISED: FlagRaisedEventPayload,
+    }
+)
 """The payload model of each event type; a payload validates with `model_validate`."""
