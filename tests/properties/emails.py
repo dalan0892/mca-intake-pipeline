@@ -48,9 +48,12 @@ _TEXT = st.text(
     max_size=40,
 )
 _ASCII = st.text(alphabet=st.characters(min_codepoint=0x21, max_codepoint=0x7E), max_size=30)
-_TOKEN = st.text(
-    alphabet="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_", min_size=1
-)
+_PLAIN_ASCII = _ASCII.filter(lambda s: "=?" not in s)
+"""ASCII without encoded words, which could decode to NUL."""
+_TOKEN_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+_TOKEN = st.text(alphabet=_TOKEN_CHARS, min_size=1)
+_SHORT_TOKEN = st.text(alphabet=_TOKEN_CHARS, min_size=1, max_size=40)
+"""A token for the well-formed email: short enough for every contract limit."""
 
 
 @st.composite
@@ -286,22 +289,24 @@ def eml_bytes(draw: st.DrawFn) -> bytes:
 @st.composite
 def well_formed_eml(draw: st.DrawFn) -> bytes:
     """An email that respects the intake contract: valid ids, short fields, no NUL, sane date."""
-    own = draw(_TOKEN)
+    own = draw(_SHORT_TOKEN)
     names = ["From", "To", "Subject", "Date", "Message-ID"]
     values = [
-        f"{draw(_TOKEN)}@{draw(_TOKEN)}.example",
+        f"{draw(_SHORT_TOKEN)}@{draw(_SHORT_TOKEN)}.example",
         "intake@funder.example",
-        draw(_ASCII),
+        draw(_PLAIN_ASCII),
         draw(ordinary_date()),
         f"<{own}@mail.example>",
     ]
     headers = list(zip(names, values, strict=True))
     if draw(st.booleans()):
-        headers.append(("In-Reply-To", f"<{draw(_TOKEN)}@mail.example>"))
+        headers.append(("In-Reply-To", f"<{draw(_SHORT_TOKEN)}@mail.example>"))
     if draw(st.booleans()):
-        refs = draw(st.lists(_TOKEN, min_size=1, max_size=3))
+        refs = draw(st.lists(_SHORT_TOKEN, min_size=1, max_size=3))
         headers.append(("References", " ".join(f"<{r}@mail.example>" for r in refs)))
-    extra = draw(st.lists(st.tuples(_TOKEN.map(lambda t: "X-" + t), _ASCII), max_size=4))
+    extra = draw(
+        st.lists(st.tuples(_SHORT_TOKEN.map(lambda t: "X-" + t), _PLAIN_ASCII), max_size=4)
+    )
     headers.extend(extra)
     leaves = st.builds(
         Leaf,
@@ -309,7 +314,7 @@ def well_formed_eml(draw: st.DrawFn) -> bytes:
         charset=st.sampled_from(["utf-8", "iso-8859-1", ""]),
         encoding=st.sampled_from(["", "base64", "quoted-printable"]),
         disposition=st.sampled_from(["", "attachment"]),
-        filename=_TOKEN.map(lambda t: t + ".pdf") | st.just(""),
+        filename=_SHORT_TOKEN.map(lambda t: t + ".pdf") | st.just(""),
         payload=_ASCII.map(str.encode),
     )
     tree = st.recursive(
@@ -317,7 +322,7 @@ def well_formed_eml(draw: st.DrawFn) -> bytes:
         lambda children: st.builds(
             Multi,
             subtype=st.sampled_from(["mixed", "alternative"]),
-            boundary=_TOKEN.map(lambda t: "b-" + t),
+            boundary=_SHORT_TOKEN.map(lambda t: "b-" + t),
             parts=st.lists(children, min_size=1, max_size=3).map(tuple),
             extra_params=st.just(""),
         ),

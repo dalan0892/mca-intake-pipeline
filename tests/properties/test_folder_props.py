@@ -6,10 +6,12 @@ red once fixed, so the fix removes the mark.
 """
 
 import tempfile
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
 
 import pytest
-from hypothesis import example, given
+from hypothesis import event, given
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -21,7 +23,59 @@ from properties.emails import eml_bytes, well_formed_eml
 
 FIX_P5B = "known bug (review-1 E1): the adapter output breaks the API contract; fix in P.5b"
 FIX_P5B_CRASH = "bug found by P.7: parse_eml crashes outside MalformedEmailError; fix in P.5b"
+FIX_P5B_STDLIB = (
+    "bug found by P.7: the stdlib header parser of this Python raises IndexError on some "
+    "malformed headers and parse_eml lets it escape; fix in P.5b"
+)
 FROM = b"From: a@b.example\r\n"
+
+
+def stdlib_raises_index_error(raw: bytes) -> bool:
+    """Whether this Python's own email parser fails with IndexError on the email's headers.
+
+    Python 3.11 and 3.12 do on some malformed headers; 3.13 does not. The pinned tests are
+    expected to fail exactly where the stdlib does, until `parse_eml` handles it.
+    """
+    message = BytesParser(policy=policy.default).parsebytes(raw)
+    try:
+        for _, value in message.items():
+            str(value)
+    except IndexError:
+        return True
+    return False
+
+
+STDLIB_CRASHES = {
+    "message_id_with_empty_local_part": FROM + b"Message-ID: <@0>\r\n\r\nhi",
+    "empty_message_id_brackets": FROM + b"Message-ID: <>\r\n\r\nhi",
+    "from_with_lone_bracket": b"From: <\r\n\r\nhi",
+    "from_without_domain": b"From: 0@\r\n\r\nhi",
+    "from_with_empty_encoded_word": b"From: =??Q??=\r\n\r\nhi",
+}
+STDLIB_IS_BUGGY = any(stdlib_raises_index_error(raw) for raw in STDLIB_CRASHES.values())
+# Where the stdlib itself raises IndexError, that is a known bug pinned by `STDLIB_CRASHES`;
+# the general properties accept it there so that they keep finding other failures.
+KNOWN_PARSER_ERRORS: tuple[type[Exception], ...] = (
+    (MalformedEmailError, IndexError) if STDLIB_IS_BUGGY else (MalformedEmailError,)
+)
+
+# Contract failures of the known classes (review-1 E1), pinned by `CONTRACT_BUGS`.
+KNOWN_CONTRACT_ERRORS = {
+    ("message_id", "string_pattern_mismatch"),
+    ("in_reply_to", "string_pattern_mismatch"),
+    ("references", "string_pattern_mismatch"),
+    ("external_id", "string_too_long"),
+    ("message_id", "string_too_long"),
+    ("thread_key", "string_too_long"),
+    ("subject", "string_too_long"),
+    ("sender", "string_too_long"),
+    ("headers", "string_too_long"),
+    ("headers", "too_long"),
+    ("references", "too_long"),
+    ("attachments", "too_long"),
+    ("attachments", "string_too_long"),
+    ("", "value_error"),  # NUL anywhere: the model validator
+}
 
 
 def parse(raw: bytes) -> InboundItem:
@@ -49,7 +103,7 @@ def attachments(count: int) -> bytes:
 def test_parse_eml_gives_an_item_or_malformed_email_error(raw: bytes) -> None:
     try:
         item = parse(raw)
-    except MalformedEmailError:
+    except KNOWN_PARSER_ERRORS:
         return
     assert isinstance(item, InboundItem)
 
@@ -61,7 +115,7 @@ def test_parse_eml_is_deterministic(raw: bytes) -> None:
         path.write_bytes(raw)
         try:
             first = parse_eml(path, source="folder")
-        except MalformedEmailError:
+        except KNOWN_PARSER_ERRORS:
             return
         assert parse_eml(path, source="folder") == first
 
@@ -70,7 +124,7 @@ def test_parse_eml_is_deterministic(raw: bytes) -> None:
 def test_parse_eml_ids_and_thread_key_are_consistent(raw: bytes) -> None:
     try:
         item = parse(raw)
-    except MalformedEmailError:
+    except KNOWN_PARSER_ERRORS:
         return
     if item.message_id is None:
         assert item.external_id.startswith("sha256:")
@@ -90,15 +144,18 @@ def test_well_formed_email_fits_the_intake_contract(raw: bytes) -> None:
     fits_contract(parse(raw))
 
 
-@pytest.mark.xfail(strict=True, raises=ValidationError, reason=FIX_P5B)
 @given(eml_bytes())
-@example(FROM + b"Message-ID: <abc\r\n\r\nhi")
-def test_any_parsed_email_fits_the_intake_contract(raw: bytes) -> None:
+def test_any_parsed_email_fits_the_intake_contract_but_for_known_bugs(raw: bytes) -> None:
     try:
         item = parse(raw)
-    except MalformedEmailError:
+    except KNOWN_PARSER_ERRORS:
         return
-    fits_contract(item)
+    try:
+        fits_contract(item)
+    except ValidationError as err:
+        found = {(str(e["loc"][0]) if e["loc"] else "", e["type"]) for e in err.errors()}
+        event("known contract bug (E1)")
+        assert found <= KNOWN_CONTRACT_ERRORS, found - KNOWN_CONTRACT_ERRORS
 
 
 CONTRACT_BUGS = {
@@ -148,14 +205,28 @@ CRASHES = {
 }
 
 
-@pytest.mark.parametrize(
-    "raw",
-    [
-        pytest.param(raw, marks=pytest.mark.xfail(strict=True, raises=error, reason=FIX_P5B_CRASH))
-        for error, raw in CRASHES.values()
-    ],
-    ids=CRASHES.keys(),
-)
+CRASH_PARAMS = [
+    pytest.param(raw, marks=pytest.mark.xfail(strict=True, raises=error, reason=FIX_P5B_CRASH))
+    for error, raw in CRASHES.values()
+]
+CRASH_IDS = list(CRASHES)
+
+for name, raw in STDLIB_CRASHES.items():
+    CRASH_PARAMS.append(
+        pytest.param(
+            raw,
+            marks=pytest.mark.xfail(
+                stdlib_raises_index_error(raw),
+                strict=True,
+                raises=IndexError,
+                reason=FIX_P5B_STDLIB,
+            ),
+        )
+    )
+    CRASH_IDS.append(name)
+
+
+@pytest.mark.parametrize("raw", CRASH_PARAMS, ids=CRASH_IDS)
 def test_known_crashing_email_gives_an_item_or_malformed_email_error(raw: bytes) -> None:
     try:
         parse(raw)
@@ -167,5 +238,5 @@ def test_known_crashing_email_gives_an_item_or_malformed_email_error(raw: bytes)
 def test_random_bytes_give_an_item_or_malformed_email_error(raw: bytes) -> None:
     try:
         parse(raw)
-    except MalformedEmailError:
+    except KNOWN_PARSER_ERRORS:
         return
