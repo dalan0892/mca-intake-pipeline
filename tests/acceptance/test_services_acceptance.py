@@ -952,7 +952,11 @@ def test_rule8_routers_contract_forbids_db_and_sqlalchemy() -> None:
         and {"mca_intake.db", "sqlalchemy"} <= set(contract["forbidden_modules"])
     ]
     assert matching
-    assert all(contract.get("include_external_packages") is True for contract in matching)
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    top_level = pyproject["tool"]["importlinter"].get("include_external_packages") is True
+    assert all(
+        top_level or contract.get("include_external_packages") is True for contract in matching
+    )
 
 
 def test_rule8_services_contract_forbids_api_core_adapters() -> None:
