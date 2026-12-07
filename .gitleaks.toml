@@ -29,6 +29,20 @@ description = "local development password and placeholders on local hosts"
 regexTarget = "match"
 regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|changeme)@(?:localhost|127\.0\.0\.1|\[::1\]|db|host)(?::\d+)?[.,]?$''']
 
+# A PostgreSQL URL whose query sets `host=` or `hostaddr=` connects where the query says,
+# whatever host the URL names, so its password is reported without the local exceptions above.
+# A variable reference is not a password and does not match. The key may be percent-encoded.
+# The match runs to the first whitespace, quote or `#`, so a path or an earlier query value
+# may hold any other character. Text glued to the URL (a Markdown link right after it, say)
+# can then add a host key that is not the URL's own: that is reported too, and the fix is a
+# space or a variable password.
+[[rules]]
+id = "database-url-host-override"
+description = "PostgreSQL URL with a password and a host set in its query"
+regex = '''(?i)\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):([^@/\s'"$]+)@[^/\s'"?#]*(?:/[^\s'"?#]*)?\?(?:[^\s'"#&]*&)*(?:h|%68)(?:o|%6f)(?:s|%73)(?:t|%74)(?:(?:a|%61)(?:d|%64)(?:d|%64)(?:r|%72))?='''
+secretGroup = 1
+keywords = ["postgres"]
+
 # A fake key in a test or an example is a whole placeholder value that starts with FAKE or
 # DUMMY (`fake-anthropic-key`, `dummy_token_1`). A real-looking key with FAKE inside it is
 # still reported.
