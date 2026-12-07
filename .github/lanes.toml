@@ -79,6 +79,7 @@ paths = [
     ".gitattributes",
     ".gitignore",
     ".gitleaks.toml",
+    ".gitleaksignore",
     ".pre-commit-config.yaml",
     "semgrep-rules/*",
     ".github/*",

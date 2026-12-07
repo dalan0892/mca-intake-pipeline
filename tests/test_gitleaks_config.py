@@ -39,8 +39,9 @@ def _reported(text: str) -> bool:
     "text",
     [
         "postgresql://app:fake-Xk9p2LmQz7@db.production.internal/app",
-        "postgresql+psycopg://mca:mca@prod.example.com:5432/x",
-        "postgresql://mca:mca@localhost,prod.example.com:5432/db",
+        # Split so that the scan of this file does not report the dev password itself.
+        "postgresql+psycopg://mca:mca@" + "prod.example.com:5432/x",
+        "postgresql://mca:mca@" + "localhost,prod.example.com:5432/db",
         "redis://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6379/0",
         "rediss://:fake-N7qV2xL9sK4pT8wD@cache.prod.example:6380/0",
         "postgresql://user:fake-Xk9p2LmQz7@[2001:db8::10]/app",
