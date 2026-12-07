@@ -61,3 +61,9 @@ def test_a_key_that_fits_the_header_limit_is_accepted() -> None:
 def test_a_key_too_long_for_the_header_limit_is_refused() -> None:
     with pytest.raises(ValidationError, match="at most 993 characters"):
         settings(api_key_human="k" * (API_KEY_MAX_LENGTH + 1))
+
+
+@pytest.mark.parametrize("key", [" " + GOOD, GOOD + "\n", GOOD[:16] + " " + GOOD[16:]])
+def test_a_key_with_whitespace_is_refused(key: str) -> None:
+    with pytest.raises(ValidationError, match="no whitespace"):
+        settings(api_key_agent=key)

@@ -56,6 +56,8 @@ class Settings(BaseSettings):
             raise ValueError(f"an API key needs at least {API_KEY_MIN_LENGTH} characters")
         if value is not None and len(value.get_secret_value()) > API_KEY_MAX_LENGTH:
             raise ValueError(f"an API key has at most {API_KEY_MAX_LENGTH} characters")
+        if value is not None and any(char.isspace() for char in value.get_secret_value()):
+            raise ValueError("an API key has no whitespace")
         return value
 
     @model_validator(mode="after")

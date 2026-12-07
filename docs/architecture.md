@@ -81,7 +81,9 @@ from HTTP:
 Every route but `GET /health` needs a key: `Authorization: Bearer <key>`. Each role has one
 static key in `.env`: `API_KEY_FILTER`, `API_KEY_AGENT`, `API_KEY_HUMAN` (`make keys` prints a
 new set; a key has at least 32 characters, the three differ, an empty one means the role
-cannot call the API). A key is rotated by changing `.env` and restarting the API.
+cannot call the API). A key is rotated by changing `.env` and recreating the API container (`make up`, which
+recreates a container whose environment changed; a plain restart keeps the old keys), then
+checking that the new key is accepted and the old one gets 401.
 
 - `api/auth.py` compares the token with every configured key with `hmac.compare_digest`; a
   header longer than 1000 characters is refused without comparing.
