@@ -46,7 +46,9 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 ```
 
 - **Sources are adapters.** The core knows one interface, `Source.fetch_new()`, which yields
-  `InboundItem`s. Nothing outside `adapters/` depends on a specific source.
+  `InboundItem`s, and a `SourceReject` (a reason code, no content) for an event that is not a
+  valid item. Every `InboundItem` fits the contract of `POST /inbound`. Nothing outside
+  `adapters/` depends on a specific source.
 - **The rules live in the services behind the API.** Dedup by Message-ID (else by
   `source + external_id`), the References lookup, file dedup by `case_id + sha256`, the
   open-case check (a closed case gives 409). A repeated call never creates anything twice.
@@ -65,7 +67,15 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   applies to every link or new case recorded with the agent's key.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
-  candidate case.
+  candidate case. A later copy of a stored email without a decision goes to the agent: the
+  headers of a copy never decide for the original.
+- **One bad email never stops the intake (quarantine).** A permanent refusal
+  (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) sets the email aside
+  as `rejected` with a reason code and the run goes on; nothing is stored for it. A transient
+  failure (`TransientError`: `ApiUnavailable` for the network, a timeout, 429 or 5xx) stops the
+  run, and so does any other API error (400, 401, 403, 404: configuration or code); the next run
+  goes on without creating anything twice. The filter logs one line per email with the outcome
+  and ids, never content.
 - **The agent (not built yet) decides the rest.** Anthropic SDK tool runner, one email per run, `max_turns`,
   a fixed model, only our tools (`list_new_emails`, `get_email`, `find_case`,
   `record_decision`, `flag_for_review`), which are thin wrappers over the API called from
@@ -90,13 +100,14 @@ Details, tables and data flow: `docs/architecture.md`.
 src/mca_intake/
   config.py       Settings (pydantic-settings) from env and .env, the API keys of the roles;
                   get_settings()
-  errors.py       project exceptions: IntakeError and its subclasses
+  errors.py       project exceptions: IntakeError and its subclasses (TransientError,
+                  PermanentError, ...)
   domain.py       types dictionary: StrEnums of statuses, decisions, roles, flag severities,
                   classifications and event types; the event payload schema (EVENT_PAYLOADS)
   core/           intake logic: filter.py (code filter); agent tools
-  adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource;
-                  intake_api.py: IntakeApiClient, intake_api_client() (HTTP client of the
-                  intake API, with the caller's key)
+  adapters/       base.py: Source protocol, InboundItem, SourceReject, Attachment; folder.py:
+                  FolderSource; intake_api.py: IntakeApiClient, intake_api_client() (HTTP
+                  client of the intake API, with the caller's key), ApiRejected, ApiUnavailable
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   services/       the intake rules, no HTTP: inbound.py (store, list new, read one email),
                   cases.py (candidates, search by company, case detail), decisions.py

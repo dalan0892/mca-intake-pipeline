@@ -1,7 +1,12 @@
 """Code filter: stores every email through the API and decides only duplicates and noise.
 
 Noise is judged by headers alone. Everything else stays undecided for the agent, with its
-candidate cases: a thread or a reference never decides by itself.
+candidate cases: a thread or a reference never decides by itself. A later copy of a stored
+email that has no decision yet goes to the agent as well: the headers of a copy never decide
+for the original.
+
+An email the source or the API refuses for good (`SourceReject`, `ApiRejected`) is set aside as
+`rejected` with a reason code and the run goes on; any other API error stops the run.
 """
 
 import logging
@@ -10,12 +15,17 @@ import uuid
 from dataclasses import dataclass
 from typing import Literal
 
-from mca_intake.adapters.base import InboundItem, Source
-from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
+from mca_intake.adapters.base import InboundItem, Source, SourceReject
+from mca_intake.adapters.intake_api import (
+    ApiRejected,
+    ApiUnavailable,
+    IntakeApiClient,
+    IntakeApiError,
+)
 
 logger = logging.getLogger(__name__)
 
-Outcome = Literal["duplicate", "noise", "agent"]
+Outcome = Literal["duplicate", "noise", "agent", "rejected"]
 
 _AUTO_REPLY_ANY_VALUE = {"x-autoreply", "x-autorespond"}
 _BULK_ANY_VALUE = {"list-id", "list-unsubscribe"}
@@ -29,10 +39,14 @@ _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s
 
 @dataclass(frozen=True, slots=True)
 class FilterResult:
-    """What the filter did with one email."""
+    """What the filter did with one email.
+
+    A `rejected` email was not stored: `inbound_item_id` is `None` and `reason` is a code
+    (`malformed_email`, `api_rejected_409`, `api_rejected_422`).
+    """
 
     external_id: str
-    inbound_item_id: uuid.UUID
+    inbound_item_id: uuid.UUID | None
     outcome: Outcome
     reason: str
     candidate_case_ids: tuple[uuid.UUID, ...]
@@ -104,31 +118,62 @@ def _filter_one(item: InboundItem, api: IntakeApiClient) -> FilterResult:
         return FilterResult(item.external_id, stored.id, "duplicate", "duplicate", ())
     candidates = api.candidates(stored.id)
     case_ids = tuple(candidate.case_id for candidate in candidates)
-    reason = noise_reason(item, has_candidate=bool(case_ids))
+    reason = None if stored.duplicate else noise_reason(item, has_candidate=bool(case_ids))
     if reason is None:
         return FilterResult(item.external_id, stored.id, "agent", "", case_ids)
     api.record_noise(stored.id, case_ids[0] if case_ids else None, reason)
     return FilterResult(item.external_id, stored.id, "noise", reason, case_ids)
 
 
+def _rejected(external_id: str, reason: str) -> FilterResult:
+    return FilterResult(external_id, None, "rejected", reason, ())
+
+
+def _filter_event(event: InboundItem | SourceReject, api: IntakeApiClient) -> FilterResult:
+    """The result for one event of the source; only an error that is not about it escapes."""
+    if isinstance(event, SourceReject):
+        return _rejected(event.external_id, event.reason)
+    where = f"(external_id={event.external_id})"
+    try:
+        return _filter_one(event, api)
+    except ApiRejected as err:
+        return _rejected(event.external_id, f"api_rejected_{err.status}")
+    except ApiUnavailable as err:
+        raise ApiUnavailable(f"{err} {where}") from err
+    except IntakeApiError as err:
+        raise IntakeApiError(f"{err} {where}") from err
+
+
+def _rejection_code(result: FilterResult) -> str:
+    """The reason code of a rejected email; empty otherwise, as a noise reason quotes headers."""
+    return result.reason if result.outcome == "rejected" else ""
+
+
+def _log(result: FilterResult) -> None:
+    """One line per email: the outcome and ids, and the code of a refusal; never content."""
+    logger.info(
+        "filter_email outcome=%s external_id=%s inbound_item_id=%s reason=%s",
+        result.outcome,
+        result.external_id,
+        result.inbound_item_id,
+        _rejection_code(result),
+    )
+
+
 def run_filter(source: Source, api: IntakeApiClient) -> list[FilterResult]:
     """Store every email of the source and decide duplicates and noise, in source order.
 
+    An email the source or the API refuses (409, 422) gives a `rejected` result and the run
+    goes on with the next one.
+
     Raises:
-        IntakeApiError: the API failed; emails before it are done, and a re-run of the same
-            source creates nothing twice.
+        ApiUnavailable: the API could not be reached or answered 429 or 5xx.
+        IntakeApiError: the API failed otherwise (400, 401, 403, 404 ...). Either way the
+            emails before it are done, and a re-run of the same source creates nothing twice.
     """
     results: list[FilterResult] = []
-    for item in source.fetch_new():
-        try:
-            result = _filter_one(item, api)
-        except IntakeApiError as err:
-            raise IntakeApiError(f"{err} (external_id={item.external_id})") from err
-        logger.info(
-            "filter outcome=%s inbound_item_id=%s external_id=%s",
-            result.outcome,
-            result.inbound_item_id,
-            result.external_id,
-        )
+    for event in source.fetch_new():
+        result = _filter_event(event, api)
+        _log(result)
         results.append(result)
     return results

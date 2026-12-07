@@ -48,9 +48,26 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 
 - The core knows one interface, `Source.fetch_new()`, yielding `InboundItem`: `source`,
   `external_id`, `thread_key`, `sender`, `body`, `attachments`, `received_at` and the email
-  headers (`Message-ID`, `In-Reply-To`, `References`).
+  headers (`Message-ID`, `In-Reply-To`, `References`). An event the source cannot turn into
+  an item comes as a `SourceReject` in its place (`source`, `external_id` such as the file
+  name, `reason` such as `malformed_email`; no content), and the read goes on.
 - `FolderSource` reads a folder of `.eml` files: `external_id` is the Message-ID, or
-  `sha256:<hex>` of the file when there is none; `thread_key` comes from the References chain.
+  `sha256:<hex>` of the file when there is no valid one; `thread_key` comes from the References
+  chain. A file without email headers gives a `SourceReject` (`malformed_email`). Every item
+  fits the contract of `POST /inbound`:
+  - a Message-ID is valid when it is one `<...>` without whitespace (`^<[^<>\s]+>$`) of at most
+    998 bytes in UTF-8; an invalid one is left out, and so is each invalid id of `In-Reply-To`
+    and `References` (the valid ones keep their order; ids are never joined across
+    whitespace);
+  - a header the standard library cannot parse keeps its raw text in `headers`; an unreadable
+    `From` gives an empty `sender`, and an unreadable `Date`, or one outside years 1 to 9999
+    in UTC, gives the file time;
+  - fields are cut to the contract's limits: `subject` 10 000 characters, a `sender` over 320
+    characters is left empty, a header name over 255 characters drops the header, a header
+    value is cut to 100 000 characters, the first 1000 headers, the first 500 `References`,
+    the first 200 attachments, a file name cut to 255 characters keeping an extension of up to
+    16 characters, `content_type` 255 characters;
+  - NUL (U+0000) is removed from every text field.
 - `GmailSource` reads all mail of a mailbox dedicated to intake, and its Spam folder once an
   hour. The service classifies every email itself and sets the labels `processed`,
   `ignored` and `needs-review`.
@@ -75,6 +92,10 @@ from HTTP:
   type follows from the payload's class (the reverse of `EVENT_PAYLOADS`); `DecisionPayload`
   serves both `case_linked` and `noise_received`, so the type is named there. A type that does
   not fit the payload is a `ValueError` and nothing is written.
+- Requests that PostgreSQL could not store or read back are a 422 (a pydantic validation
+  error) and write nothing: a `received_at` outside 0001-01-01T00:00:00Z to
+  9999-12-31T23:59:59Z once converted to UTC, and NUL (U+0000) in any text of an email, of a
+  decision (`reason`, `company`, `flag_kind`) or of a flag (`kind`, `reason`).
 
 ### API keys and roles
 
@@ -144,6 +165,31 @@ compared ignoring case.
 
 A thread or References match only gives a candidate case for the agent, because a broker
 can send a new company into an old thread.
+
+A later copy of a stored email (the same Message-ID, other delivery headers) never decides for
+the original: when the stored email has a decision the copy is a duplicate, and when it has
+none the copy goes to the agent with its candidates, whatever its own headers say.
+
+### Quarantine
+
+One bad email never stops the intake. Failures are of two kinds:
+
+- **Permanent** (`PermanentError`): this email is never accepted as it is. A `SourceReject`
+  from the source, or `ApiRejected` from the API client (409 or 422 on any call for the
+  email). The filter sets the email aside as `rejected` with a reason code
+  (`malformed_email`, `api_rejected_409`, `api_rejected_422`) and goes on with the next one.
+  Nothing is written for it; a rejected email is tried again on every run and shows only in
+  the run's results and log.
+- **Transient** (`TransientError`): `ApiUnavailable` from the API client (network error,
+  timeout, 429, 5xx). The run stops; the emails before it are done, and the next run picks up
+  the rest without creating anything twice.
+
+Any other API error (400, 401, 403, 404 ...) is a fault of the configuration or the code: the
+run stops with `IntakeApiError`. Error messages hold the method, the path, the status and the
+`external_id`, never the email.
+
+The filter logs one line per email: the outcome, `external_id`, `inbound_item_id` and, for a
+rejected email, the reason code; never headers, subject, body or sender.
 
 ## Agent
 

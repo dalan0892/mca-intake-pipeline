@@ -11,6 +11,7 @@ from datetime import datetime
 from typing import Annotated, Self
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     ConfigDict,
@@ -61,6 +62,15 @@ def _decision_class(value: object) -> object:
     return value
 
 
+def _without_nul(value: str) -> str:
+    """PostgreSQL text cannot hold U+0000, so such input is invalid."""
+    if "\x00" in value:
+        raise ValueError("must not contain NUL (U+0000) characters")
+    return value
+
+
+Text = Annotated[str, AfterValidator(_without_nul)]
+
 DecisionClass = Annotated[
     Classification,
     BeforeValidator(_decision_class),
@@ -74,13 +84,13 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: DecisionKind
-    reason: str = Field(default="", max_length=2000)
+    reason: Text = Field(default="", max_length=2000)
     confidence: float | None = Field(default=None, ge=0, le=1)
     case_id: uuid.UUID | None = None
-    company: str | None = Field(default=None, min_length=1, max_length=255)
+    company: Text | None = Field(default=None, min_length=1, max_length=255)
     previous_case_id: uuid.UUID | None = None
     classification: DecisionClass | None = None
-    flag_kind: str | None = Field(default=None, min_length=1, max_length=50)
+    flag_kind: Text | None = Field(default=None, min_length=1, max_length=50)
 
     @model_validator(mode="after")
     def _fields_fit_kind(self) -> Self:
@@ -141,9 +151,9 @@ class FlagIn(BaseModel):
 
     case_id: uuid.UUID | None = None
     inbound_item_id: uuid.UUID | None = None
-    kind: str = Field(min_length=1, max_length=50)
+    kind: Text = Field(min_length=1, max_length=50)
     severity: FlagSeverity
-    reason: str = Field(default="", max_length=2000)
+    reason: Text = Field(default="", max_length=2000)
 
     @model_validator(mode="after")
     def _has_subject(self) -> Self:

@@ -7,7 +7,7 @@ nothing. Email content is untrusted data and is stored as it came.
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Self
 
 from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field, model_validator
@@ -34,12 +34,22 @@ def _fits_header_bytes(value: str) -> str:
     return value
 
 
+def _within_calendar_in_utc(value: datetime) -> datetime:
+    """A time whose UTC moment is past year 9999 or before year 1 cannot be read back."""
+    try:
+        value.astimezone(UTC)
+    except OverflowError as err:
+        raise ValueError("must fall within years 1 to 9999 in UTC") from err
+    return value
+
+
 HeaderValue = Annotated[
     str, Field(min_length=1, max_length=HEADER_LENGTH), AfterValidator(_fits_header_bytes)
 ]
 MessageId = Annotated[HeaderValue, Field(pattern=MESSAGE_ID_PATTERN)]
 HeaderName = Annotated[str, Field(min_length=1, max_length=255)]
 HeaderText = Annotated[str, Field(max_length=100_000)]
+ReceivedAt = Annotated[AwareDatetime, AfterValidator(_within_calendar_in_utc)]
 
 
 class AttachmentIn(BaseModel):
@@ -67,7 +77,7 @@ class InboundIn(BaseModel):
     sender: str = Field(max_length=320)
     subject: str = Field(default="", max_length=10_000)
     body: str = Field(default="", max_length=5_000_000)
-    received_at: AwareDatetime
+    received_at: ReceivedAt
     headers: list[tuple[HeaderName, HeaderText]] = Field(default_factory=list, max_length=1000)
     attachments: list[AttachmentIn] = Field(default_factory=list, max_length=200)
 

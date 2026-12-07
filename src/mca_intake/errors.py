@@ -19,3 +19,11 @@ class ConflictError(IntakeError):
 
 class ValidationFailed(IntakeError):  # noqa: N818 - the project's error names say what failed
     """Input breaks a rule of the intake; the message says which rule."""
+
+
+class TransientError(IntakeError):
+    """A failure that may pass: the network, a timeout, a busy or failing server; retry later."""
+
+
+class PermanentError(IntakeError):
+    """A refusal that repeats on every retry: this input is never accepted as it is."""
