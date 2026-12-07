@@ -74,7 +74,6 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     kind: DecisionKind
-    decided_by: Role
     reason: str = Field(default="", max_length=2000)
     confidence: float | None = Field(default=None, ge=0, le=1)
     case_id: uuid.UUID | None = None
@@ -110,9 +109,6 @@ def decision_input_problems(decision: DecisionIn) -> list[str]:
         decision.flag_kind is not None or decision.classification is not None
     ):
         problems.append("flag_kind and classification are only for flag")
-    threshold = confidence_problem(decision.kind, decision.confidence, decision.decided_by)
-    if threshold is not None:
-        problems.append(threshold)
     return problems
 
 
@@ -147,7 +143,6 @@ class FlagIn(BaseModel):
     inbound_item_id: uuid.UUID | None = None
     kind: str = Field(min_length=1, max_length=50)
     severity: FlagSeverity
-    created_by: Role
     reason: str = Field(default="", max_length=2000)
 
     @model_validator(mode="after")
@@ -236,12 +231,15 @@ def _add_documents(session: Session, case_id: uuid.UUID, item: InboundItemRecord
         )
 
 
-def raise_flag(session: Session, flag_in: FlagIn) -> tuple[CaseFlag, bool]:
-    """The open flag with this case, email and kind, and whether this call created it."""
+def raise_flag(session: Session, flag_in: FlagIn, *, created_by: Role) -> tuple[CaseFlag, bool]:
+    """The open flag with this case, email and kind, and whether this call created it.
+
+    A new flag names `created_by` as its author; an open one keeps its own.
+    """
     case_id, item_id, kind = flag_in.case_id, flag_in.inbound_item_id, flag_in.kind
     inserted = session.execute(
         insert(CaseFlag)
-        .values(id=uuid.uuid4(), **flag_in.model_dump())
+        .values(id=uuid.uuid4(), created_by=created_by, **flag_in.model_dump())
         .on_conflict_do_nothing(
             index_elements=["case_id", "inbound_item_id", "kind"],
             index_where=text("resolved_at IS NULL"),
@@ -327,10 +325,9 @@ def _flag(
         inbound_item_id=item.id,
         kind=decision.flag_kind or "",
         severity=FlagSeverity.HARD,
-        created_by=fields.decided_by,
         reason=decision.reason,
     )
-    flag, created = raise_flag(session, flag_in)
+    flag, created = raise_flag(session, flag_in, created_by=fields.decided_by)
     severity_before = None if created else FlagSeverity(flag.severity)
     # A flag decision blocks the case: an open soft flag of the same kind becomes hard.
     # The decision is recorded once, so its event is written whether the flag is new or not.
@@ -401,7 +398,7 @@ def record_decision(
 def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
     """Raise a flag on behalf of `actor` unless the same one is open; the caller commits.
 
-    `actor` is the author of the flag and of its event, whatever `flag_in.created_by` says.
+    `actor` is the author of the flag and of its event.
 
     Raises:
         NotFoundError: the case or the email it names does not exist.
@@ -421,7 +418,7 @@ def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
         and session.get(Case, flag_in.case_id, with_for_update=key_share) is None
     ):
         raise NotFoundError(CASE_NOT_FOUND)
-    flag, created = raise_flag(session, flag_in.model_copy(update={"created_by": actor}))
+    flag, created = raise_flag(session, flag_in, created_by=actor)
     if created:
         record_event(session, flag.case_id, _flag_payload(flag))
     session.flush()

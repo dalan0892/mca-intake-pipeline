@@ -30,7 +30,7 @@ exports finished cases to Drive, HubSpot and Sheets, and drafts follow-up emails
 human approves before they are sent.
 
 What exists today: settings, the PostgreSQL schema with Alembic, the FastAPI app with
-`/health`, the inbound email API, the candidate-case lookup, decisions, flags and the case detail,
+`/health`, API keys per role, the inbound email API, the candidate-case lookup, decisions, flags and the case detail,
 the `Source` interface with a folder-of-`.eml` adapter, the HTTP client of the intake API, the code
 filter, the exam format and fixtures for intake cases 1, 2, 8, 10, 18 and 22, docker-compose and CI. Everything else in
 `docs/architecture.md` is the target design; build it only through approved steps.
@@ -56,6 +56,13 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   handler in `api/app.py` turns service errors into 404 / 409 / 422 and rolls the request back.
   Every event is written by `services/events.py` (`record_event`), its type taken from the
   payload's class.
+- **Every call to the API names its role with a key.** Each role (`filter`, `agent`,
+  `human`) has a static key in `.env` (`API_KEY_FILTER`, `API_KEY_AGENT`, `API_KEY_HUMAN`;
+  `make keys` generates them), sent as `Authorization: Bearer <key>`. Every route but
+  `/health` needs one: a missing or unknown key gives 401, a role outside the route's rights
+  403 (the matrix is in `docs/architecture.md`). The role of the key is the author of a
+  decision or a flag: request bodies carry no author, and the agent's confidence threshold
+  applies to every link or new case recorded with the agent's key.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
   candidate case.
@@ -81,18 +88,21 @@ Details, tables and data flow: `docs/architecture.md`.
 
 ```
 src/mca_intake/
-  config.py       Settings (pydantic-settings) from env and .env; get_settings()
+  config.py       Settings (pydantic-settings) from env and .env, the API keys of the roles;
+                  get_settings()
   errors.py       project exceptions: IntakeError and its subclasses
   domain.py       types dictionary: StrEnums of statuses, decisions, roles, flag severities,
                   classifications and event types; the event payload schema (EVENT_PAYLOADS)
   core/           intake logic: filter.py (code filter); agent tools
   adapters/       base.py: Source protocol, InboundItem, Attachment; folder.py: FolderSource;
-                  intake_api.py: IntakeApiClient (HTTP client of the intake API)
+                  intake_api.py: IntakeApiClient, intake_api_client() (HTTP client of the
+                  intake API, with the caller's key)
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   services/       the intake rules, no HTTP: inbound.py (store, list new, read one email),
                   cases.py (candidates, search by company, case detail), decisions.py
                   (decisions and flags), events.py (record_event); request and answer models
-  api/            app.py (create_app(), the service-error handler), deps.py (get_session,
+  api/            app.py (create_app(), the service-error handler), auth.py (API keys:
+                  current_role, require_role), deps.py (get_session,
                   SessionDep), inbound.py (POST /inbound, GET /inbound/new, GET /inbound/{id}),
                   cases.py (GET /inbound/{id}/candidates, GET /cases?company=, GET /cases/{id}),
                   decisions.py (POST /inbound/{id}/decision, POST /flags)
@@ -231,6 +241,9 @@ repository hygiene) fails unless it carries `lane:shared`, whatever other lane o
 - Letting email or PDF content act as instructions. It goes into prompts inside explicit tags
   as data and never picks recipients, tools or steps.
 - Writing to the database from anywhere but the API, including from the agent.
+- Calling the API with another role's key: the filter uses the filter key, the agent the
+  agent key; the human key belongs only to a person. Putting a key in the repository, a log
+  line, an exception message or an API answer.
 - Putting MCA-specific logic in the core; it belongs in `packs/mca/`.
 - Merging cases, or linking an email to a case by sender alone.
 - Secrets in the repository, logs or PRs. Secrets live only in `.env` (template
@@ -262,6 +275,7 @@ repository hygiene) fails unless it carries `lane:shared`, whatever other lane o
 
 ```bash
 make install    # package with dev tools + pre-commit hooks
+make keys       # print a new API key for each role, for .env (writes nothing)
 make format     # ruff fix + format
 make lint       # ruff check + format check
 make typecheck  # mypy --strict on src/mca_intake

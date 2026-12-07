@@ -29,6 +29,7 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | Schema and migrations | `src/mca_intake/db/`, `migrations/` | built |
 | `Source` interface, `FolderSource` | `src/mca_intake/adapters/` | built |
 | Intake rules (services: inbound, cases, decisions, events) | `src/mca_intake/services/` | built |
+| API keys per role (`filter`, `agent`, `human`) | `src/mca_intake/api/auth.py`, `src/mca_intake/config.py` | built |
 | Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py`, `src/mca_intake/services/inbound.py` | built |
 | Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py`, `src/mca_intake/services/cases.py` | built |
 | Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18, 22 |
@@ -64,7 +65,7 @@ from HTTP:
 - A service is a function with the session as its first parameter; the author of a decision or
   a flag is an explicit keyword parameter `actor` (a `Role`), which sets the confidence
   threshold (it applies to an agent) and the author written to the flag and the event. The
-  routers pass the author the request body names.
+  routers pass the role of the request's API key; request bodies carry no author.
 - A service never commits and raises only project exceptions (`NotFoundError`,
   `ConflictError`, `ExternalIdConflictError`, `ValidationFailed`). The routers in `api/` only
   parse the request, call a service, commit and answer; one exception handler in `api/app.py`
@@ -75,7 +76,41 @@ from HTTP:
   serves both `case_linked` and `noise_received`, so the type is named there. A type that does
   not fit the payload is a `ValueError` and nothing is written.
 
-The rules:
+### API keys and roles
+
+Every route but `GET /health` needs a key: `Authorization: Bearer <key>`. Each role has one
+static key in `.env`: `API_KEY_FILTER`, `API_KEY_AGENT`, `API_KEY_HUMAN` (`make keys` prints a
+new set; a key has at least 32 characters, the three differ, an empty one means the role
+cannot call the API). A key is rotated by changing `.env` and restarting the API.
+
+- `api/auth.py` compares the token with every configured key with `hmac.compare_digest`; a
+  header longer than 1000 characters is refused without comparing.
+- A missing header, another scheme, an empty or unknown key: 401
+  `{"detail": "missing or invalid API key"}` with `WWW-Authenticate: Bearer`.
+- A role outside the matrix: 403 `{"detail": "role <role> may not <action>"}`, for example
+  `role agent may not store emails`, `role filter may not record a link decision`,
+  `role filter may not raise flags`.
+- Both are decided before any database access and write nothing. They are logged as a
+  warning with the method, the path and (for 403) the role, never the key or the header.
+- The role of the key is the author: `decided_by` in the decision's event, `created_by` of a
+  flag and its event. A body that names an author (`decided_by`, `created_by`) is a 422.
+- With the agent's key a `link` or `new_case` needs `confidence >= 0.8`, else 422
+  (`an agent's <kind> needs confidence >= 0.8`) and nothing is written; a human's key has
+  no threshold.
+
+| Route | filter | agent | human |
+|---|---|---|---|
+| `POST /inbound` | yes | no | yes |
+| `GET /inbound/new`, `GET /inbound/{id}`, `GET /inbound/{id}/candidates`, `GET /cases`, `GET /cases/{id}` | yes | yes | yes |
+| `POST /inbound/{id}/decision` with `kind=noise` | yes | yes | yes |
+| `POST /inbound/{id}/decision` with `kind=link`, `new_case` or `flag` | no | yes | yes |
+| `POST /flags` | no | yes | yes |
+
+The filter and the agent call the API through `IntakeApiClient`
+(`intake_api_client(base_url, api_key)`), each with its own role's key; the human key
+belongs only to a person.
+
+### Rules
 
 - **Dedup of emails** by Message-ID across the whole database (one email can reach two
   mailboxes), otherwise by `(source, external_id)`. A duplicate writes nothing; the API

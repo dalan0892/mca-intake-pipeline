@@ -1,14 +1,20 @@
-"""HTTP client of our intake API: the only way code outside the API writes to the database."""
+"""HTTP client of our intake API: the only way code outside the API writes to the database.
+
+Build a client with `intake_api_client(base_url, api_key)`, or pass your own `httpx.Client`
+(a test client, say) and the key to `IntakeApiClient(http, api_key=...)`. The client sends
+the key as `Authorization: Bearer <key>` on every call; the role of the key is the author of
+what the call records. The key is never logged and never part of an error message.
+"""
 
 import uuid
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import httpx
-from pydantic import TypeAdapter, ValidationError
+from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from mca_intake.adapters.base import InboundItem
-from mca_intake.domain import DecisionKind, Role
+from mca_intake.domain import DecisionKind
 from mca_intake.errors import IntakeError
 
 
@@ -67,10 +73,19 @@ def inbound_payload(item: InboundItem) -> dict[str, Any]:
 
 
 class IntakeApiClient:
-    """Calls the intake API through the given `httpx.Client`, which sets the base URL."""
+    """Calls the intake API through the given `httpx.Client`, which sets the base URL.
 
-    def __init__(self, http: httpx.Client) -> None:
+    With `api_key`, every call carries it as a Bearer token; without one the `httpx.Client`
+    must send the `Authorization` header itself.
+    """
+
+    def __init__(self, http: httpx.Client, *, api_key: SecretStr | None = None) -> None:
         self._http = http
+        self._api_key = api_key
+
+    def close(self) -> None:
+        """Close the underlying `httpx.Client`."""
+        self._http.close()
 
     def store(self, item: InboundItem) -> Stored:
         """Store an email (`POST /inbound`); a duplicate comes back with `duplicate=True`."""
@@ -97,7 +112,6 @@ class IntakeApiClient:
             f"/inbound/{item_id}/decision",
             json={
                 "kind": DecisionKind.NOISE.value,
-                "decided_by": Role.FILTER.value,
                 "confidence": None,
                 "case_id": str(case_id) if case_id else None,
                 "reason": reason,
@@ -106,7 +120,7 @@ class IntakeApiClient:
 
     def _call(self, method: str, path: str, json: object = None) -> object:
         try:
-            response = self._http.request(method, path, json=json)
+            response = self._http.request(method, path, json=json, headers=self._auth_headers())
         except httpx.HTTPError as err:
             raise IntakeApiError(f"{method} {path}: {type(err).__name__}") from err
         if not response.is_success:
@@ -118,9 +132,29 @@ class IntakeApiClient:
         except ValueError as err:
             raise IntakeApiError(f"{method} {path}: response is not JSON") from err
 
+    def _auth_headers(self) -> dict[str, str] | None:
+        if self._api_key is None:
+            return None
+        return {"Authorization": f"Bearer {self._api_key.get_secret_value()}"}
+
     @staticmethod
     def _parse(adapter: TypeAdapter[_T], value: object, call: str) -> _T:
         try:
             return adapter.validate_python(value)
         except ValidationError as err:
             raise IntakeApiError(f"{call}: unexpected response") from err
+
+
+def intake_api_client(
+    base_url: str,
+    api_key: SecretStr,
+    *,
+    transport: httpx.BaseTransport | None = None,
+    timeout: float = 10.0,
+) -> IntakeApiClient:
+    """A client of the API at `base_url` that calls it with `api_key`; close it when done.
+
+    `transport` replaces the network, for example with `httpx.MockTransport` in tests.
+    """
+    http = httpx.Client(base_url=base_url, transport=transport, timeout=timeout)
+    return IntakeApiClient(http, api_key=api_key)

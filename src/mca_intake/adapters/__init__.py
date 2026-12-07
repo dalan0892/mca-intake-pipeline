@@ -2,7 +2,13 @@
 
 from mca_intake.adapters.base import Attachment, InboundItem, Source
 from mca_intake.adapters.folder import FolderSource, MalformedEmailError
-from mca_intake.adapters.intake_api import Candidate, IntakeApiClient, IntakeApiError, Stored
+from mca_intake.adapters.intake_api import (
+    Candidate,
+    IntakeApiClient,
+    IntakeApiError,
+    Stored,
+    intake_api_client,
+)
 
 __all__ = [
     "Attachment",
@@ -14,4 +20,5 @@ __all__ = [
     "MalformedEmailError",
     "Source",
     "Stored",
+    "intake_api_client",
 ]
