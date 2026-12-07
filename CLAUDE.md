@@ -62,7 +62,8 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   `/health` needs one: a missing or unknown key gives 401, a role outside the route's rights
   403 (the matrix is in `docs/architecture.md`). The role of the key is the author of a
   decision or a flag: request bodies carry no author, and the agent's confidence threshold
-  applies to every link or new case recorded with the agent's key.
+  applies to every link or new case recorded with the agent's key; the agent's noise is
+  recorded as a flag for a human.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
   candidate case.
