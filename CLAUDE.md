@@ -188,7 +188,7 @@ acceptance tests. Only the coordinator sets lane labels, and `lane:shared` (whic
 `scripts/`, `.github/` and the other shared files) is the coordinator's alone. The check
 runs the script and the lane map from the base branch, so a PR cannot widen its own lane;
 a PR that changes a CI gate (`.github/lanes.toml`, `scripts/check_lane.py`, a workflow,
-`.gitleaks.toml`, `.gitleaksignore`, or the tests of the lane check, the gitleaks config and
+`.gitleaks.toml`, `.gitleaks-dir.toml`, `.gitleaksignore`, or the tests of the lane check, the gitleaks config and
 repository hygiene) fails unless it carries `lane:shared`, whatever other lane owns the file.
 
 ## What is allowed
@@ -267,7 +267,7 @@ CI checks every PR; any failed check blocks the merge:
 |---|---|
 | Branch & PR title | a branch other than `feature/<name>` or `fix/<name>`; a title that is not Conventional Commits |
 | Lane ownership | a changed file outside the PR's `lane:<name>` labels, or no lane label |
-| Secrets | gitleaks finds a key, token, private key or database URL with a password anywhere in the git history or the working tree (`.gitleaks.toml`); inline `gitleaks:allow` comments do not count |
+| Secrets | gitleaks finds a key, token, private key or database URL with a password anywhere in the git history or the working tree (`.gitleaks.toml`; the working-tree scan also skips git-ignored tool caches, `.gitleaks-dir.toml`); inline `gitleaks:allow` comments do not count |
 | Lint & type check | ruff (including the complexity limits) or mypy |
 | Architecture rules | `make rules`: an import across a forbidden boundary, duplicated code, a semgrep rule |
 | Tests (Python 3.11), Tests (Python 3.12) | a failing test on PostgreSQL 16 with `REQUIRE_DB=1`; total coverage below 90%; coverage of the PR's changed lines below 90% (diff-cover) |

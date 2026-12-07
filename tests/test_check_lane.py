@@ -150,6 +150,7 @@ def test_main_checks_deleted_files(repo: Path) -> None:
         "scripts/check_lane.py",
         ".github/workflows/ci.yml",
         ".gitleaks.toml",
+        ".gitleaks-dir.toml",
         ".gitleaksignore",
         "tests/test_check_lane.py",
         "tests/test_gitleaks_config.py",

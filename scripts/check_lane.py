@@ -25,6 +25,7 @@ GUARD_FILES = (
     "scripts/check_lane.py",
     ".github/workflows/*",
     ".gitleaks.toml",
+    ".gitleaks-dir.toml",
     ".gitleaksignore",
     "tests/test_check_lane.py",
     "tests/test_gitleaks_config.py",

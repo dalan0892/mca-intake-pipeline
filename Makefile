@@ -32,7 +32,7 @@ rules:
 # Secrets in the whole git history and in the working tree.
 secrets:
 	$(GITLEAKS) git --config .gitleaks.toml --redact --ignore-gitleaks-allow .
-	$(GITLEAKS) dir --config .gitleaks.toml --redact --ignore-gitleaks-allow .
+	$(GITLEAKS) dir --config .gitleaks-dir.toml --redact --ignore-gitleaks-allow .
 
 # Database tests need PostgreSQL: `make db` starts it in Docker. Total coverage below 90%
 # fails (pyproject.toml, [tool.coverage.report]).
