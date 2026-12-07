@@ -35,7 +35,7 @@ regexes = ['''(?i)://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):(?:mca|pass|password|secret|
 [[rules]]
 id = "database-url-host-override"
 description = "PostgreSQL URL with a password and a host set in its query"
-regex = '''(?i)\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):([^@/\s'"$]+)@[^/\s'"?#]*(?:/[^\s'"?#]*)?\?(?:[^\s'"#&]*&)*host(?:addr)?='''
+regex = '''(?i)\bpostgres(?:ql)?(?:\+[a-z0-9]+)?://(?:\$\{[^}\s]*\}|[^:/@\s'"$]*):([^@/\s'"$]+)@[^/\s'"?#()<>;`]*(?:/[^\s'"?#()<>;`]*)?\?(?:[^\s'"#&()<>;`]*&)*host(?:addr)?='''
 secretGroup = 1
 keywords = ["postgres"]
 

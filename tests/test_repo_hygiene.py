@@ -27,7 +27,8 @@ def _git(*args: str) -> str:
 
 @pytest.fixture(scope="module")
 def tracked_files() -> list[str]:
-    return _git("ls-files").splitlines()
+    # NUL-separated, so paths with unusual characters come back unquoted.
+    return [path for path in _git("ls-files", "-z").split("\0") if path]
 
 
 @pytest.mark.parametrize("name", SECRET_FILES)

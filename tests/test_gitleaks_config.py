@@ -104,6 +104,8 @@ def test_real_or_remote_credentials_are_reported(text: str) -> None:
         "postgresql+psycopg://user:pass@host:5432/db",
         "postgresql://mca:mca@[::1]/app",
         "postgresql+psycopg://mca:mca@localhost:5432/mca_intake?sslmode=disable",
+        "[db](postgresql://mca:mca@"
+        + "localhost/app)[docs](https://example.com/connect?host=prod.example.com)",
         "See [Redis](redis://:mca@localhost).",
         "see redis://:mca@localhost, then",
         "postgresql://user:${POSTGRES_PASSWORD}@localhost/db?host=prod.example.com",
