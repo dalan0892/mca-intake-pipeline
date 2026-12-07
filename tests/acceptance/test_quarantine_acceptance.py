@@ -244,7 +244,7 @@ def test_rule2_parsed_item_fits_the_intake_contract(tmp_path: Path, raw: bytes) 
 BAD_MESSAGE_IDS = {
     "no_closing_bracket": "<abc@x.example",
     "no_opening_bracket": "abc@x.example>",
-    "no_brackets": "abc@x.example",
+    "space_without_brackets": "a b@x.example",
     "empty_brackets": "<>",
     "space_inside": "<a b@x.example>",
     "over_998_bytes": "<" + "a" * 997 + ">",
@@ -262,6 +262,35 @@ def test_rule3_bad_message_id_gives_no_message_id_and_a_file_hash_key(
     assert item.message_id is None
     assert item.external_id == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
     fits_contract(item)
+
+
+def test_rule3_bare_message_id_is_wrapped_in_angle_brackets(tmp_path: Path) -> None:
+    item = parse(tmp_path, FROM + b"Message-ID: abc@x.example\r\n\r\nhi")
+
+    assert (item.message_id, item.external_id) == ("<abc@x.example>", "<abc@x.example>")
+    fits_contract(item)
+
+
+def test_rule3_two_deliveries_of_one_bare_message_id_share_a_key(tmp_path: Path) -> None:
+    original = FROM + b"To: t@x.example\r\nMessage-ID: abc@x.example\r\n\r\nhi"
+    bcc_copy = (
+        b"Received: from mx.x.example by mx.y.example; Tue, 1 Dec 2026 15:00:00 +0000\r\n"
+        b"Delivered-To: bcc@y.example\r\n" + original
+    )
+
+    one = parse_eml(write(tmp_path, "a.eml", original), source="folder")
+    other = parse_eml(write(tmp_path, "b.eml", bcc_copy), source="folder")
+
+    assert one.external_id == other.external_id == "<abc@x.example>"
+
+
+def test_rule3_bare_message_id_over_998_bytes_once_wrapped_is_bad(tmp_path: Path) -> None:
+    path = write(tmp_path, "m.eml", FROM + b"Message-ID: " + b"a" * 997 + b"\r\n\r\nhi")
+
+    item = parse_eml(path, source="folder")
+
+    assert item.message_id is None
+    assert item.external_id == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def test_rule3_message_id_of_998_bytes_is_kept(tmp_path: Path) -> None:

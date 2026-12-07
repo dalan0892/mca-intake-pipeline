@@ -70,7 +70,7 @@ def encoded_word(draw: st.DrawFn) -> str:
 
 @st.composite
 def message_id(draw: st.DrawFn) -> str:
-    """A Message-ID value: well-formed, malformed (`<abc`, `abc>`, `abc`) or several ids."""
+    """A Message-ID value: well-formed, bare (`abc`), malformed (`<abc`, `abc>`) or several ids."""
     local = draw(_ASCII.filter(lambda s: "<" not in s and ">" not in s))
     domain = draw(_TOKEN)
     good = f"<{local}@{domain}>"
