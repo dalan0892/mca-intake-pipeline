@@ -1,0 +1,65 @@
+"""The database-URL rule of `.gitleaks.toml` reports real credentials and spares local ones.
+
+The rule's regexes use syntax shared by Go's RE2 and Python's `re`, so they are checked here
+without the gitleaks binary; `make secrets` and the CI job run gitleaks itself.
+"""
+
+import re
+import tomllib
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+RULE_ID = "database-url-with-password"
+
+
+def _rule() -> dict[str, Any]:
+    config = tomllib.loads((ROOT / ".gitleaks.toml").read_text(encoding="utf-8"))
+    rule: dict[str, Any] = next(r for r in config["rules"] if r["id"] == RULE_ID)
+    return rule
+
+
+def _reported(text: str) -> bool:
+    rule = _rule()
+    found = re.search(rule["regex"], text)
+    if found is None:
+        return False
+    for allowlist in rule["allowlists"]:
+        target = found.group(0) if allowlist["regexTarget"] == "match" else found.group(1)
+        if any(re.search(pattern, target) for pattern in allowlist["regexes"]):
+            return False
+    return True
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "postgresql://app:Xk9p2LmQz7@db.production.internal/app",
+        "postgresql+psycopg://mca:mca@prod.example.com:5432/x",
+        "postgresql://mca:mca@localhost,prod.example.com:5432/db",
+        "redis://:N7qV2xL9sK4pT8wD@cache.prod.example:6379/0",
+        "rediss://:N7qV2xL9sK4pT8wD@cache.prod.example:6380/0",
+        "postgresql://user:Xk9p2LmQz7@[2001:db8::10]/app",
+        "[x](redis://:N7qV2xL9sK4pT8wD@cache.prod.example:6379/0).",
+    ],
+)
+def test_real_or_remote_credentials_are_reported(text: str) -> None:
+    assert _reported(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "postgresql+psycopg://mca:mca@localhost:5432/mca_intake",
+        "postgresql+psycopg://${POSTGRES_USER:-mca}:${POSTGRES_PASSWORD:-mca}@db:5432/x",
+        "postgresql://user:secret@db failed",
+        "postgresql+psycopg://user:pass@host:5432/db",
+        "postgresql://mca:mca@[::1]/app",
+        "See [Redis](redis://:mca@localhost).",
+        "see redis://:mca@localhost, then",
+    ],
+)
+def test_local_development_urls_are_not_reported(text: str) -> None:
+    assert not _reported(text)
