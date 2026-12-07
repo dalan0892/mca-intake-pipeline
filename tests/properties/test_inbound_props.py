@@ -116,13 +116,6 @@ def test_a_nul_character_is_refused_with_422_and_writes_nothing(
         assert session.scalar(select(func.count()).select_from(InboundItemRecord)) == 0
 
 
-FIX_FAR_DATE = (
-    "bug found by P.7: received_at outside years 1..9999 in UTC is stored, then reading it "
-    "gives 500; fix with P.5b"
-)
-
-
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIX_FAR_DATE)
 @pytest.mark.parametrize("when", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:00:00-05:00"])
 def test_received_at_past_the_calendar_in_utc_is_refused_or_reads_back(
     migrated_engine: Engine, when: str

@@ -26,13 +26,12 @@ from mca_intake.db.models import (
 from mca_intake.domain import Role
 from properties.api import api_on_rollback
 
-# NUL is left out: a NUL in a decision or a flag is a known 500 with its own tests below,
-# and would hide every other failure here.
+# NUL is left out: a NUL in a decision or a flag is refused with 422, checked by its own
+# test below.
 _TEXT = st.text(
     alphabet=st.characters(codec="utf-8", exclude_categories=["Cs"], exclude_characters="\x00"),
     max_size=20,
 )
-FIX_NUL = "bug found by P.7: a NUL in a decision or a flag gives 500, not 422; fix in P.5c"
 
 
 def _field(values: st.SearchStrategy[Any]) -> st.SearchStrategy[Any]:
@@ -257,7 +256,6 @@ NUL_BODIES = {
 
 
 @pytest.mark.db
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason=FIX_NUL)
 @pytest.mark.parametrize(("route", "role", "body"), NUL_BODIES.values(), ids=NUL_BODIES.keys())
 def test_a_nul_character_in_a_decision_or_flag_is_refused_with_422(
     migrated_engine: Engine, route: str, role: Role, body: dict[str, Any]
