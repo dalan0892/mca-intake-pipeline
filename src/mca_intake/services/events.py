@@ -6,6 +6,8 @@ error and nothing is written.
 """
 
 import uuid
+from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Final, get_args
 
 from pydantic import BaseModel, RootModel
@@ -31,7 +33,9 @@ def _event_types_by_class() -> dict[type[BaseModel], frozenset[EventType]]:
     return {payload_class: frozenset(types) for payload_class, types in found.items()}
 
 
-EVENT_TYPES_BY_PAYLOAD: Final = _event_types_by_class()
+EVENT_TYPES_BY_PAYLOAD: Final[Mapping[type[BaseModel], frozenset[EventType]]] = MappingProxyType(
+    _event_types_by_class()
+)
 """The event types each payload class can be written as (the reverse of `EVENT_PAYLOADS`)."""
 
 
