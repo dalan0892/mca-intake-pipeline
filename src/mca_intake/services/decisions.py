@@ -123,6 +123,22 @@ def confidence_problem(kind: DecisionKind, confidence: float | None, actor: Role
     return None
 
 
+AGENT_NOISE_FLAG = "agent_noise"
+
+
+def as_recorded(decision: DecisionIn, actor: Role) -> DecisionIn:
+    """The decision as it is recorded: an agent's noise becomes a flag for a human."""
+    if actor != Role.AGENT or decision.kind != DecisionKind.NOISE:
+        return decision
+    return decision.model_copy(
+        update={
+            "kind": DecisionKind.FLAG,
+            "flag_kind": AGENT_NOISE_FLAG,
+            "classification": Classification.NOISE,
+        }
+    )
+
+
 class DecisionOut(BaseModel):
     """The decision as stored."""
 
@@ -347,8 +363,9 @@ def record_decision(
 ) -> DecisionOut:
     """Apply a decision to an email once on behalf of `actor`; the caller commits.
 
-    `actor` is the author of the decision: the confidence threshold applies to an agent, and
-    the events and the flag name `actor` as their author.
+    `actor` is the author of the decision: the confidence threshold applies to an agent, an
+    agent's noise is recorded as a flag for a human, and the events and the flag name `actor`
+    as their author.
 
     Raises:
         ValidationFailed: an agent's link or new case is below the confidence threshold.
@@ -358,6 +375,7 @@ def record_decision(
     threshold = confidence_problem(decision.kind, decision.confidence, actor)
     if threshold is not None:
         raise ValidationFailed(threshold)
+    decision = as_recorded(decision, actor)
     item = session.get(InboundItemRecord, item_id, with_for_update=True, populate_existing=True)
     if item is None:
         raise NotFoundError(ITEM_NOT_FOUND)
