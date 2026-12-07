@@ -1,8 +1,9 @@
 """The source interface: the only thing the core knows about where applications come from.
 
 Each source (Gmail, web form, Drive upload, webhook, local folder) is an adapter that turns
-its native events into `InboundItem`s. Nothing outside an adapter may depend on a specific
-source.
+its native events into `InboundItem`s. An event the source cannot turn into an item (a file
+that is not an email, say) comes out as a `SourceReject` instead, so one bad event never stops
+the read. Nothing outside an adapter may depend on a specific source.
 """
 
 import hashlib
@@ -61,6 +62,19 @@ class InboundItem:
     part_types: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True, slots=True)
+class SourceReject:
+    """An event the source could not turn into an `InboundItem`; it carries no content.
+
+    `external_id` names the event in the source (a file name, a source message id) and
+    `reason` is a short code such as `malformed_email`.
+    """
+
+    source: str
+    external_id: str
+    reason: str
+
+
 @runtime_checkable
 class Source(Protocol):
     """A source of inbound items."""
@@ -70,6 +84,10 @@ class Source(Protocol):
         """Stable source name stored in `inbound_items.source`, e.g. `gmail`."""
         ...
 
-    def fetch_new(self) -> Iterable[InboundItem]:
-        """Return items that have not been fetched before; duplicates are dropped downstream."""
+    def fetch_new(self) -> Iterable[InboundItem | SourceReject]:
+        """Return items that have not been fetched before; duplicates are dropped downstream.
+
+        An event that is not a valid item comes as a `SourceReject` in its place, and the
+        read goes on with the next one.
+        """
         ...

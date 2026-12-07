@@ -57,15 +57,12 @@ _SHORT_TOKEN = st.text(alphabet=_TOKEN_CHARS, min_size=1, max_size=40)
 
 
 @st.composite
-def encoded_word(draw: st.DrawFn, *, line_breaks: bool = True) -> str:
-    """An RFC 2047 encoded word, sometimes with an unknown charset or bytes that do not decode.
-
-    With `line_breaks=False` the decoded bytes never hold CR or LF.
+def encoded_word(draw: st.DrawFn) -> str:
+    """An RFC 2047 encoded word, sometimes with an unknown charset, bytes that do not decode,
+    or an encoded CR or LF.
     """
     charset = draw(st.sampled_from(CHARSETS))
     raw = draw(st.one_of(_TEXT.map(str.encode), st.binary(max_size=20)))
-    if not line_breaks:
-        raw = raw.replace(b"\r", b"").replace(b"\n", b"")
     if draw(st.booleans()):
         return f"=?{charset}?b?{base64.b64encode(raw).decode()}?="
     return f"=?{charset}?q?{quopri.encodestring(raw, header=True).decode()}?="
@@ -73,7 +70,7 @@ def encoded_word(draw: st.DrawFn, *, line_breaks: bool = True) -> str:
 
 @st.composite
 def message_id(draw: st.DrawFn) -> str:
-    """A Message-ID value: well-formed, malformed (`<abc`, `abc>`, `abc`) or several ids."""
+    """A Message-ID value: well-formed, bare (`abc`), malformed (`<abc`, `abc>`) or several ids."""
     local = draw(_ASCII.filter(lambda s: "<" not in s and ">" not in s))
     domain = draw(_TOKEN)
     good = f"<{local}@{domain}>"
@@ -96,12 +93,10 @@ def message_id(draw: st.DrawFn) -> str:
 
 @st.composite
 def email_date(draw: st.DrawFn) -> str:
-    """A Date value, from ordinary to the calendar's edges and outright nonsense.
-
-    Year 9999 is left out: a time late on 31 Dec 9999 west of UTC is a known crash, pinned
-    by its own test, and would hide every other failure of the properties that use this.
+    """A Date value, from ordinary to the calendar's edges (late on 31 Dec 9999 west of UTC
+    is past the calendar in UTC) and outright nonsense.
     """
-    year = draw(st.sampled_from([1, 70, 1900, 1970, 2026, 2038, 9998, 99999]))
+    year = draw(st.sampled_from([1, 70, 1900, 1970, 2026, 2038, 9998, 9999, 99999]))
     day = draw(st.integers(0, 32))
     hour = draw(st.integers(0, 25))
     offset = draw(st.sampled_from(["+0000", "-0500", "+1400", "-1200", "+9999", "GMT", ""]))
@@ -129,9 +124,7 @@ def header_value(name: str) -> st.SearchStrategy[str]:
     if name == "Date":
         return email_date()
     if name in ADDRESS_HEADERS:
-        # An encoded CR or LF in an address header is a known crash with its own test; here
-        # it would hide every other failure.
-        word = encoded_word(line_breaks=False)
+        word = encoded_word()
         address = st.builds(lambda a, b: f"{a}@{b}.example", _TOKEN, _TOKEN)
         return st.one_of(
             address,

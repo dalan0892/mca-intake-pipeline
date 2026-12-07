@@ -10,7 +10,8 @@ from pathlib import Path
 import pytest
 
 from mca_intake.adapters import FolderSource, InboundItem, MalformedEmailError, Source
-from mca_intake.adapters.folder import thread_key
+from mca_intake.adapters.base import SourceReject
+from mca_intake.adapters.folder import parse_eml, thread_key
 from mca_intake.errors import IntakeError
 
 ROOT_ID = "<CAJ7kd9Xq3@mail.gmail.com>"
@@ -50,6 +51,7 @@ def write_eml(folder: Path) -> WriteEml:
 def read_one(folder: Path) -> InboundItem:
     items = list(FolderSource(folder).fetch_new())
     assert len(items) == 1
+    assert isinstance(items[0], InboundItem)
     return items[0]
 
 
@@ -482,15 +484,21 @@ def test_missing_folder_raises(tmp_path: Path) -> None:
         FolderSource(tmp_path / "missing")
 
 
-# 17. A file that is not an email stops the read and names the file.
+# 17. A file that is not an email is rejected by name, and the read goes on.
 @pytest.mark.parametrize("content", [b"", b"\x00\x01 just some bytes\n"])
-def test_file_without_headers_raises_with_its_name(
+def test_file_without_headers_is_rejected_with_its_name(
     folder: Path, write_eml: WriteEml, content: bytes
 ) -> None:
     write_eml("broken.eml", content)
+    write_eml("ok.eml", make_email(Message_ID=ROOT_ID))
 
+    rejected, item = list(FolderSource(folder).fetch_new())
+    assert rejected == SourceReject(
+        source="folder", external_id="broken.eml", reason="malformed_email"
+    )
+    assert isinstance(item, InboundItem)
     with pytest.raises(MalformedEmailError, match=r"broken\.eml") as error:
-        read_one(folder)
+        parse_eml(folder / "broken.eml", source="folder")
     assert isinstance(error.value, IntakeError)
 
 
@@ -514,7 +522,11 @@ def test_thread_of_submission_auto_reply_and_reply_shares_thread_key(
         make_email(Message_ID="<reply@x>", In_Reply_To=OUR_ID, References=references),
     )
 
-    keys = {item.thread_key for item in FolderSource(folder).fetch_new()}
+    keys = {
+        item.thread_key
+        for item in FolderSource(folder).fetch_new()
+        if isinstance(item, InboundItem)
+    }
 
     assert keys == {ROOT_ID}
 

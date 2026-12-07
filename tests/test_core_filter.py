@@ -28,7 +28,6 @@ from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
 from mca_intake.core.filter import FilterResult, noise_reason, run_filter
 from mca_intake.db.models import Case, InboundItemRecord, Outbox
 from mca_intake.domain import Role
-from mca_intake.errors import IntakeError
 
 SUBMISSION_ID = "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>"
 REQUEST_ID = "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
@@ -509,35 +508,39 @@ class TestRunFilter:
         assert b"%PDF" not in post.content
 
     # F3
-    def test_f3_api_error_stops_the_run_after_the_emails_before_it(
+    def test_f3_email_the_api_refuses_is_rejected_and_the_run_goes_on(
         self, api: IntakeApiClient, client: TestClient, session: Session
     ) -> None:
         first = case_1()
         clash = replace(case_2(), external_id=first.external_id)
         last = email(message_id="<after-the-error@x.example>")
 
-        with pytest.raises(IntakeApiError) as raised:
-            run_filter(source(first, clash, last), api)
+        results = run_filter(source(first, clash, last), api)
 
-        assert isinstance(raised.value, IntakeError)
+        assert [r.outcome for r in results] == ["agent", "rejected", "agent"]
+        rejected = results[1]
+        assert (rejected.external_id, rejected.inbound_item_id, rejected.reason) == (
+            first.external_id,
+            None,
+            "api_rejected_409",
+        )
         assert rows_with_message_id(session, SUBMISSION_ID) == 1
-        assert rows_with_message_id(session, "<after-the-error@x.example>") == 0
-        message = str(raised.value)
-        for part in ("POST", "/inbound", "409", first.external_id):
-            assert part in message
+        assert rows_with_message_id(session, str(clash.message_id)) == 0
+        assert rows_with_message_id(session, "<after-the-error@x.example>") == 1
 
-    def test_f3_rerun_after_an_error_does_not_store_twice(
+    def test_f3_rerun_after_a_rejection_does_not_store_twice(
         self, api: IntakeApiClient, client: TestClient, session: Session
     ) -> None:
         first = case_1()
         clash = replace(case_2(), external_id=first.external_id)
-        with pytest.raises(IntakeApiError):
-            run_filter(source(first, clash), api)
+        run_filter(source(first, clash), api)
 
-        [again] = run_filter(source(first), api)
+        again, rejected = run_filter(source(first, clash), api)
 
         assert rows_with_message_id(session, SUBMISSION_ID) == 1
+        assert rows_with_message_id(session, str(clash.message_id)) == 0
         assert again.outcome == "agent"
+        assert rejected.outcome == "rejected"
         assert new_ids(client).count(str(again.inbound_item_id)) == 1
 
     # F4
@@ -603,7 +606,7 @@ class TestRunFilter:
         assert rows_with_message_id(session, SUBMISSION_ID) == 1
         assert new_ids(client).count(str(first.inbound_item_id)) == 1
 
-    def test_f5_stored_noise_without_a_decision_is_decided_on_the_next_run(
+    def test_f5_stored_noise_without_a_decision_goes_to_the_agent_on_the_next_run(
         self, api: IntakeApiClient, client: TestClient, requests: list[httpx.Request]
     ) -> None:
         item = case_8()
@@ -613,10 +616,10 @@ class TestRunFilter:
 
         [result] = run_filter(source(item), api)
 
-        assert result.outcome == "noise"
+        assert result.outcome == "agent"
         assert result.inbound_item_id == interrupted.id
-        assert len(decision_calls(requests, interrupted.id)) == 1
-        assert stored(client, interrupted.id)["classification"] == "noise"
+        assert decision_calls(requests, interrupted.id) == []
+        assert stored(client, interrupted.id)["classification"] is None
 
     def test_f5_same_email_twice_in_one_run_stores_it_once(
         self, api: IntakeApiClient, session: Session
@@ -917,7 +920,7 @@ class TestRunFilter:
             assert "auto-replied" not in repr(record.__dict__)
 
 
-# --- F3 without a database: any non-2xx answer stops the run ----------------------------
+# --- F3 without a database: 409/422 reject one email, any other non-2xx stops the run ----
 
 
 def mock_api(handler: Any) -> IntakeApiClient:
@@ -926,7 +929,7 @@ def mock_api(handler: Any) -> IntakeApiClient:
     )
 
 
-@pytest.mark.parametrize("status", [400, 404, 409, 422, 500, 503])
+@pytest.mark.parametrize("status", [400, 404, 500, 503])
 def test_f3_non_2xx_on_store_raises_and_stops(status: int) -> None:
     seen: list[str] = []
 
@@ -966,16 +969,45 @@ def test_f3_error_on_a_later_call_for_an_email_stops_the_run() -> None:
         assert part in str(raised.value)
 
 
-def test_f3_error_on_recording_noise_stops_the_run() -> None:
+@pytest.mark.parametrize("status", [409, 422])
+def test_f3_409_or_422_on_store_rejects_only_that_email(status: int) -> None:
+    seen: list[str] = []
+    second_id = uuid.uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/inbound":
+            seen.append(body_of(request)["external_id"])
+            if len(seen) == 1:
+                return httpx.Response(status, json={"detail": "nope"})
+            return httpx.Response(201, json={"id": str(second_id), "duplicate": False})
+        if request.url.path == f"/inbound/{second_id}/candidates":
+            return httpx.Response(200, json=[])
+        raise AssertionError(f"unexpected call {request.method} {request.url.path}")
+
+    items = [email(message_id="<one@x.example>"), email(message_id="<two@x.example>")]
+
+    results = run_filter(source(*items), mock_api(handler))
+
+    assert seen == ["<one@x.example>", "<two@x.example>"]
+    assert [(r.external_id, r.outcome, r.inbound_item_id, r.reason) for r in results] == [
+        ("<one@x.example>", "rejected", None, f"api_rejected_{status}"),
+        ("<two@x.example>", "agent", second_id, ""),
+    ]
+
+
+def test_f3_409_on_recording_noise_rejects_only_that_email() -> None:
     item_id = uuid.uuid4()
+    next_id = uuid.uuid4()
+    ids = {"<away@x.example>": item_id, "<next@x.example>": next_id}
     stored_ids: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
         if request.method == "POST" and path == "/inbound":
-            stored_ids.append(body_of(request)["external_id"])
-            return httpx.Response(201, json={"id": str(item_id), "duplicate": False})
-        if path == f"/inbound/{item_id}/candidates":
+            external_id = body_of(request)["external_id"]
+            stored_ids.append(external_id)
+            return httpx.Response(201, json={"id": str(ids[external_id]), "duplicate": False})
+        if path in (f"/inbound/{item_id}/candidates", f"/inbound/{next_id}/candidates"):
             return httpx.Response(200, json=[])
         if path == f"/inbound/{item_id}/decision":
             return httpx.Response(409, json={"detail": "inbound item already has another decision"})
@@ -983,9 +1015,10 @@ def test_f3_error_on_recording_noise_stops_the_run() -> None:
 
     noise = email(("X-Autoreply", "yes"), message_id="<away@x.example>")
 
-    with pytest.raises(IntakeApiError) as raised:
-        run_filter(source(noise, email(message_id="<next@x.example>")), mock_api(handler))
+    results = run_filter(source(noise, email(message_id="<next@x.example>")), mock_api(handler))
 
-    assert stored_ids == ["<away@x.example>"]
-    for part in ("POST", f"/inbound/{item_id}/decision", "409", "<away@x.example>"):
-        assert part in str(raised.value)
+    assert stored_ids == ["<away@x.example>", "<next@x.example>"]
+    assert [(r.external_id, r.outcome, r.inbound_item_id, r.reason) for r in results] == [
+        ("<away@x.example>", "rejected", None, "api_rejected_409"),
+        ("<next@x.example>", "agent", next_id, ""),
+    ]

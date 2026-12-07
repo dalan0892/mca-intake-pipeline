@@ -2,27 +2,86 @@
 
 Pure parsing: no database and no network. The folder is read without state, so every
 `fetch_new()` returns every email in it; the API drops what it has seen before.
+
+Every item fits the contract of the intake API (`POST /inbound`): a bare Message-ID without
+angle brackets or whitespace is wrapped in them; a Message-ID or a reply id
+that is not one `<...>` without whitespace, or is longer than 998 bytes, is left out (an email
+without a valid Message-ID is keyed by the hash of its file); a header the standard library
+cannot parse keeps its raw text (an unreadable `From` gives no sender, an unreadable `Date` the
+file time); text fields are cut to the contract's limits and lose their NUL characters.
 """
 
 import hashlib
 import mimetypes
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from email import policy
+from email.errors import MessageError
 from email.message import EmailMessage, Message, MIMEPart
 from email.parser import BytesParser
+from email.policy import EmailPolicy
 from html.parser import HTMLParser
 from pathlib import Path
 
-from mca_intake.adapters.base import Attachment, InboundItem
+from mca_intake.adapters.base import Attachment, InboundItem, SourceReject
 from mca_intake.errors import IntakeError
 
-_MESSAGE_ID = re.compile(r"<[^<>]+>")
+MALFORMED_EMAIL = "malformed_email"
+"""Reason of a `SourceReject` for a file that is not an email."""
+
+SUBJECT_LIMIT = 10_000
+SENDER_LIMIT = 320
+BODY_LIMIT = 5_000_000
+HEADER_NAME_LIMIT = 255
+HEADER_VALUE_LIMIT = 100_000
+HEADER_COUNT_LIMIT = 1000
+REFERENCES_LIMIT = 500
+ID_BYTES_LIMIT = 998
+ATTACHMENT_LIMIT = 200
+FILENAME_LIMIT = 255
+KEPT_EXTENSION_LIMIT = 16
+CONTENT_TYPE_LIMIT = 255
+
+# What the standard library raises on malformed headers and parts, depending on the version.
+_PARSE_ERRORS = (
+    LookupError,
+    ValueError,
+    OverflowError,
+    TypeError,
+    AttributeError,
+    AssertionError,
+    NameError,  # UnboundLocalError inside the address parser of some versions
+    MessageError,
+)
+_VALID_ID = re.compile(r"<[^<>\s\x00]+>")
+_ID_TOKEN = re.compile(r"<[^<>]*>")
+_NOT_BARE = re.compile(r"[<>\s\x00]")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _NEWLINES = re.compile(r"\r\n?")
+_LINE_BREAKS = re.compile(r"[\r\n]")
+_DEFAULT_TYPE = "text/plain"
+_UNKNOWN_TYPE = "application/octet-stream"
 _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
 _HTML_SKIPPED = {"script", "style"}
+
+
+class _TolerantPolicy(EmailPolicy):
+    """The default policy, but a header the standard library cannot parse stays its raw text.
+
+    The parser itself reads `Content-Type` and friends through this, so without it one bad
+    header would fail the whole file.
+    """
+
+    def header_fetch_parse(self, name: str, value: str) -> str:
+        try:
+            parsed: str = super().header_fetch_parse(name, value)  # a header object, a str
+        except _PARSE_ERRORS:
+            return _from_raw(value)
+        return parsed
+
+
+_POLICY = _TolerantPolicy()
 
 
 class MalformedEmailError(IntakeError):
@@ -39,43 +98,54 @@ class FolderSource:
             raise FileNotFoundError(f"No such folder: {folder}")
         self._folder = folder
 
-    def fetch_new(self) -> Iterator[InboundItem]:
-        """Return every email of the folder, ordered by file name."""
+    def fetch_new(self) -> Iterator[InboundItem | SourceReject]:
+        """Return every email of the folder, ordered by file name.
+
+        A file that is not an email comes as a `SourceReject` (`malformed_email`, keyed by the
+        file name) in its place.
+        """
         paths = sorted(p for p in self._folder.glob("*.eml") if p.is_file())
         for path in paths:
-            yield parse_eml(path, source=self.name)
+            yield self._read(path)
+
+    def _read(self, path: Path) -> InboundItem | SourceReject:
+        try:
+            return parse_eml(path, source=self.name)
+        except MalformedEmailError:
+            return SourceReject(source=self.name, external_id=path.name, reason=MALFORMED_EMAIL)
 
 
 def parse_eml(path: Path, *, source: str) -> InboundItem:
-    """Turn one `.eml` file into an `InboundItem`.
+    """Turn one `.eml` file into an `InboundItem` that fits the intake API contract.
 
     Raises:
-        MalformedEmailError: the file has no email headers.
+        MalformedEmailError: the file has no email headers; nothing else is raised for the
+            content of the file.
     """
     raw = path.read_bytes()
-    message = BytesParser(policy=policy.default).parsebytes(raw)
+    message = BytesParser(policy=_POLICY).parsebytes(raw)
     if not isinstance(message, EmailMessage) or not message.keys():
         raise MalformedEmailError(f"{path.name}: no email headers")
 
-    message_id = _first_id(message.get("Message-ID"))
-    in_reply_to = _first_id(message.get("In-Reply-To"))
-    references = _all_ids(message.get("References"))
-    parts = list(_leaf_parts(message))
+    message_id = _valid_id(_bracketed(_raw_header(message, "Message-ID")))
+    in_reply_to = next(iter(_ids(_raw_header(message, "In-Reply-To"))), None)
+    references = _ids(_raw_header(message, "References"))[:REFERENCES_LIMIT]
+    headers = _headers(message)
     external_id = message_id or "sha256:" + hashlib.sha256(raw).hexdigest()
     return InboundItem(
         source=source,
         external_id=external_id,
         sender=_sender(message),
         received_at=_received_at(message, path),
-        body=_body(message),
+        body=_clean(_body(message))[:BODY_LIMIT],
         thread_key=thread_key(references, in_reply_to, external_id),
-        attachments=_attachments(parts),
+        attachments=_attachments(list(_leaf_parts(message))),
         message_id=message_id,
         in_reply_to=in_reply_to,
         references=references,
-        subject=str(message.get("Subject", "")).strip(),
-        headers=tuple((name, str(value)) for name, value in message.items()),
-        part_types=tuple(part.get_content_type() for part in message.walk()),
+        subject=_subject(headers),
+        headers=_limited_headers(headers),
+        part_types=tuple(_content_type(part) for part in message.walk()),
     )
 
 
@@ -86,48 +156,129 @@ def thread_key(references: tuple[str, ...], in_reply_to: str | None, own_id: str
     return in_reply_to or own_id
 
 
-def _all_ids(value: object) -> tuple[str, ...]:
+def _as_text(value: str) -> str:
+    """Valid Unicode: bytes the parser kept as surrogates are read as UTF-8 with replacement."""
+    try:
+        return value.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+    except UnicodeEncodeError:
+        return value.encode("utf-8", "surrogatepass").decode("utf-8", "replace")
+
+
+def _clean(text: str) -> str:
+    """Text the intake API accepts: valid Unicode without NUL characters."""
+    return _as_text(text).replace("\x00", "")
+
+
+def _from_raw(value: str) -> str:
+    """A raw header value as one line of text, undecoded."""
+    return _LINE_BREAKS.sub("", _as_text(value))
+
+
+def _raw_header(message: Message, name: str) -> str | None:
+    """The raw text of the first header called `name`, without parsing it."""
+    wanted = name.lower()
+    for key, value in message.raw_items():
+        if key.lower() == wanted:
+            return _from_raw(str(value))
+    return None
+
+
+def _valid_id(value: str | None) -> str | None:
+    """`value` when it is one message id the intake API accepts, else `None`."""
+    if value is None:
+        return None
+    candidate = value.strip()
+    if not _VALID_ID.fullmatch(candidate) or len(candidate.encode()) > ID_BYTES_LIMIT:
+        return None
+    return candidate
+
+
+def _bracketed(value: str | None) -> str | None:
+    """A bare Message-ID (`local@domain`, no brackets, whitespace or NUL) wrapped in `<...>`."""
+    if value is None:
+        return None
+    candidate = value.strip()
+    if candidate and not _NOT_BARE.search(candidate):
+        return f"<{candidate}>"
+    return candidate
+
+
+def _ids(value: str | None) -> tuple[str, ...]:
+    """The valid message ids of a header in their order, without repeats."""
     if value is None:
         return ()
-    compact = "".join(str(value).split())
-    return tuple(dict.fromkeys(_MESSAGE_ID.findall(compact)))
+    found = (_valid_id(token) for token in _ID_TOKEN.findall(value))
+    return tuple(dict.fromkeys(own_id for own_id in found if own_id is not None))
 
 
-def _first_id(value: object) -> str | None:
-    if value is None:
-        return None
-    compact = "".join(str(value).split())
-    if not compact:
-        return None
-    ids = _MESSAGE_ID.findall(compact)
-    return ids[0] if ids else f"<{compact}>"
+def _headers(message: Message) -> list[tuple[str, str]]:
+    """Every top-level header in order, decoded (raw when unreadable), without NUL characters."""
+    return [
+        (_clean(name), _clean(str(_POLICY.header_fetch_parse(name, str(raw)))))
+        for name, raw in message.raw_items()
+    ]
+
+
+def _limited_headers(headers: Iterable[tuple[str, str]]) -> tuple[tuple[str, str], ...]:
+    """Headers within the contract: no empty or overlong name, values cut, the first 1000."""
+    kept = [
+        (name, value[:HEADER_VALUE_LIMIT])
+        for name, value in headers
+        if name and len(name) <= HEADER_NAME_LIMIT
+    ]
+    return tuple(kept[:HEADER_COUNT_LIMIT])
+
+
+def _subject(headers: Iterable[tuple[str, str]]) -> str:
+    subject = next((value for name, value in headers if name.lower() == "subject"), "")
+    return subject.strip()[:SUBJECT_LIMIT]
 
 
 def _sender(message: EmailMessage) -> str:
-    header = message.get("From")
-    addresses = getattr(header, "addresses", ())
-    address = str(addresses[0].addr_spec).lower() if addresses else ""
-    return address if "@" in address else ""
+    try:
+        addresses = getattr(message.get("From"), "addresses", ())
+        address = str(addresses[0].addr_spec).lower() if addresses else ""
+    except _PARSE_ERRORS:
+        return ""
+    address = _clean(address)
+    return address if "@" in address and len(address) <= SENDER_LIMIT else ""
+
+
+def _sent_at(message: EmailMessage) -> datetime | None:
+    """The `Date` header in UTC; `None` when missing, unreadable or past the calendar in UTC."""
+    try:
+        sent = getattr(message.get("Date"), "datetime", None)
+        if not isinstance(sent, datetime):
+            return None
+        return sent.replace(tzinfo=UTC) if sent.tzinfo is None else sent.astimezone(UTC)
+    except _PARSE_ERRORS:
+        return None
 
 
 def _received_at(message: EmailMessage, path: Path) -> datetime:
-    header = message.get("Date")
-    sent = getattr(header, "datetime", None)
-    if isinstance(sent, datetime):
-        if sent.tzinfo is None:
-            return sent.replace(tzinfo=UTC)
-        return sent.astimezone(UTC)
-    return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+    return _sent_at(message) or datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+
+
+def _content_type(part: Message) -> str:
+    """The lowercase MIME type of a part; `text/plain` when its header cannot be read."""
+    try:
+        return part.get_content_type()
+    except _PARSE_ERRORS:
+        return _DEFAULT_TYPE
 
 
 def _body(message: EmailMessage) -> str:
-    texts = list(_body_candidates(message))
-    for part in texts:
-        if part.get_content_subtype() == "plain":
-            return _text(part)
-    for part in texts:
-        if part.get_content_subtype() == "html":
-            return _html_to_text(_text(part))
+    """The plain text body, else the html body as text; empty when no part can be read."""
+    try:
+        texts = [(_content_type(part), part) for part in _body_candidates(message)]
+        for content_type, part in texts:
+            if content_type == "text/plain":
+                return _text(part)
+        for content_type, part in texts:
+            if content_type == "text/html":
+                return _html_to_text(_text(part))
+    except _PARSE_ERRORS:
+        return ""
     return ""
 
 
@@ -136,11 +287,11 @@ def _body_candidates(part: EmailMessage) -> Iterator[EmailMessage]:
     if _is_attachment(part):
         return
     if not part.is_multipart():
-        if part.get_content_maintype() == "text":
+        if _content_type(part).startswith("text/"):
             yield part
         return
     subparts = [sub for sub in part.iter_parts() if isinstance(sub, EmailMessage)]
-    if part.get_content_type() == "multipart/related":
+    if _content_type(part) == "multipart/related":
         subparts = _related_root(part, subparts)
     for sub in subparts:
         yield from _body_candidates(sub)
@@ -159,10 +310,28 @@ def _text(part: MIMEPart) -> str:
     """Text of a part by its charset; an unknown charset falls back to UTF-8 with replacement."""
     try:
         text = str(part.get_content())
-    except LookupError:
-        payload = part.get_payload(decode=True)
-        text = payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
+    except _PARSE_ERRORS:
+        text = _payload(part).decode("utf-8", errors="replace")
     return _NEWLINES.sub("\n", text)
+
+
+def _payload(part: Message) -> bytes:
+    """The decoded content of a single part; empty when it cannot be decoded."""
+    try:
+        payload = part.get_payload(decode=True)
+    except _PARSE_ERRORS:
+        return b""
+    return payload if isinstance(payload, bytes) else b""
+
+
+def _serialized(message: Message) -> bytes:
+    """A message or part as bytes; the legacy policy when its headers cannot be folded."""
+    for chosen in (_POLICY, policy.compat32):
+        try:
+            return message.as_bytes(policy=chosen)
+        except _PARSE_ERRORS:
+            continue
+    return b""
 
 
 class _TextExtractor(HTMLParser):
@@ -208,7 +377,7 @@ def _html_to_text(html: str) -> str:
 
 def _leaf_parts(part: EmailMessage) -> Iterator[EmailMessage]:
     """Parts in order; a forwarded email or a container sent as a file stays one part."""
-    if not part.is_multipart() or part.get_content_type() == "message/rfc822":
+    if not part.is_multipart() or _content_type(part) == "message/rfc822":
         yield part
         return
     if _is_attachment(part):
@@ -220,30 +389,53 @@ def _leaf_parts(part: EmailMessage) -> Iterator[EmailMessage]:
 
 
 def _is_attachment(part: EmailMessage) -> bool:
-    return (
-        part.get_content_type() == "message/rfc822"
-        or part.get_content_disposition() == "attachment"
-        or bool(part.get_filename())
-    )
+    if _content_type(part) == "message/rfc822":
+        return True
+    try:
+        return part.get_content_disposition() == "attachment" or bool(part.get_filename())
+    except _PARSE_ERRORS:
+        # A leaf we cannot read is kept as a file, never dropped; a container is opened up.
+        return not part.is_multipart()
 
 
 def _attachments(parts: list[EmailMessage]) -> tuple[Attachment, ...]:
-    files = [part for part in parts if _is_attachment(part)]
+    files = [part for part in parts if _is_attachment(part)][:ATTACHMENT_LIMIT]
     return tuple(_attachment(part, number) for number, part in enumerate(files, start=1))
 
 
 def _attachment(part: EmailMessage, number: int) -> Attachment:
-    content_type = part.get_content_type()
+    content_type = _content_type(part)
+    content, extension = _attachment_content(part, content_type)
+    filename = _clean(_filename(part)) or f"attachment-{number}{extension}"
+    return Attachment(
+        filename=_limited_filename(filename),
+        content_type=_clean(content_type)[:CONTENT_TYPE_LIMIT] or _UNKNOWN_TYPE,
+        content=content,
+    )
+
+
+def _attachment_content(part: EmailMessage, content_type: str) -> tuple[bytes, str]:
+    """The bytes of an attached file and the extension its generated name would get."""
     if content_type == "message/rfc822":
-        inner = part.get_payload(0)
-        content = inner.as_bytes(policy=policy.default) if isinstance(inner, Message) else b""
-        extension = ".eml"
-    elif part.is_multipart():
-        content = part.as_bytes(policy=policy.default)
-        extension = mimetypes.guess_extension(content_type) or ".bin"
-    else:
-        payload = part.get_payload(decode=True)
-        content = payload if isinstance(payload, bytes) else b""
-        extension = mimetypes.guess_extension(content_type) or ".bin"
-    filename = part.get_filename() or f"attachment-{number}{extension}"
-    return Attachment(filename=filename, content_type=content_type, content=content)
+        inner = part.get_payload(0) if part.is_multipart() else None
+        return (_serialized(inner) if isinstance(inner, Message) else b""), ".eml"
+    extension = mimetypes.guess_extension(content_type) or ".bin"
+    if part.is_multipart():
+        return _serialized(part), extension
+    return _payload(part), extension
+
+
+def _filename(part: EmailMessage) -> str:
+    try:
+        return part.get_filename() or ""
+    except _PARSE_ERRORS:
+        return ""
+
+
+def _limited_filename(name: str) -> str:
+    """`name` cut to 255 characters, keeping an extension of up to 16 characters (dot included)."""
+    if len(name) <= FILENAME_LIMIT:
+        return name
+    dot = name.rfind(".")
+    extension = name[dot:] if dot > 0 and len(name) - dot <= KEPT_EXTENSION_LIMIT else ""
+    return name[: FILENAME_LIMIT - len(extension)] + extension

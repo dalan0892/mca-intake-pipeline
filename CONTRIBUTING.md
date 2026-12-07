@@ -148,6 +148,16 @@ access: a missing or unknown key gives 401, a role outside the route's rights 40
 is in [docs/architecture.md](docs/architecture.md)). The role of the key is the `actor` the
 routers pass to the services; request bodies carry no author.
 
+One bad email never stops the intake. A source yields a `SourceReject` (a reason code, no
+content) for an event that is not a valid item, and every `InboundItem` it yields fits the
+contract of `POST /inbound`. The code filter sets a permanently refused email aside as
+`rejected` (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) and goes
+on; a transient failure (`TransientError`: `ApiUnavailable` for the network, a timeout, 429 or
+5xx) or any other API error stops the run, and the next run creates nothing twice. A later
+copy of a stored email without a decision goes to the agent. The filter logs one line per
+email with the outcome and ids, never content. Details:
+[docs/architecture.md](docs/architecture.md).
+
 import-linter keeps the boundaries: the core and the adapters import neither `api`, `db` nor
 `services`; `api` and `db` import neither `core` nor `adapters`; `db` imports neither `api`
 nor `services`; `services` imports none of `api`, `core`, `adapters` and `fastapi`; the

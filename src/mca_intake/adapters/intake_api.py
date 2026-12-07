@@ -4,6 +4,12 @@ Build a client with `intake_api_client(base_url, api_key)`, or pass your own `ht
 (a test client, say) and the key to `IntakeApiClient(http, api_key=...)`. The client sends
 the key as `Authorization: Bearer <key>` on every call; the role of the key is the author of
 what the call records. The key is never logged and never part of an error message.
+
+Errors say what to do next: `ApiRejected` (409, 422) refuses this email for good, so the
+caller sets it aside; `ApiUnavailable` (network, timeout, 429, 5xx) may pass, so the caller
+stops and tries again later; any other `IntakeApiError` (400, 401, 403, 404 ...) is a fault of
+the configuration or the code. Error messages hold the method, the path and the status only,
+never the response body or the email.
 """
 
 import uuid
@@ -15,11 +21,37 @@ from pydantic import SecretStr, TypeAdapter, ValidationError
 
 from mca_intake.adapters.base import InboundItem
 from mca_intake.domain import DecisionKind
-from mca_intake.errors import IntakeError
+from mca_intake.errors import IntakeError, PermanentError, TransientError
+
+REJECTED_STATUSES = frozenset({409, 422})
+"""Answers about the email itself: it is refused as it is, on every retry."""
+TOO_MANY_REQUESTS = 429
 
 
 class IntakeApiError(IntakeError):
     """The API answered with a status other than 2xx, or could not be reached."""
+
+
+class ApiUnavailable(IntakeApiError, TransientError):  # noqa: N818 - names say what happened
+    """The API could not be reached, timed out, or answered 429 or 5xx; retry later."""
+
+
+class ApiRejected(IntakeApiError, PermanentError):  # noqa: N818 - names say what happened
+    """The API refused the email itself (409 or 422); `status` is the HTTP status."""
+
+    def __init__(self, message: str, *, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def status_error(call: str, status: int) -> IntakeApiError:
+    """The error for a non-2xx answer of `call` (`METHOD /path`), by its status."""
+    message = f"{call}: {status}"
+    if status in REJECTED_STATUSES:
+        return ApiRejected(message, status=status)
+    if status == TOO_MANY_REQUESTS or status >= 500:
+        return ApiUnavailable(message)
+    return IntakeApiError(message)
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,10 +153,12 @@ class IntakeApiClient:
     def _call(self, method: str, path: str, json: object = None) -> object:
         try:
             response = self._http.request(method, path, json=json, headers=self._auth_headers())
+        except httpx.TransportError as err:
+            raise ApiUnavailable(f"{method} {path}: {type(err).__name__}") from err
         except httpx.HTTPError as err:
             raise IntakeApiError(f"{method} {path}: {type(err).__name__}") from err
         if not response.is_success:
-            raise IntakeApiError(f"{method} {path}: {response.status_code}")
+            raise status_error(f"{method} {path}", response.status_code)
         if not response.content:
             return None
         try:
