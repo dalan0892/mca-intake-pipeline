@@ -15,6 +15,24 @@ jobs:
     name: Mutation testing (report)
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    # Tests that use the database without the `db` mark run here too, as in the Tests job.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: mca
+          POSTGRES_PASSWORD: mca
+          POSTGRES_DB: mca_intake
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U mca -d mca_intake"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://mca:mca@localhost:5432/mca_intake_test
+      REQUIRE_DB: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
