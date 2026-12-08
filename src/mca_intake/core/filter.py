@@ -3,13 +3,13 @@
 The raw email and its attachments are uploaded to the file storage before the email is
 stored, so a stored email never names a file the storage does not have.
 
-Noise is judged by headers alone. Everything else stays undecided for the agent, with its
-candidate cases: a thread or a reference never decides by itself. An email the API already
-has with a decision is a duplicate. One it has without a decision is compared with the stored
-email (by the raw email's sha256 when both have one, else by headers and attachments): the
-same email (a rerun after a crash) is checked for noise like a new one, while a copy goes to
-the agent, as the headers of a copy never
-decide for the original.
+Noise is judged by headers, and for an Outlook automatic reply by its subject too. Everything
+else stays undecided for the agent, with its candidate cases: a thread or a reference never
+decides by itself. An email the API already has with a decision is a duplicate. One it has
+without a decision is compared with the stored email (by the raw email's sha256 when both have
+one, else by headers and attachments): the same email (a rerun after a crash) is checked for
+noise like a new one, while a copy goes to the agent, as the headers of a copy never decide for
+the original.
 
 An email the source or the API refuses for good (`SourceReject`, `ApiRejected` for the email or
 one of its files) is set aside as `rejected` with a reason code and the run goes on; any other
@@ -44,6 +44,9 @@ _ELLIPSIS = "…"
 _DELIVERY_STATUS_PART = "message/delivery-status"
 _LINE_BREAKING = re.compile(r"[\\\x00-\x1f\x7f\x85\u2028\u2029]")
 _DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
+_READ_RECEIPT = re.compile(r"""report-type\s*=\s*["']?disposition-notification["']?(\s|;|$)""")
+_READ_RECEIPT_LABEL = "Content-Type: multipart/report; report-type=disposition-notification"
+_OUTLOOK_REPLY_SUBJECT = "automatic reply:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,12 +84,43 @@ def _signal(name: str, value: str) -> Signal | None:
     return None
 
 
-def _is_delivery_report_type(name: str, value: str) -> bool:
+def _is_report_type(name: str, value: str, report_type: re.Pattern[str]) -> bool:
+    """Whether the header is a `multipart/report` Content-Type whose `report-type` matches."""
     if name.strip().lower() != "content-type":
         return False
     content_type = value.strip().lower()
     media_type = content_type.split(";", 1)[0].strip()
-    return media_type == "multipart/report" and bool(_DELIVERY_STATUS.search(content_type))
+    return media_type == "multipart/report" and bool(report_type.search(content_type))
+
+
+def _is_delivery_report_type(name: str, value: str) -> bool:
+    return _is_report_type(name, value, _DELIVERY_STATUS)
+
+
+def _client_auto_reply(name: str, value: str, subject: str) -> bool:
+    """An Outlook or iCloud automatic reply, which carry none of the standard headers.
+
+    Exchange sets `X-Auto-Response-Suppress` on ordinary emails too, so it marks an automatic
+    reply only together with a subject that starts with `Automatic reply:`.
+    """
+    key = name.strip().lower()
+    if key == "x-auto-response-suppress":
+        return subject.lstrip().lower().startswith(_OUTLOOK_REPLY_SUBJECT)
+    return key == "x-apple-action" and value.strip().lower() == "vacation"
+
+
+def _labelled_signal(name: str, value: str, subject: str) -> tuple[Signal, str] | None:
+    """The signal of one header and its label in the reason, or `None` when it has none.
+
+    A read receipt (`report-type=disposition-notification`) counts as an auto-reply; its label
+    leaves out the boundary and the other parameters.
+    """
+    if _is_report_type(name, value, _READ_RECEIPT):
+        return "auto_reply", _READ_RECEIPT_LABEL
+    if _client_auto_reply(name, value, subject):
+        return "auto_reply", f"{name}: {value}"
+    signal = _signal(name, value)
+    return None if signal is None else (signal, f"{name}: {value}")
 
 
 def _is_delivery_report(item: InboundItem) -> bool:
@@ -105,18 +139,24 @@ def _is_delivery_report(item: InboundItem) -> bool:
 def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
     """Why the email is noise, or `None` when it is not.
 
-    Noise is an auto-reply, or a mailing when no case is a candidate, judged by headers only.
-    An email with attachments or a delivery report is never noise. The reason lists every
-    auto-reply and mailing header as `Name: value`, in header order, joined by `; `, cut to
+    Noise is an auto-reply or a read receipt, or a mailing when no case is a candidate, judged
+    by headers (and, for an Outlook automatic reply, the subject). An email with attachments or
+    a delivery report is never noise. The reason lists every auto-reply and mailing header as
+    `Name: value` (a read receipt as `Content-Type: multipart/report;
+    report-type=disposition-notification`), in header order, joined by `; `, cut to
     `REASON_LIMIT` characters with a trailing `…` when longer.
     """
     if item.attachments or _is_delivery_report(item):
         return None
-    found = [(_signal(n, v), f"{n}: {v}") for n, v in item.headers]
-    signals = {signal for signal, _ in found if signal is not None}
+    found = [
+        labelled
+        for n, v in item.headers
+        if (labelled := _labelled_signal(n, v, item.subject)) is not None
+    ]
+    signals = {signal for signal, _ in found}
     if "auto_reply" not in signals and (has_candidate or "bulk" not in signals):
         return None
-    reason = "; ".join(label for signal, label in found if signal is not None)
+    reason = "; ".join(label for _, label in found)
     if len(reason) <= REASON_LIMIT:
         return reason
     return reason[: REASON_LIMIT - len(_ELLIPSIS)] + _ELLIPSIS

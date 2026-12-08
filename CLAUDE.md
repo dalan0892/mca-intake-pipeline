@@ -68,7 +68,9 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   applies to every link or new case recorded with the agent's key; the agent's noise is
   recorded as a flag for a human.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
-  `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
+  `Auto-Submitted`, `X-Autoreply`, `Precedence`, `X-Apple-Action: VACATION`, and
+  `X-Auto-Response-Suppress` with a subject starting `Automatic reply:`; read receipts,
+  `report-type=disposition-notification`). A thread or References match gives only a
   candidate case. It uploads the raw email and every attachment (`PUT /blobs/{sha256}`) before
   `POST /inbound`, so the database never names a missing file. A stored email without a
   decision that comes again unchanged (the same raw sha256 when both have one, else the same
