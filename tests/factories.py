@@ -44,13 +44,29 @@ API_KEYS: dict[Role, str] = {
 
 
 def api_settings() -> Settings:
-    """Settings with the three known role keys and nothing read from `.env`."""
-    return Settings(
+    """Settings with the three known role keys and nothing read from `.env`.
+
+    It takes no arguments, so it can itself override `get_settings`.
+    """
+    return blob_settings(None)
+
+
+def blob_settings(blob_dir: Path | None, *, blob_max_bytes: int | None = None) -> Settings:
+    """`api_settings()` with files in `blob_dir` and a size limit of `blob_max_bytes` (when given).
+
+    To override `get_settings` with it, wrap it: `lambda: settings`.
+    """
+    settings = Settings(
         _env_file=None,
         api_key_filter=SecretStr(API_KEYS[Role.FILTER]),
         api_key_agent=SecretStr(API_KEYS[Role.AGENT]),
         api_key_human=SecretStr(API_KEYS[Role.HUMAN]),
     )
+    if blob_dir is not None:
+        settings = settings.model_copy(update={"blob_dir": blob_dir})
+    if blob_max_bytes is not None:
+        settings = settings.model_copy(update={"blob_max_bytes": blob_max_bytes})
+    return settings
 
 
 def bearer(role: Role | str) -> dict[str, str]:

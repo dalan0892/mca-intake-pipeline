@@ -1,6 +1,7 @@
 """Application settings, read from the environment and `.env`."""
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Final, Self
 
 from pydantic import SecretStr, field_validator, model_validator
@@ -13,6 +14,9 @@ API_KEY_MIN_LENGTH: Final = 32
 
 API_KEY_MAX_LENGTH: Final = 993
 """The longest API key a role accepts: `Bearer <key>` fits the API's 1000-character header limit."""
+
+BLOB_MAX_BYTES: Final = 25 * 1024 * 1024
+"""The largest file (a raw email or an attachment) the API stores: 25 MiB."""
 
 API_KEY_FIELDS: Final = ("api_key_filter", "api_key_agent", "api_key_human")
 """The settings that hold the API key of each role."""
@@ -28,6 +32,10 @@ class Settings(BaseSettings):
 
     database_url: str = DEFAULT_DATABASE_URL
     log_level: str = "INFO"
+
+    # Raw emails and attachments, stored once each under `ab/cd/<sha256>`.
+    blob_dir: Path = Path("data/blobs")
+    blob_max_bytes: int = BLOB_MAX_BYTES
 
     # API keys, one per role; an empty or missing key means that role cannot call the API.
     api_key_filter: SecretStr | None = None

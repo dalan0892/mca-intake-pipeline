@@ -30,7 +30,8 @@ exports finished cases to Drive, HubSpot and Sheets, and drafts follow-up emails
 human approves before they are sent.
 
 What exists today: settings, the PostgreSQL schema with Alembic, the FastAPI app with
-`/health`, API keys per role, the inbound email API, the candidate-case lookup, decisions, flags and the case detail,
+`/health`, API keys per role, the inbound email API, the file storage of raw emails and
+attachments (`/blobs`), the candidate-case lookup, decisions, flags and the case detail,
 the `Source` interface with a folder-of-`.eml` adapter, the HTTP client of the intake API, the code
 filter, the exam format and fixtures for intake cases 1, 2, 8, 10, 18 and 22, docker-compose and CI. Everything else in
 `docs/architecture.md` is the target design; build it only through approved steps.
@@ -68,11 +69,13 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   recorded as a flag for a human.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
-  candidate case. A stored email without a decision that comes again with the same headers and
-  attachment hashes (a rerun after a crash) is checked for noise like a new one; a copy with other
-  headers or attachments goes to the agent: the headers of a copy never decide for the original.
+  candidate case. It uploads the raw email and every attachment (`PUT /blobs/{sha256}`) before
+  `POST /inbound`, so the database never names a missing file. A stored email without a
+  decision that comes again unchanged (the same raw sha256 when both have one, else the same
+  headers and attachment hashes: a rerun after a crash) is checked for noise like a new one; a
+  copy goes to the agent: the headers of a copy never decide for the original.
 - **One bad email never stops the intake (quarantine).** A permanent refusal
-  (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) sets the email aside
+  (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409, 413 or 422) sets the email aside
   as `rejected` with a reason code and the run goes on; the filter writes nothing more for it
   (an email the API stored before a later call was refused stays stored as the API left it). A transient
   failure (`TransientError`: `ApiUnavailable` for the network, a timeout, 429 or 5xx) stops the
@@ -113,11 +116,13 @@ src/mca_intake/
                   client of the intake API, with the caller's key), ApiRejected, ApiUnavailable
   db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
   services/       the intake rules, no HTTP: inbound.py (store, list new, read one email),
+                  blobs.py (BlobStore: files on disk by sha256 under BLOB_DIR),
                   cases.py (candidates, search by company, case detail), decisions.py
                   (decisions and flags), events.py (record_event); request and answer models
   api/            app.py (create_app(), the service-error handler), auth.py (API keys:
                   current_role, require_role), deps.py (get_session,
-                  SessionDep), inbound.py (POST /inbound, GET /inbound/new, GET /inbound/{id}),
+                  SessionDep, BlobStoreDep), blobs.py (PUT /blobs/{sha256},
+                  GET /blobs/{sha256}), inbound.py (POST /inbound, GET /inbound/new, GET /inbound/{id}),
                   cases.py (GET /inbound/{id}/candidates, GET /cases?company=, GET /cases/{id}),
                   decisions.py (POST /inbound/{id}/decision, POST /flags)
 packs/mca/, packs/construction/   domain packs (configuration, not core code)
@@ -127,7 +132,7 @@ scripts/          check_lane.py (CI lane ownership check)
 semgrep-rules/    project semgrep rules, each with a test file of the same name
 .github/          workflows (ci.yml; nightly mutation.yml, properties-nightly.yml), lanes.toml,
                   PR template
-docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api
+docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api (with the blobs volume)
 ```
 
 ## How a step is done
@@ -359,8 +364,8 @@ PR.
   does not import `api`, `db` or `services`; adapters do not import `api`, `db`, `core` or
   `services`; `api` and `db` do not import `core` or `adapters`; `db` does not import `api` or
   `services`; `services` does not import `api`, `core`, `adapters` or `fastapi`; the routers
-  (`api/inbound.py`, `api/cases.py`, `api/decisions.py`) do not import `db` or `sqlalchemy`;
-  `domain` imports none of `api`, `db`, `core`, `adapters` and `services`.
+  (`api/inbound.py`, `api/cases.py`, `api/decisions.py`, `api/blobs.py`) do not import `db` or
+  `sqlalchemy`; `domain` imports none of `api`, `db`, `core`, `adapters` and `services`.
 
 ## Python conventions
 

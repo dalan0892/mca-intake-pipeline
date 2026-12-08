@@ -151,18 +151,19 @@ routers pass to the services; request bodies carry no author.
 One bad email never stops the intake. A source yields a `SourceReject` (a reason code, no
 content) for an event that is not a valid item, and every `InboundItem` it yields fits the
 contract of `POST /inbound`. The code filter sets a permanently refused email aside as
-`rejected` (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) and goes
+`rejected` (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409, 413 or 422) and goes
 on; a transient failure (`TransientError`: `ApiUnavailable` for the network, a timeout, 429 or
-5xx) or any other API error stops the run, and the next run creates nothing twice. A stored
-email without a decision that comes again unchanged is checked for noise; a copy with other
-headers or attachments goes to the agent. The filter logs one line per
+5xx) or any other API error stops the run, and the next run creates nothing twice. The filter uploads
+the raw email and the attachments before storing the email. A stored email without a decision
+that comes again unchanged (the same raw sha256, else the same headers and attachments) is
+checked for noise; a copy goes to the agent. The filter logs one line per
 email with the outcome and ids, never content. Details:
 [docs/architecture.md](docs/architecture.md).
 
 import-linter keeps the boundaries: the core and the adapters import neither `api`, `db` nor
 `services`; `api` and `db` import neither `core` nor `adapters`; `db` imports neither `api`
 nor `services`; `services` imports none of `api`, `core`, `adapters` and `fastapi`; the
-routers (`api/inbound.py`, `api/cases.py`, `api/decisions.py`) import neither `db` nor
+routers (`api/inbound.py`, `api/cases.py`, `api/decisions.py`, `api/blobs.py`) import neither `db` nor
 `sqlalchemy`; adapters do not import `core`.
 
 ## Development commands

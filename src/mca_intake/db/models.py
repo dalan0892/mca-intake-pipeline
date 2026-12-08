@@ -102,11 +102,14 @@ class InboundItemRecord(Base):
     __table_args__ = (
         UniqueConstraint("source", "external_id"),
         CheckConstraint(_in("decision", DECISION_KINDS), name="decision"),
+        CheckConstraint("raw_sha256 ~ '^[0-9a-f]{64}$'", name="raw_sha256_hex"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
     source: Mapped[str] = mapped_column(String(50))
     external_id: Mapped[str] = mapped_column(String(HEADER_LENGTH))
+    # The sha256 of the raw email in the file storage; empty for sources without a raw email.
+    raw_sha256: Mapped[str | None] = mapped_column(String(64))
     message_id: Mapped[str | None] = mapped_column(String(HEADER_LENGTH), unique=True)
     in_reply_to: Mapped[str | None] = mapped_column(String(HEADER_LENGTH))
     references: Mapped[list[str]] = mapped_column(ARRAY(Text), server_default=text("'{}'::text[]"))

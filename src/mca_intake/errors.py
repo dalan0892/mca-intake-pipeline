@@ -27,3 +27,11 @@ class TransientError(IntakeError):
 
 class PermanentError(IntakeError):
     """A refusal that repeats on every retry: this input is never accepted as it is."""
+
+
+class PayloadTooLarge(PermanentError):  # noqa: N818 - the project's error names say what failed
+    """A request body is larger than the API accepts; the message gives the limit."""
+
+
+class StorageUnavailable(TransientError):  # noqa: N818 - the project's error names say what failed
+    """The file storage could not be read or written (disk full, I/O error); retry later."""
