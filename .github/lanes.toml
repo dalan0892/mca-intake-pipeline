@@ -67,6 +67,7 @@ paths = [
 [lanes.shared]
 description = "Shared files (coordinator only)"
 paths = [
+    "AGENTS.md",
     "CLAUDE.md",
     "CONTRIBUTING.md",
     "README.md",
