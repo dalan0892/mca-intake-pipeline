@@ -186,9 +186,10 @@ belongs only to a person.
     one file. An upload writes no event.
   - `GET /blobs/{sha256}`: the bytes as `application/octet-stream`; 404 when unknown.
   - `inbound_items.raw_sha256` names the raw email of a stored email (`null` for a source
-    without one). The API stores an email only when its raw email file is in the storage, so
-    the database never names a raw email the storage does not have. The filter uploads every
-    file, attachments included, before `POST /inbound`.
+    without one). `POST /inbound` checks, at the time of the request, that the raw email file
+    is in the storage, and stores the email only then (422 otherwise). The check does not
+    follow a file removed from the storage later. The filter uploads every file, attachments
+    included, before `POST /inbound`.
   - Error details, logs and exception messages name a file only by its sha256, never its
     content.
 - **Idempotency:** a repeated call never creates anything twice.
