@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from factories import api_settings, bearer
+from factories import bearer, blob_settings
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
 from mca_intake.config import get_settings
@@ -28,7 +28,7 @@ def api_on_rollback(
     The client sends the key of `role`; a request may pass `headers=bearer(...)` for another.
     Files the API stores go to `blob_dir`.
     """
-    settings = api_settings(blob_dir)
+    settings = blob_settings(blob_dir)
     with engine.connect() as conn:
         trans = conn.begin()
         try:
