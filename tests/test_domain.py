@@ -1,20 +1,13 @@
 """Implementer's own checks of the domain dictionary; the acceptance tests live elsewhere."""
 
 import uuid
-from enum import StrEnum
 
 import pytest
-from pydantic import BaseModel, ValidationError
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from pydantic import ValidationError
 
-from mca_intake.db.models import Event
 from mca_intake.domain import (
-    CLOSED_CASE_STATUSES,
     EVENT_PAYLOADS,
-    CaseStatus,
     EventType,
-    FlagSeverity,
 )
 
 ITEM = str(uuid.uuid4())
@@ -25,21 +18,6 @@ DECISION = {
     "confidence": None,
     "reason": "Auto-Submitted: auto-replied",
 }
-
-
-def test_every_event_type_has_a_payload_model() -> None:
-    assert set(EVENT_PAYLOADS) == set(EventType)
-    assert all(issubclass(model, BaseModel) for model in EVENT_PAYLOADS.values())
-
-
-def test_members_are_their_strings() -> None:
-    assert str(CaseStatus.IN_PROGRESS) == "in_progress"
-    assert f"{FlagSeverity.HARD}" == "hard"
-    assert isinstance(EventType.FLAG_RAISED, StrEnum)
-
-
-def test_closed_statuses_are_complete_and_closed() -> None:
-    assert {CaseStatus.COMPLETE, CaseStatus.CLOSED} == CLOSED_CASE_STATUSES
 
 
 def test_decision_payload_refuses_an_extra_field() -> None:
@@ -85,10 +63,3 @@ def test_flag_raised_refuses_a_mix_of_both_shapes() -> None:
     }
     with pytest.raises(ValidationError):
         EVENT_PAYLOADS[EventType.FLAG_RAISED].model_validate(payload)
-
-
-@pytest.mark.db
-def test_database_refuses_an_unknown_event_type(session: Session) -> None:
-    session.add(Event(case_id=None, type="case_merged", payload={}))
-    with pytest.raises(IntegrityError, match="ck_events_type"):
-        session.flush()

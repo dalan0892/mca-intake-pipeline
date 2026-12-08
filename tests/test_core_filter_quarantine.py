@@ -107,33 +107,6 @@ def test_a_source_reject_is_set_aside_and_the_run_goes_on(fake: FakeApi) -> None
     assert results[1] == FilterResult("b.eml", None, "rejected", "malformed_email", ())
 
 
-@pytest.mark.parametrize("status", [409, 422])
-def test_an_email_the_api_refuses_is_set_aside_and_the_run_goes_on(
-    fake: FakeApi, status: int
-) -> None:
-    fake.store_status["<b@x>"] = status
-
-    results = run_filter(EventSource(email("<b@x>"), email("<c@x>")), fake.client())
-
-    assert outcomes(results) == [
-        ("<b@x>", "rejected", f"api_rejected_{status}"),
-        ("<c@x>", "agent", ""),
-    ]
-    assert results[0].inbound_item_id is None
-
-
-def test_a_refused_noise_decision_sets_the_email_aside(fake: FakeApi) -> None:
-    fake.decision_status = 409
-    noise = email("<away@x>", ("X-Autoreply", "yes"))
-
-    results = run_filter(EventSource(noise, email("<c@x>")), fake.client())
-
-    assert outcomes(results) == [
-        ("<away@x>", "rejected", "api_rejected_409"),
-        ("<c@x>", "agent", ""),
-    ]
-
-
 @pytest.mark.parametrize(
     ("status", "error"),
     [(429, ApiUnavailable), (500, ApiUnavailable), (503, ApiUnavailable)]

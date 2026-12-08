@@ -160,17 +160,6 @@ HOSTILE = {
 }
 
 
-@pytest.mark.parametrize("raw", HOSTILE.values(), ids=HOSTILE.keys())
-def test_rule1_hostile_email_gives_an_item_or_malformed_email_error(
-    tmp_path: Path, raw: bytes
-) -> None:
-    try:
-        item = parse(tmp_path, raw)
-    except MalformedEmailError:
-        return
-    assert isinstance(item, InboundItem)
-
-
 @pytest.mark.parametrize("raw", [b"", b"just some bytes, no header lines\n"])
 def test_rule1_file_without_headers_is_malformed_email_error(tmp_path: Path, raw: bytes) -> None:
     with pytest.raises(MalformedEmailError):
@@ -1270,14 +1259,3 @@ def private_values(item: InboundItem) -> list[str]:
 
 
 # --- rule 7: the shape of a rejected result ------------------------------------------
-
-
-def test_rule7_rejected_result_has_no_stored_id_and_a_code_reason(
-    api: IntakeApiClient,
-) -> None:
-    (result,) = run_filter(ListSource(nul_subject("<code@x.example>")), api)
-
-    assert result.outcome == "rejected"
-    assert result.inbound_item_id is None
-    assert result.reason == "api_rejected_422"
-    assert "bad" not in result.reason

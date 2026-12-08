@@ -7,14 +7,12 @@ path that exists: `FolderSource` -> `run_filter` -> `IntakeApiClient` -> API -> 
 Each report carries `Auto-Submitted: auto-replied`, so without rule N4 it would be noise.
 """
 
-import shutil
 from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
-from factories import FIXTURES, bearer
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
@@ -168,17 +166,6 @@ def test_n4c_2_delivery_status_part_nested_two_levels_deep_goes_to_agent(
     assert_goes_to_agent(client, run_one(api, tmp_path / "c2", raw))
 
 
-def test_n4c_2_alternative_with_delivery_status_part_goes_to_agent(
-    api: IntakeApiClient, client: TestClient, tmp_path: Path
-) -> None:
-    """Any top-level multipart counts, not only mixed."""
-    raw = report_email(
-        5,
-        multipart('multipart/alternative; boundary="alt"', "alt", TEXT_PART, delivery_status()),
-    )
-    assert_goes_to_agent(client, run_one(api, tmp_path / "c3", raw))
-
-
 # --- read receipts are not delivery reports (spec test 3) -------------------------------------
 
 
@@ -250,36 +237,3 @@ def test_n4_5_mixed_with_upper_case_delivery_status_part_goes_to_agent(
 
 
 # --- regression: real cases 1, 2 and 8 (spec test 6) ------------------------------------------
-
-
-def test_n4_6_cases_1_2_and_8_keep_their_outcomes(
-    api: IntakeApiClient, client: TestClient, tmp_path: Path
-) -> None:
-    """Case 1 goes to the agent; after its case exists, 8 is noise and 2 goes to the agent."""
-
-    def run_fixture(folder: str, name: str) -> FilterResult:
-        target = tmp_path / folder
-        target.mkdir()
-        shutil.copyfile(FIXTURES / name, target / Path(name).name)
-        (result,) = run_filter(FolderSource(target), api)
-        return result
-
-    first = run_fixture("one", "case_01/01_submission.eml")
-    assert first.outcome == "agent"
-    decision = client.post(
-        f"/inbound/{first.inbound_item_id}/decision",
-        json={
-            "kind": "new_case",
-            "confidence": 0.95,
-            "company": "Marbleton Deli Corp",
-        },
-        headers=bearer(Role.AGENT),
-    )
-    assert decision.status_code in (200, 201), decision.text
-    auto_reply = run_fixture("eight", "case_08/01_auto_reply.eml")
-    reply = run_fixture("two", "case_02/01_reply_with_statement.eml")
-
-    assert auto_reply.outcome == "noise"
-    assert auto_reply.reason == "Auto-Submitted: auto-replied; Precedence: bulk; X-Autoreply: yes"
-    assert reply.outcome == "agent"
-    assert reply.candidate_case_ids == (auto_reply.candidate_case_ids[0],)

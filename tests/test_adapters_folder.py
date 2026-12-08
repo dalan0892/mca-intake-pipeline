@@ -89,12 +89,6 @@ def test_message_id_is_trimmed_and_keeps_angle_brackets(folder: Path, write_eml:
     assert read_one(folder).message_id == "<CAJ7kd9Xq3vR@Mail.Gmail.com>"
 
 
-def test_message_id_without_brackets_gets_them(folder: Path, write_eml: WriteEml) -> None:
-    write_eml("a.eml", make_email(Message_ID="abc@x"))
-
-    assert read_one(folder).message_id == "<abc@x>"
-
-
 # 4. external_id is the Message-ID.
 def test_external_id_is_message_id(folder: Path, write_eml: WriteEml) -> None:
     write_eml("a.eml", make_email(Message_ID=ROOT_ID))

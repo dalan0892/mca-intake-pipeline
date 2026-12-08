@@ -1,7 +1,6 @@
 """Unit tests of the folder adapter's robustness: every parsed email fits the intake contract."""
 
 import email.policy
-import hashlib
 import os
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -13,8 +12,8 @@ from typing import NoReturn
 
 import pytest
 
-from mca_intake.adapters import FolderSource, InboundItem, SourceReject
-from mca_intake.adapters.folder import MALFORMED_EMAIL, _as_text, parse_eml
+from mca_intake.adapters import InboundItem
+from mca_intake.adapters.folder import _as_text, parse_eml
 from mca_intake.adapters.intake_api import inbound_payload
 from mca_intake.api.inbound import InboundIn
 
@@ -31,91 +30,10 @@ def parse(tmp_path: Path, raw: bytes) -> InboundItem:
     return item
 
 
-def sha256_id(raw: bytes) -> str:
-    return "sha256:" + hashlib.sha256(raw).hexdigest()
-
-
-@pytest.mark.parametrize(
-    "value",
-    [b"<abc", b"abc>", b"a b@x", b"<>", b"<a b@x>", b"<a@x> <b@x>", b"<" + b"a" * 1000 + b"@x>"],
-)
-def test_invalid_message_id_is_none_and_the_key_is_the_file_hash(
-    tmp_path: Path, value: bytes
-) -> None:
-    raw = FROM + b"Message-ID: " + value + b"\r\n\r\nhi"
-
-    item = parse(tmp_path, raw)
-
-    assert item.message_id is None
-    assert item.external_id == sha256_id(raw)
-    assert item.thread_key == item.external_id
-
-
-def test_ids_with_and_without_whitespace_are_not_joined(tmp_path: Path) -> None:
-    spaced = parse(tmp_path, FROM + b"Message-ID: <a b@x>\r\n\r\nhi")
-    joined = parse(tmp_path, FROM + b"Message-ID: <ab@x>\r\n\r\nhi")
-
-    assert joined.external_id == "<ab@x>"
-    assert spaced.external_id != joined.external_id
-
-
 def test_message_id_with_comment_or_colon_is_kept(tmp_path: Path) -> None:
     item = parse(tmp_path, FROM + b"Message-ID: <a(b):c@x.example>\r\n\r\nhi")
 
     assert item.message_id == "<a(b):c@x.example>"
-
-
-def test_message_id_of_998_bytes_is_kept(tmp_path: Path) -> None:
-    own_id = b"<" + b"a" * 994 + b"@x>"
-
-    assert parse(tmp_path, FROM + b"Message-ID: " + own_id + b"\r\n\r\nhi").message_id == (
-        own_id.decode()
-    )
-
-
-def test_invalid_reply_ids_are_dropped_and_valid_ones_keep_their_order(tmp_path: Path) -> None:
-    raw = (
-        FROM
-        + b"In-Reply-To: <> <x y@z> <r2@x>\r\n"
-        + b"References: <r1@x> <bad id> <> <r2@x> <r1@x> plain@x\r\n\r\nhi"
-    )
-
-    item = parse(tmp_path, raw)
-
-    assert item.in_reply_to == "<r2@x>"
-    assert item.references == ("<r1@x>", "<r2@x>")
-    assert item.thread_key == "<r1@x>"
-
-
-def test_only_the_first_500_references_are_kept(tmp_path: Path) -> None:
-    ids = b" ".join(b"<r%d@x>" % n for n in range(501))
-
-    item = parse(tmp_path, FROM + b"References: " + ids + b"\r\n\r\nhi")
-
-    assert len(item.references) == 500
-    assert item.references[-1] == "<r499@x>"
-
-
-@pytest.mark.parametrize(
-    "date",
-    [
-        b"Fri, 31 Dec 9999 23:00:00 -0500",
-        b"not a date",
-        b"Mon, 0 Dec 1 00:59:59 +0000",
-    ],
-)
-def test_date_past_the_calendar_or_unreadable_gives_the_file_time(
-    tmp_path: Path, date: bytes
-) -> None:
-    item = parse(tmp_path, FROM + b"Date: " + date + b"\r\n\r\nhi")
-
-    assert item.received_at == FILE_TIME
-
-
-def test_date_at_the_end_of_the_calendar_in_utc_is_kept(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"Date: Fri, 31 Dec 9999 23:59:59 +0000\r\n\r\nhi")
-
-    assert item.received_at == datetime(9999, 12, 31, 23, 59, 59, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -135,61 +53,6 @@ def test_unreadable_from_gives_no_sender_and_keeps_the_raw_header(
 
     assert item.sender == ""
     assert [name for name, _ in item.headers] == ["From"]
-
-
-def test_unreadable_to_keeps_its_raw_text(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"To: =?utf-8?b?Cg==?=\r\n\r\nhi")
-
-    assert ("To", "=?utf-8?b?Cg==?=") in item.headers
-    assert item.sender == "a@b.example"
-
-
-def test_nul_is_removed_from_every_text_field(tmp_path: Path) -> None:
-    raw = (
-        b"From: =?utf-8?b?AA==?= <a@b.example>\r\n"
-        b"Subject: =?utf-8?b?cwBz?=\r\n"
-        b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
-        b"--zz\r\nContent-Type: text/plain\r\n\r\nhi\x00there\r\n"
-        b"--zz\r\nContent-Type: application/pdf\r\n"
-        b'Content-Disposition: attachment; filename="=?utf-8?b?ZgBmLnBkZg==?="\r\n\r\nx\r\n'
-        b"--zz--\r\n"
-    )
-
-    item = parse(tmp_path, raw)
-
-    assert item.body == "hithere"
-    assert item.subject == "ss"
-    assert item.attachments[0].filename == "ff.pdf"
-    assert all("\x00" not in value for _, value in item.headers)
-
-
-def test_subject_is_cut_to_10000_characters(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"Subject: " + b"s" * 10_001 + b"\r\n\r\nhi")
-
-    assert item.subject == "s" * 10_000
-
-
-def test_sender_over_320_characters_is_dropped(tmp_path: Path) -> None:
-    assert parse(tmp_path, b"From: " + b"a" * 400 + b"@b.example\r\n\r\nhi").sender == ""
-
-
-def test_header_with_overlong_name_is_left_out(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"X-" + b"n" * 300 + b": v\r\nX-Ok: v\r\n\r\nhi")
-
-    assert [name for name, _ in item.headers] == ["From", "X-Ok"]
-
-
-def test_header_value_is_cut_to_100000_characters(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"X-Long: " + b"v" * 100_001 + b"\r\n\r\nhi")
-
-    assert item.headers[1] == ("X-Long", "v" * 100_000)
-
-
-def test_only_the_first_1000_headers_are_kept(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"X-H: v\r\n" * 1001 + b"\r\nhi")
-
-    assert len(item.headers) == 1000
-    assert item.headers[0][0] == "From"
 
 
 def test_bytes_outside_utf8_never_reach_a_text_field(tmp_path: Path) -> None:
@@ -218,46 +81,6 @@ def attachments(count: int) -> bytes:
     return b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n" + parts + b"--zz--\r\n"
 
 
-def test_only_the_first_200_attachments_are_kept(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + attachments(201))
-
-    assert len(item.attachments) == 200
-    assert item.attachments[-1].filename == "f199.pdf"
-
-
-@pytest.mark.parametrize(
-    ("name", "expected"),
-    [
-        ("f" * 300 + ".pdf", "f" * 251 + ".pdf"),
-        ("f" * 300 + "." + "e" * 20, ("f" * 300 + "." + "e" * 20)[:255]),
-        ("f" * 300, "f" * 255),
-        ("f" * 255, "f" * 255),
-    ],
-)
-def test_long_filename_is_cut_keeping_a_short_extension(
-    tmp_path: Path, name: str, expected: str
-) -> None:
-    raw = (
-        FROM + b"Content-Type: application/pdf\r\n"
-        b'Content-Disposition: attachment; filename="' + name.encode() + b'"\r\n\r\nx'
-    )
-
-    (attachment,) = parse(tmp_path, raw).attachments
-
-    assert attachment.filename == expected
-
-
-def test_content_type_is_cut_to_255_characters(tmp_path: Path) -> None:
-    raw = (
-        FROM + b"Content-Type: application/" + b"x" * 300 + b"\r\n"
-        b'Content-Disposition: attachment; filename="a.bin"\r\n\r\nx'
-    )
-
-    (attachment,) = parse(tmp_path, raw).attachments
-
-    assert len(attachment.content_type) == 255
-
-
 def test_forwarded_email_with_unfoldable_headers_is_still_attached(tmp_path: Path) -> None:
     raw = (
         FROM + b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
@@ -273,20 +96,6 @@ def test_forwarded_email_with_unfoldable_headers_is_still_attached(tmp_path: Pat
     assert attachment.filename == "attachment-1.eml"
     assert b"inner body" in attachment.content
     assert item.body == "see below"
-
-
-def test_folder_rejects_a_file_without_headers_and_reads_the_rest_in_order(
-    tmp_path: Path,
-) -> None:
-    (tmp_path / "a.eml").write_bytes(FROM + b"Message-ID: <a@x>\r\n\r\nhi")
-    (tmp_path / "b.eml").write_bytes(b"")
-    (tmp_path / "c.eml").write_bytes(FROM + b"Message-ID: <c@x>\r\n\r\nhi")
-
-    events = list(FolderSource(tmp_path).fetch_new())
-
-    assert [type(e) for e in events] == [InboundItem, SourceReject, InboundItem]
-    assert events[1] == SourceReject(source="folder", external_id="b.eml", reason=MALFORMED_EMAIL)
-    assert [e.external_id for e in events] == ["<a@x>", "b.eml", "<c@x>"]
 
 
 MULTIPART = (

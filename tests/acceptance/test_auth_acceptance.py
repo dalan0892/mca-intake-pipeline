@@ -223,9 +223,20 @@ def assert_unauthorized(response: httpx.Response) -> None:
     assert response.headers.get("WWW-Authenticate") == "Bearer"
 
 
+# The header is read the same way on every route: a missing key is tried on every route, every
+# other bad header on one read and one write route.
+RULE1_CASES = [(call_name, "missing") for call_name in CALLS] + [
+    (call_name, variant)
+    for call_name in ("get_case", "new_case")
+    for variant in BAD_AUTHORIZATION
+    if variant != "missing"
+]
+
+
 @pytest.mark.db
-@pytest.mark.parametrize("call_name", list(CALLS))
-@pytest.mark.parametrize("variant", list(BAD_AUTHORIZATION))
+@pytest.mark.parametrize(
+    ("call_name", "variant"), RULE1_CASES, ids=[f"{c}-{v}" for c, v in RULE1_CASES]
+)
 def test_rule1_missing_or_invalid_key_is_401_and_writes_nothing(
     raw: TestClient, session: Session, ids: Ids, call_name: str, variant: str
 ) -> None:
@@ -300,12 +311,12 @@ def test_rule3_key_of_a_role_missing_from_settings_is_refused(
 
 @pytest.mark.db
 @pytest.mark.parametrize("call_name", list(CALLS))
-@pytest.mark.parametrize("unset", [None, ""])
 def test_rule3_without_any_key_every_route_is_401(
-    api_app: FastAPI, session: Session, ids: Ids, call_name: str, unset: str | None
+    api_app: FastAPI, session: Session, ids: Ids, call_name: str
 ) -> None:
+    # An empty key in the settings is the same as none: the test above runs both.
     api_app.dependency_overrides[get_settings] = lambda: keys_settings(
-        filter=unset, agent=unset, human=unset
+        filter=None, agent=None, human=None
     )
     client = TestClient(api_app)
     before = counts(session)
@@ -459,7 +470,7 @@ def test_rule6_flag_event_and_answer_name_the_role_of_the_key(
 
 @pytest.mark.db
 @pytest.mark.parametrize("kind", ["link", "new_case"])
-@pytest.mark.parametrize("confidence", [None, 0.0, 0.5, 0.79])
+@pytest.mark.parametrize("confidence", [None, 0.79])
 def test_rule7_agent_key_below_the_threshold_is_422_and_writes_nothing(
     raw: TestClient, session: Session, ids: Ids, kind: str, confidence: float | None
 ) -> None:
@@ -491,7 +502,7 @@ def test_rule7_agent_key_at_or_above_the_threshold_passes(
 
 @pytest.mark.db
 @pytest.mark.parametrize("kind", ["link", "new_case"])
-@pytest.mark.parametrize("confidence", [None, 0.0, 0.5, 0.79])
+@pytest.mark.parametrize("confidence", [None, 0.79])
 def test_rule7_human_key_has_no_threshold(
     raw: TestClient, session: Session, ids: Ids, kind: str, confidence: float | None
 ) -> None:

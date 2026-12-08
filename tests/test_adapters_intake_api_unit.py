@@ -8,6 +8,8 @@ import httpx
 import pytest
 
 from mca_intake.adapters import (
+    ApiRejected,
+    ApiUnavailable,
     Attachment,
     InboundItem,
     IntakeApiClient,
@@ -146,9 +148,11 @@ def test_stored_email_of_the_wrong_shape_is_an_error(body: object) -> None:
         api.stored_email(uuid.uuid4())
 
 
-def test_unreachable_api_raises_intake_api_error() -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
+def test_another_client_error_is_a_fault() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.TooManyRedirects("loop", request=request)
 
-    with pytest.raises(IntakeApiError, match=r"POST /inbound: ConnectError"):
-        client(httpx.MockTransport(refuse)).store(ITEM)
+    with pytest.raises(IntakeApiError) as raised:
+        client(httpx.MockTransport(handler)).store(ITEM)
+
+    assert not isinstance(raised.value, ApiRejected | ApiUnavailable)

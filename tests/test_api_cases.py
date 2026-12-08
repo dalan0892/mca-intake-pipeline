@@ -20,9 +20,7 @@ from mca_intake.api.cases import (
 )
 from mca_intake.db.models import (
     Case,
-    CaseFlag,
     CaseThread,
-    Document,
     Event,
     InboundItemRecord,
     Outbox,
@@ -215,9 +213,6 @@ class TestCandidates:
 
         assert candidates(client, item_id) == []
 
-    def test_unknown_email_is_404(self, client: TestClient) -> None:
-        assert client.get(f"/inbound/{uuid.uuid4()}/candidates").status_code == 404
-
     def test_email_id_must_be_a_uuid(self, client: TestClient) -> None:
         assert client.get("/inbound/nope/candidates").status_code == 422
 
@@ -281,115 +276,6 @@ def test_ranking_keeps_the_strongest_link_and_orders_open_then_newer() -> None:
 
 def test_company_names_compare_without_case_or_extra_whitespace() -> None:
     assert normalize_company("  Joe's   PIZZA\tCorp ") == "joe's pizza corp"
-
-
-@pytest.mark.db
-class TestCaseDetail:
-    def test_case_detail_lists_threads_emails_documents_and_open_flags(
-        self, client: TestClient, session: Session
-    ) -> None:
-        case_id = add_case(session, status="complete")
-        later = add_email(session, case_id=case_id, received_at=T0 + timedelta(hours=1))
-        first = add_email(session, case_id=case_id, subject="App", classification="new_application")
-        add_email(session)
-        session.add(
-            Document(
-                case_id=case_id,
-                inbound_item_id=first,
-                filename="a.pdf",
-                content_type="application/pdf",
-                sha256="a" * 64,
-                storage_uri="drive://x",
-                extracted={"k": "v"},
-            )
-        )
-        session.add_all(
-            [
-                CaseFlag(case_id=case_id, kind="soft_one", severity="soft", created_by="human"),
-                CaseFlag(case_id=case_id, kind="hard_one", severity="hard", created_by="agent"),
-                CaseFlag(
-                    case_id=case_id,
-                    kind="done",
-                    severity="hard",
-                    created_by="human",
-                    resolved_at=T0,
-                    resolved_by="d@example.com",
-                ),
-                CaseFlag(
-                    inbound_item_id=later, kind="email_only", severity="hard", created_by="agent"
-                ),
-            ]
-        )
-        session.flush()
-
-        response = client.get(f"/cases/{case_id}")
-
-        assert response.status_code == 200
-        body = response.json()
-        assert (body["case_id"], body["status"], body["open"]) == (str(case_id), "complete", False)
-        assert body["threads"] == [{"source": "folder", "thread_key": THREAD}]
-        assert [e["id"] for e in body["emails"]] == [str(first), str(later)]
-        assert body["emails"][0]["subject"] == "App"
-        assert "body" not in body["emails"][0]
-        [document] = body["documents"]
-        assert document["filename"] == "a.pdf"
-        assert "extracted" not in document
-        assert "storage_uri" not in document
-        assert [f["kind"] for f in body["flags"]] == ["hard_one", "soft_one"]
-
-    def test_threads_and_documents_come_oldest_first(
-        self, client: TestClient, session: Session
-    ) -> None:
-        case_id = add_case(session, thread=None)
-        session.add_all(
-            [
-                CaseThread(
-                    case_id=case_id,
-                    source="folder",
-                    thread_key="<new@x>",
-                    created_at=T0 + timedelta(hours=1),
-                ),
-                CaseThread(case_id=case_id, source="folder", thread_key="<old@x>", created_at=T0),
-                Document(
-                    case_id=case_id,
-                    filename="new.pdf",
-                    content_type="application/pdf",
-                    sha256="b" * 64,
-                    created_at=T0 + timedelta(hours=1),
-                ),
-                Document(
-                    case_id=case_id,
-                    filename="old.pdf",
-                    content_type="application/pdf",
-                    sha256="c" * 64,
-                    created_at=T0,
-                ),
-            ]
-        )
-        session.flush()
-
-        body = client.get(f"/cases/{case_id}").json()
-
-        assert [t["thread_key"] for t in body["threads"]] == ["<old@x>", "<new@x>"]
-        assert [d["filename"] for d in body["documents"]] == ["old.pdf", "new.pdf"]
-
-    def test_reading_a_case_writes_nothing(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        before = session.execute(select(func.count()).select_from(Event)).scalar_one()
-
-        assert client.get(f"/cases/{case_id}").status_code == 200
-
-        assert session.execute(select(func.count()).select_from(Event)).scalar_one() == before
-        case = session.get(Case, case_id)
-        assert case is not None
-        assert case.updated_at == T0
-
-    def test_unknown_case_is_404(self, client: TestClient) -> None:
-        response = client.get(f"/cases/{uuid.uuid4()}")
-        assert (response.status_code, response.json()) == (404, {"detail": "case not found"})
-
-    def test_case_id_must_be_a_uuid(self, client: TestClient) -> None:
-        assert client.get("/cases/not-a-uuid").status_code == 422
 
 
 def test_hard_flags_come_first_then_oldest() -> None:

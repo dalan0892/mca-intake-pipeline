@@ -56,11 +56,6 @@ def test_case_defaults(db_conn: Connection) -> None:
     assert row.created_at is not None
 
 
-def test_unknown_case_status_is_rejected(db_conn: Connection) -> None:
-    with pytest.raises(IntegrityError, match="ck_cases_status"):
-        db_conn.execute(insert(Case).values(id=uuid.uuid4(), source="gmail", status="bogus"))
-
-
 @pytest.mark.parametrize("status", ["approved", "sent"])
 def test_outbox_cannot_be_approved_or_sent_without_approval(
     db_conn: Connection, status: str

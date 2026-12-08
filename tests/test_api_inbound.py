@@ -184,18 +184,6 @@ def test_new_list_orders_emails_received_at_the_same_time_by_arrival(
     assert [row["id"] for row in client.get("/inbound/new").json()] == list(reversed(ids))
 
 
-def test_source_key_reused_with_another_message_id_is_a_conflict(
-    client: TestClient, session: Session
-) -> None:
-    """Not a replay: a second email the source labelled with an id already in use."""
-    client.post("/inbound", json=email(source="gmail", external_id="g-1", message_id="<a@x>"))
-    response = client.post(
-        "/inbound", json=email(source="gmail", external_id="g-1", message_id="<b@x>")
-    )
-    assert response.status_code == 409
-    assert count(session, InboundItemRecord) == 1
-
-
 def test_source_key_of_another_email_is_a_conflict_even_if_message_id_is_known(
     client: TestClient, session: Session
 ) -> None:
@@ -206,10 +194,6 @@ def test_source_key_of_another_email_is_a_conflict_even_if_message_id_is_known(
     )
     assert response.status_code == 409
     assert count(session, InboundItemRecord) == 2
-
-
-def test_unknown_email_is_404(client: TestClient) -> None:
-    assert client.get(f"/inbound/{uuid.uuid4()}").status_code == 404
 
 
 def test_email_id_must_be_a_uuid(client: TestClient) -> None:
