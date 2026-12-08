@@ -63,7 +63,7 @@ _NOT_BARE = re.compile(r"[<>\s\x00]")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _NEWLINES = re.compile(r"\r\n?")
 _LINE_BREAKS = re.compile(r"[\r\n]")
-_CSS_CID = re.compile(r"url\(\s*[\"']?\s*cid:([^\s\"'()]+)", re.IGNORECASE)
+_CSS_CID = re.compile(r"url\(\s*(?:[\"']\s*)?cid:([^\s\"'()]+)", re.IGNORECASE)
 _CID_SCHEME = "cid:"
 _RESOURCE_ATTRIBUTES = frozenset({"src", "background", "poster"})
 _DEFAULT_TYPE = "text/plain"
@@ -455,10 +455,16 @@ class _CidCollector(HTMLParser):
 
 
 def _cid_resources(html: str) -> list[str]:
-    """The `cid:` addresses, HTML character references decoded, that an HTML document loads."""
+    """The `cid:` addresses, HTML character references decoded, that an HTML document loads.
+
+    HTML that cannot be parsed refers to nothing, so every image of the email stays an attachment.
+    """
     collector = _CidCollector()
-    collector.feed(html)
-    collector.close()
+    try:
+        collector.feed(html)
+        collector.close()
+    except _PARSE_ERRORS:
+        return []
     return collector.addresses
 
 

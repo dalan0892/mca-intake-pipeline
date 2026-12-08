@@ -1,5 +1,6 @@
 """FolderSource: images the HTML shows by Content-ID (signature logos) are not attachments."""
 
+import time
 from email import policy
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -8,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from mca_intake.adapters import InboundItem
-from mca_intake.adapters.folder import _is_shown_image, parse_eml
+from mca_intake.adapters.folder import _cid_resources, _is_shown_image, parse_eml
 
 PNG = b"\x89PNG\r\n\x1a\nlogo"
 PDF = b"%PDF-1.7 synthetic statement"
@@ -129,6 +130,20 @@ def test_cid_text_outside_resource_locations_does_not_count(tmp_path: Path) -> N
 
     for html in (prose, comment, link):
         assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+
+
+def test_unparsable_html_keeps_image(tmp_path: Path) -> None:
+    html = '<img src="cid:image001.png@01DB0000.ABCD"><p>&#' + "1" * 5000 + ";</p>"
+
+    assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+
+
+def test_css_matcher_is_linear_on_long_whitespace() -> None:
+    page = "<p style='background: url(" + " " * 50_000 + "x)'>x</p>"
+    started = time.perf_counter()
+
+    assert _cid_resources(page) == []
+    assert time.perf_counter() - started < 1
 
 
 def test_content_id_without_brackets_and_with_spaces_matches(tmp_path: Path) -> None:
