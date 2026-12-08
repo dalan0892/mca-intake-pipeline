@@ -208,15 +208,22 @@ attachment with `PUT /blobs/{sha256}`; only then does it call `POST /inbound`.
 Decides on its own only:
 
 - duplicates (Message-ID);
-- noise: auto-replies by headers such as `Auto-Submitted`, `X-Autoreply`, `Precedence`, and
-  mailings (`List-Id`, `List-Unsubscribe`, `Precedence: bulk | junk | list`) when no case is a
-  candidate.
+- noise: auto-replies by headers such as `Auto-Submitted`, `X-Autoreply`, `Precedence`;
+  Outlook automatic replies (`X-Auto-Response-Suppress`, any value, with a subject that starts
+  with `Automatic reply:` after leading spaces; the header alone is not a signal, as Exchange
+  sets it on ordinary emails too); iCloud vacation replies (`X-Apple-Action: VACATION`; other
+  values are not a signal); read receipts (`multipart/report` with
+  `report-type=disposition-notification`, noise even with a candidate case, reason
+  `Content-Type: multipart/report; report-type=disposition-notification` without the other
+  parameters); and mailings (`List-Id`, `List-Unsubscribe`, `Precedence: bulk | junk | list`)
+  when no case is a candidate. The reason lists the signal headers as `Name: value` in header
+  order.
 
 An email with attachments is never noise, and neither is a delivery report of our email:
 `multipart/report` with `report-type=delivery-status`, or any multipart email with a
 `message/delivery-status` part, at any depth, whatever its `report-type`. A read receipt
-(`report-type=disposition-notification`) is not a delivery report. Types and parameters are
-compared ignoring case.
+(`report-type=disposition-notification`) is not a delivery report. Header names, types,
+parameters, the `X-Apple-Action` value and the subject prefix are compared ignoring case.
 
 A thread or References match only gives a candidate case for the agent, because a broker
 can send a new company into an old thread.
