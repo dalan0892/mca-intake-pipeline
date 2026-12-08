@@ -85,6 +85,7 @@ def stored(item: InboundItem, classification: str | None = None, **changes: Any)
         "classification": classification,
         "headers": item.headers,
         "attachment_sha256s": tuple(a.sha256 for a in item.attachments),
+        "raw_sha256": None,
     }
     values.update(changes)
     return StoredEmail(**values)
@@ -94,14 +95,17 @@ def stored(item: InboundItem, classification: str | None = None, **changes: Any)
 
 
 def test_rule1_stored_email_is_a_frozen_dataclass_with_the_contract_fields() -> None:
-    value = StoredEmail(classification=None, headers=HEADERS, attachment_sha256s=(sha(PDF),))
+    value = StoredEmail(
+        classification=None, headers=HEADERS, attachment_sha256s=(sha(PDF),), raw_sha256=None
+    )
 
     assert dataclasses.is_dataclass(StoredEmail)
-    assert [f.name for f in dataclasses.fields(value)] == [
+    assert {f.name for f in dataclasses.fields(value)} == {
         "classification",
         "headers",
         "attachment_sha256s",
-    ]
+        "raw_sha256",
+    }
     with pytest.raises(dataclasses.FrozenInstanceError):
         value.classification = "noise"  # type: ignore[misc]  # frozen: assignment must fail
 
@@ -208,9 +212,10 @@ def answer(**changes: Any) -> dict[str, Any]:
             {"filename": "b.pdf", "content_type": "application/pdf", "size": 3, "sha256": SHA_B},
             {"filename": "a.pdf", "content_type": "application/pdf", "size": 2, "sha256": SHA_A},
         ],
+        "raw_sha256": None,
     }
     for key, value in changes.items():
-        if value is None and key != "classification":
+        if value is None and key not in {"classification", "raw_sha256"}:
             del body[key]
         else:
             body[key] = value
@@ -240,6 +245,7 @@ def test_stored_email_parses_classification_headers_and_hashes_in_order() -> Non
         classification="noise",
         headers=(("From", "someone@x.example"), ("X-Autoreply", "yes")),
         attachment_sha256s=(SHA_B, SHA_A),
+        raw_sha256=None,
     )
     assert isinstance(result.headers, tuple)
     assert all(isinstance(pair, tuple) for pair in result.headers)
@@ -252,7 +258,7 @@ def test_stored_email_of_an_undecided_email_without_headers_or_files() -> None:
     body = answer(classification=None, headers=[], attachments=[])
 
     assert fake_api(body).stored_email(ITEM_ID) == StoredEmail(
-        classification=None, headers=(), attachment_sha256s=()
+        classification=None, headers=(), attachment_sha256s=(), raw_sha256=None
     )
 
 
@@ -314,8 +320,11 @@ class FakeApi:
         self.calls: list[tuple[str, str, Any]] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        body = json.loads(request.content) if request.content else None
         path = request.url.path
+        if request.method == "PUT" and path.startswith("/blobs/"):
+            self.calls.append((request.method, path, None))
+            return httpx.Response(201)
+        body = json.loads(request.content) if request.content else None
         self.calls.append((request.method, path, body))
         if request.method == "POST" and path == "/inbound":
             return httpx.Response(200, json={"id": str(self.item_id), "duplicate": True})
@@ -512,6 +521,7 @@ def test_stored_email_reads_back_what_the_api_stored(
         classification=None,
         headers=item.headers,
         attachment_sha256s=(sha(CSV), sha(PDF)),
+        raw_sha256=None,
     )
     assert same_email(item, got) is True
     assert client.get(f"/inbound/{item_id}").json()["classification"] is None

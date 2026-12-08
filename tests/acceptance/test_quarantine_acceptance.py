@@ -772,7 +772,10 @@ def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
             return httpx.Response(200, json=[])
         if path.endswith("/decision"):
             return httpx.Response(201, json={})
-        return httpx.Response(200, json={"classification": None, "headers": [], "attachments": []})
+        return httpx.Response(
+            200,
+            json={"classification": None, "headers": [], "attachments": [], "raw_sha256": None},
+        )
 
     first = plain(("X-Autoreply", "yes"), message_id="<one@x.example>")
     second = plain(message_id="<two@x.example>")
