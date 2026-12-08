@@ -28,6 +28,12 @@
         }
       ]
     },
+    "inbound_attachments": {
+      "added": [
+        {"message_id_header": "<CAJ7kd9Ys2hP6vN4mQ8xT1cR5bL9gF3kW7uE0aD2zM6nV4jK8pR@mail.gmail.com>", "position": 0, "filename": "QueensAutoRepair_App.pdf", "content_type": "application/pdf", "sha256": "bc122b7cfe35081a839bbb2129e5be293100245ff97d6f6b4c958d2862bba86a"},
+        {"message_id_header": "<CAJ7kd9Ys2hP6vN4mQ8xT1cR5bL9gF3kW7uE0aD2zM6nV4jK8pR@mail.gmail.com>", "position": 1, "filename": "QueensAutoRepair_Statements_Nov2026.pdf", "content_type": "application/pdf", "sha256": "57f26bc2842dd0b8433204ccf96c858cb9b81ea9ea132101fac711e03e7698e5"}
+      ]
+    },
     "cases": {"added": [], "changed": [{"case": "A", "status": "awaiting_client"}]},
     "case_threads": {"added": []},
     "documents": {"added": []},

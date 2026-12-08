@@ -1,0 +1,59 @@
+{
+  "case": "48",
+  "title": "Filter: a delivery report with Auto-Submitted is not noise",
+  "spec": "exam-filter spec, row 48",
+  "input": [
+    "01_bounce_delivery_status.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_bounce_delivery_status.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<20261207151502.98010BD927@mail.harborlinecapital.example>",
+          "case": null,
+          "classification": null,
+          "references": 0
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "`Auto-Submitted: auto-replied` alone would make it noise; multipart/report with report-type=delivery-status overrides it.",
+    "The returned headers sit in a text/rfc822-headers part; their Message-ID is not the email's and gives no candidate."
+  ]
+}

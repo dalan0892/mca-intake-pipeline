@@ -1,0 +1,59 @@
+Delivered-To: submissions@harborlinecapital.example
+Return-Path: <>
+Received: by mail.harborlinecapital.example (Postfix) id 3A1B2C0F12; Mon, 07 Dec 2026 15:15:02 -0500
+Date: Mon, 07 Dec 2026 15:15:02 -0500
+From: MAILER-DAEMON@mail.harborlinecapital.example (Mail Delivery System)
+Subject: Undelivered Mail Returned to Sender
+To: submissions@harborlinecapital.example
+Auto-Submitted: auto-replied
+MIME-Version: 1.0
+Content-Type: multipart/report; report-type=delivery-status;
+	boundary="98010BD927.261820427/mail.harborlinecapital.example"
+Message-Id: <20261207151502.98010BD927@mail.harborlinecapital.example>
+
+This is a MIME-encapsulated message.
+
+--98010BD927.261820427/mail.harborlinecapital.example
+Content-Description: Notification
+Content-Type: text/plain; charset=us-ascii
+
+This is the mail system at host mail.harborlinecapital.example.
+
+I'm sorry to have to inform you that your message could not
+be delivered to one or more recipients.
+
+<dan@marbletondeli-old.example>: host mx.marbletondeli-old.example said:
+    550 5.1.1 <dan@marbletondeli-old.example>: Recipient address rejected:
+    User unknown (in reply to RCPT TO command)
+
+--98010BD927.261820427/mail.harborlinecapital.example
+Content-Description: Delivery report
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns; mail.harborlinecapital.example
+X-Postfix-Queue-ID: 3A1B2C0F12
+X-Postfix-Sender: rfc822; submissions@harborlinecapital.example
+Arrival-Date: Mon, 07 Dec 2026 15:14:58 -0500
+
+Final-Recipient: rfc822; dan@marbletondeli-old.example
+Original-Recipient: rfc822;dan@marbletondeli-old.example
+Action: failed
+Status: 5.1.1
+Remote-MTA: dns; mx.marbletondeli-old.example
+Diagnostic-Code: smtp; 550 5.1.1 <dan@marbletondeli-old.example>: Recipient
+    address rejected: User unknown
+
+--98010BD927.261820427/mail.harborlinecapital.example
+Content-Description: Undelivered Message Headers
+Content-Type: text/rfc822-headers
+
+Return-Path: <submissions@harborlinecapital.example>
+From: Harborline Underwriting <submissions@harborlinecapital.example>
+To: dan@marbletondeli-old.example
+Subject: Re: Marbleton Deli Corp - funding offer
+Date: Mon, 07 Dec 2026 15:14:58 -0500
+Message-ID: <HL.20261204.0193.7c2e5a@harborlinecapital.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+
+--98010BD927.261820427/mail.harborlinecapital.example--

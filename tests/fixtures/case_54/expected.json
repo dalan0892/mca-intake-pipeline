@@ -1,0 +1,64 @@
+{
+  "case": "54",
+  "title": "Filter: a vacation reply with only Auto-Submitted is noise",
+  "spec": "exam-filter spec, row 54",
+  "input": [
+    "01_vacation_reply.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_vacation_reply.eml",
+      "outcome": "noise",
+      "reason": "Auto-Submitted: auto-replied",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<20261208080107.2FCA346DB6@mail.northlakecapital.example>",
+          "case": null,
+          "classification": "noise",
+          "references": 1,
+          "sender": "priya@northlakecapital.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "In-Reply-To names an email of ours that is in no table: no candidate, so noise_received has no case."
+  ]
+}

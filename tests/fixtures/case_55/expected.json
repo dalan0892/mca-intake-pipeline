@@ -1,0 +1,65 @@
+{
+  "case": "55",
+  "title": "Filter: an Exchange auto-reply with X-Autoreply is noise",
+  "spec": "exam-filter spec, row 55",
+  "input": [
+    "01_exchange_auto_reply.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_exchange_auto_reply.eml",
+      "outcome": "noise",
+      "reason": "X-Autoreply: yes",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<SA1PR11MB673402D20BBD7E394AD5999A@SA1PR11MB6734.namprd11.prod.outlook.example>",
+          "case": null,
+          "classification": "noise",
+          "references": 1,
+          "sender": "priya@northlakecapital.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "X-Auto-Response-Suppress: All is present too; the reason names only `X-Autoreply: yes`.",
+    "The subject is the older `Out of Office AutoReply:`, not `Automatic reply:`."
+  ]
+}

@@ -22,6 +22,13 @@
         }
       ]
     },
+    "inbound_attachments": {
+      "added": [
+        {"message_id_header": "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>", "position": 0, "filename": "MarbletonDeli_App.pdf", "content_type": "application/pdf", "sha256": "f33e6f8109ed00ad7934d9256d1c4e10b9646753cfa5e5c3f5d86fe53f2305fa"},
+        {"message_id_header": "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>", "position": 1, "filename": "MarbletonDeli_Statements_Sep2026.pdf", "content_type": "application/pdf", "sha256": "166f46522f987ef4ed45d0ecf31da17cbaf1cac45ec40cc67fee93439ab55707"},
+        {"message_id_header": "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>", "position": 2, "filename": "MarbletonDeli_Statements_Oct2026.pdf", "content_type": "application/pdf", "sha256": "e6e119212a6229ebbb6ff56301a25b0602923f3919ff1bf0063d0053999b8d0a"}
+      ]
+    },
     "cases": {
       "added": [
         {

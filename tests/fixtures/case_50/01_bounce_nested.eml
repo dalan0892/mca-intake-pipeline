@@ -1,0 +1,58 @@
+Delivered-To: submissions@harborlinecapital.example
+Return-Path: <MAILER-DAEMON>
+Received: from relay2.queensbank.example by mx; Mon, 07 Dec 2026 16:03:17 -0500
+Content-Type: multipart/mixed; boundary="===============4417000000220202044=="
+MIME-Version: 1.0
+Auto-Submitted: auto-replied
+Subject: DELIVERY FAILURE: User loans-desk not listed in Domino Directory
+From: postmaster@queensbank.example
+To: Harborline Underwriting <submissions@harborlinecapital.example>
+Date: Mon, 07 Dec 2026 16:03:17 -0500
+Message-ID: <20261207160317.1A6562590E@queensbank.example>
+
+--===============4417000000220202044==
+Content-Type: multipart/report; report-type=delivery-status; boundary="==HLNESTED0000000050"
+
+--==HLNESTED0000000050
+Content-Type: text/plain; charset=us-ascii
+
+Your message
+
+  Subject: Re: Marbleton Deli Corp - funding offer
+
+was not delivered to:
+
+  loans-desk@queensbank.example
+
+because:
+
+  User loans-desk (loans-desk@queensbank.example) not listed in Domino Directory
+
+--==HLNESTED0000000050
+Content-Type: message/delivery-status
+
+Reporting-MTA: dns;relay2.queensbank.example
+
+Final-Recipient: rfc822;loans-desk@queensbank.example
+Action: failed
+Status: 5.0.0
+Diagnostic-Code: X-Notes; User loans-desk (loans-desk@queensbank.example) not
+ listed in Domino Directory
+
+--==HLNESTED0000000050
+Content-Type: message/rfc822
+
+Return-Path: <submissions@harborlinecapital.example>
+From: Harborline Underwriting <submissions@harborlinecapital.example>
+To: loans-desk@queensbank.example
+Subject: Re: Marbleton Deli Corp - funding offer
+Date: Mon, 07 Dec 2026 16:03:05 -0500
+Message-ID: <HL.20261204.0193.7c2e5a@harborlinecapital.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+
+Hello, please confirm the account details for the funding.
+
+--==HLNESTED0000000050--
+
+--===============4417000000220202044==--

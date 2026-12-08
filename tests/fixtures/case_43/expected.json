@@ -1,0 +1,78 @@
+{
+  "case": "43",
+  "title": "Filter: a reply to our request under a new subject goes to the agent with candidate A",
+  "spec": "exam-filter spec, row 43",
+  "given": {
+    "after": [
+      "01"
+    ],
+    "outbox": [
+      {
+        "file": "_shared/outbound_2026-12-02_doc-request.eml",
+        "case": "A",
+        "status": "sent",
+        "message_id_header": "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
+      }
+    ],
+    "case_status": {
+      "A": "awaiting_client"
+    }
+  },
+  "input": [
+    "01_reply_to_our_request.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_reply_to_our_request.eml",
+      "outcome": "agent",
+      "candidates": [
+        "A"
+      ]
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<44CB730C-4204-80A0-477B-505AE68AF508@summitbridgefunding.example>",
+          "case": null,
+          "classification": null,
+          "references": 1,
+          "sender": "mike@summitbridgefunding.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The subject is new and References holds only our request: case A is found through outbox.message_id_header.",
+    "Apple Mail writes `Message-Id` and `Mime-Version` in mixed case."
+  ]
+}

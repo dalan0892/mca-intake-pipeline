@@ -27,6 +27,7 @@ def _minimal() -> dict[str, Any]:
         },
         "db": {
             "inbound_items": {"added": [{"message_id_header": MID, "case": "A"}]},
+            "inbound_attachments": {"added": []},
             "cases": {"added": [{"case": "A", "status": "new"}], "changed": []},
             "case_threads": {"added": [{"case": "A", "thread_key": MID}]},
             "documents": {"added": []},
@@ -76,6 +77,34 @@ def test_minimal_case_is_valid() -> None:
     [
         ("unknown_field", 1),
         ("db.case_flags", ...),
+        ("db.inbound_attachments", ...),
+        (
+            "db.inbound_attachments.added",
+            [
+                {
+                    "message_id_header": MID,
+                    "position": -1,
+                    "filename": "a.pdf",
+                    "content_type": "application/pdf",
+                    "sha256": "0" * 64,
+                }
+            ],
+        ),
+        (
+            "db.inbound_attachments.added",
+            [
+                {
+                    "message_id_header": MID,
+                    "position": 0,
+                    "filename": "a.pdf",
+                    "content_type": "pdf",
+                    "sha256": "0" * 64,
+                }
+            ],
+        ),
+        ("db.inbound_items.added", [{"message_id_header": MID, "subject_length": -1}]),
+        ("decision", ...),
+        ("runs", 3),
         ("db.outbox", ...),
         ("db.outbox.added", [{"case": "A", "status": "queued"}]),
         ("db.cases.changed", ...),
@@ -150,12 +179,16 @@ def test_decision_must_fit_who_decides(decision: dict[str, Any]) -> None:
 @pytest.mark.parametrize("kind", ["flag", "noise"])
 def test_agent_flag_or_noise_needs_no_case(kind: str) -> None:
     decision = {"by": "agent", "kind": kind, "min_confidence": 0.8}
-    assert Expected.model_validate(_with("decision", decision)).decision.case is None
+    expected = Expected.model_validate(_with("decision", decision)).decision
+    assert expected is not None
+    assert expected.case is None
 
 
 def test_agent_flag_needs_no_min_confidence() -> None:
     decision = {"by": "agent", "kind": "flag", "case": "A"}
-    assert Expected.model_validate(_with("decision", decision)).decision.min_confidence is None
+    expected = Expected.model_validate(_with("decision", decision)).decision
+    assert expected is not None
+    assert expected.min_confidence is None
 
 
 def test_agent_noise_needs_min_confidence() -> None:
@@ -212,6 +245,7 @@ def test_known_letters_come_from_earlier_cases() -> None:
 def _empty_db() -> dict[str, Any]:
     return {
         "inbound_items": {"added": []},
+        "inbound_attachments": {"added": []},
         "cases": {"added": [], "changed": []},
         "case_threads": {"added": []},
         "documents": {"added": []},
@@ -248,3 +282,117 @@ def test_outbox_rows_count_as_changes_and_letters() -> None:
     expected = Expected.model_validate(data)
     assert expected.db.changes() == 5
     assert "B" in expected.db.letters()
+
+
+def _filter_case(results: list[dict[str, Any]], runs: int = 1, files: int = 1) -> dict[str, Any]:
+    """The minimal case decided by the filter alone: no decision, one entry per file and run."""
+    data = _with("decision", ...)
+    data["input"] = [f"0{i}.eml" for i in range(1, files + 1)]
+    data["db"] = _empty_db()
+    data["filter"] = results
+    if runs > 1:
+        data["runs"] = runs
+    return data
+
+
+def _result(file: str = "01.eml", run: int = 1, **fields: Any) -> dict[str, Any]:
+    return {"run": run, "file": file, "outcome": "agent", **fields}
+
+
+def test_filter_case_without_decision_is_valid() -> None:
+    expected = Expected.model_validate(_filter_case([_result(candidates=["A"])]))
+    assert expected.decision is None
+    assert expected.used() == {"A"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"outcome": "noise"},
+        {"outcome": "rejected"},
+        {"outcome": "rejected", "reason": "bad_email"},
+        {"outcome": "agent", "reason": "Auto-Submitted: auto-replied"},
+        {"outcome": "duplicate", "reason": "x"},
+        {"outcome": "duplicate", "candidates": ["A"]},
+        {"outcome": "rejected", "reason": "malformed_email", "candidates": ["A"]},
+        {"outcome": "agent", "candidates": ["A", "A"]},
+        {"outcome": "agent", "candidates": ["a"]},
+        {"outcome": "merge"},
+        {"run": 0},
+    ],
+)
+def test_invalid_filter_result_is_rejected(fields: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        Expected.model_validate(_filter_case([_result(**fields)]))
+
+
+def test_case_needs_a_decision_or_filter_outcomes() -> None:
+    with pytest.raises(ValidationError, match="needs a decision or the filter"):
+        Expected.model_validate(_filter_case([]))
+
+
+def test_second_run_needs_filter_outcomes() -> None:
+    with pytest.raises(ValidationError, match="second run"):
+        Expected.model_validate(_with("runs", 2))
+
+
+@pytest.mark.parametrize(
+    "results",
+    [
+        [_result("01.eml")],
+        [_result("02.eml"), _result("01.eml")],
+        [_result("01.eml"), _result("02.eml"), _result("01.eml", run=2)],
+    ],
+)
+def test_filter_needs_every_file_of_every_run_in_order(results: list[dict[str, Any]]) -> None:
+    with pytest.raises(ValidationError, match="one entry per input file per run"):
+        Expected.model_validate(_filter_case(results, runs=2 if len(results) == 3 else 1, files=2))
+
+
+def test_two_runs_list_every_file_twice() -> None:
+    results = [_result("01.eml"), _result("01.eml", run=2, outcome="duplicate")]
+    data = _filter_case(results, runs=2)
+    data["db"]["inbound_items"]["added"] = [{"message_id_header": MID}]
+    assert Expected.model_validate(data).runs == 2
+
+
+def test_stored_file_must_be_an_input() -> None:
+    data = _filter_case([_result()])
+    data["given"] = {"stored": ["02.eml"]}
+    with pytest.raises(ValidationError, match=r"given\.stored"):
+        Expected.model_validate(data)
+    data["given"] = {"stored": ["01.eml"]}
+    assert Expected.model_validate(data).given.stored == ["01.eml"]
+
+
+def test_rejected_and_duplicate_files_write_nothing() -> None:
+    results = [
+        _result("01.eml", outcome="rejected", reason="malformed_email"),
+        _result("02.eml", outcome="duplicate"),
+    ]
+    data = _filter_case(results, files=2)
+    assert Expected.model_validate(data).rejected_files() == {"01.eml"}
+    data["db"]["events"]["added"] = [{"type": "inbound_received"}]
+    with pytest.raises(ValidationError, match="writes nothing"):
+        Expected.model_validate(data)
+
+
+def test_file_rejected_in_one_run_only_is_not_exempt() -> None:
+    results = [
+        _result("01.eml", outcome="rejected", reason="malformed_email"),
+        _result("01.eml", run=2),
+    ]
+    data = _filter_case(results, runs=2)
+    assert Expected.model_validate(data).rejected_files() == set()
+
+
+def test_attachment_rows_count_as_changes() -> None:
+    row = {
+        "message_id_header": MID,
+        "position": 0,
+        "filename": "a.eml",
+        "content_type": "message/rfc822",
+        "sha256": "0" * 64,
+    }
+    data = _with("db.inbound_attachments.added", [row])
+    assert Expected.model_validate(data).db.changes() == 5

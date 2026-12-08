@@ -1,0 +1,52 @@
+{
+  "case": "47",
+  "title": "Filter: a second mailbox's copy of an undecided email goes to the agent and writes nothing",
+  "spec": "exam-filter spec, row 47",
+  "given": {
+    "after": [
+      "41"
+    ]
+  },
+  "input": [
+    "01_submission_second_mailbox_copy.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_submission_second_mailbox_copy.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": []
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": []
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "Same Message-ID as case 41's email, other Delivered-To and Received: the API already has it, without a decision.",
+    "The headers differ, so it is a copy: a copy never decides for the original; nothing new is stored."
+  ]
+}

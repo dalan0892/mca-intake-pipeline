@@ -1,23 +1,38 @@
 """The exam's expected outcome of one intake case: the `expected.json` format.
 
 One file per case folder in `tests/fixtures/case_NN/`. It says what has to be true before the
-case runs (`given`), which emails go in (`input`), who decides and what (`decision`), and which
-rows appear in each of the seven intake tables (`db`). `tests/test_exam_fixtures.py` checks that
-every file is valid and agrees with its emails.
+case runs (`given`), which emails go in (`input`), who decides and what (`decision`, or the code
+filter's outcome per file in `filter`), and which rows appear in each of the eight intake tables
+(`db`). `tests/test_exam_fixtures.py` checks that every file is valid and agrees with its emails.
 
 Rules of the format:
 - Cases are named by letters (`A`, `B`), never by uuid: the runner maps a letter to the id it
   gets from the API. A letter is declared by the case that creates it (`db.cases.added`) or by
   a case in `given.after`.
-- `db` lists all seven tables, always (`outbox` too: an empty one means nothing was
+- `db` lists all eight tables, always (`outbox` too: an empty one means nothing was
   prepared to go out). The number of added rows is compared exactly; a row is
-  compared only on the fields it names.
+  compared only on the fields it names, and a field named as `null` must be empty.
+- A case has a `decision` (the filter or the agent decides its one email), a `filter` list
+  (the code filter's outcome for every file of every run, the agent not running), or both.
+- `filter` holds one entry per input file per run, in folder order, run 1 first; `runs` (1 or
+  2) says how many times the folder goes through the filter. An entry's `outcome` is
+  `duplicate`, `noise`, `agent` or `rejected`; `reason` is the exact noise reason
+  (`Name: value; ...`) or the quarantine code, and nothing for `agent` and `duplicate`;
+  `candidates` are the candidate case letters in rank order (`agent` and `noise` only).
+- With `runs: 2`, `db` is the result of both runs together, counted from the state after
+  `given`.
+- `given.stored` names input files stored through `POST /inbound` (filter key) without a
+  decision before the run: the state after a crash between storing and deciding. Their rows
+  are part of `given`, not of `db`.
+- A file whose outcome is `rejected` in every run need not be an email at all: it is exempt
+  from the Message-ID and From checks.
 - For the agent, `kind`, `case`, `company` (case and spacing ignored) and
   `confidence >= min_confidence` are checked; its free-text reason is not. A `flag` is the
   agent's "not sure" path, so it needs no `min_confidence`; its `case` is the candidate case.
 - Documents come only from emails that land in a case: an email left out of every case
   (a flag, a duplicate) adds no documents.
-- A duplicate is caught by the API itself: it writes nothing, so the whole `db` stays empty.
+- A duplicate is caught by the API itself: it writes nothing, so the whole `db` stays empty;
+  so does a case whose every filter outcome is `duplicate` or `rejected`.
 """
 
 import json
@@ -35,6 +50,8 @@ EventType = Literal[
     "inbound_received", "case_created", "case_linked", "noise_received", "flag_raised"
 ]
 FilterKind = Literal["duplicate", "noise"]
+FilterOutcome = Literal["duplicate", "noise", "agent", "rejected"]
+REJECT_REASONS = ("malformed_email", "api_rejected_409", "api_rejected_422")
 AgentKind = Literal["link", "new_case", "noise", "flag"]
 
 CaseLetter = Annotated[str, Field(pattern=r"^[A-Z]$")]
@@ -42,6 +59,7 @@ CaseId = Annotated[str, Field(pattern=r"^\d{2}$")]
 MessageId = Annotated[str, Field(pattern=r"^<[^<>\s]+@[^<>\s]+>$")]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 FileName = Annotated[str, Field(pattern=r"^[^/\\]+$")]
+ContentType = Annotated[str, Field(pattern=r"^[a-z0-9.+-]+/[a-z0-9.+-]+$")]
 
 
 class Strict(BaseModel):
@@ -74,6 +92,7 @@ class Given(Strict):
 
     after: list[CaseId] = []
     outbox: list[OutboxSeed] = []
+    stored: list[FileName] = []
     case_status: dict[CaseLetter, str] = {}
 
     @model_validator(mode="after")
@@ -107,14 +126,52 @@ class Decision(Strict):
         return self
 
 
+class FilterResult(Strict):
+    """The code filter's outcome for one input file in one run."""
+
+    run: int = Field(ge=1, le=2)
+    file: FileName
+    outcome: FilterOutcome
+    reason: str | None = Field(default=None, min_length=1)
+    candidates: list[CaseLetter] = []
+
+    @model_validator(mode="after")
+    def _consistent(self) -> "FilterResult":
+        if self.outcome in {"noise", "rejected"} and self.reason is None:
+            raise ValueError(f"outcome {self.outcome!r} needs a reason")
+        if self.outcome in {"agent", "duplicate"} and self.reason is not None:
+            raise ValueError(f"outcome {self.outcome!r} has no reason")
+        if self.outcome == "rejected":
+            _check_in(self.reason, REJECT_REASONS, "quarantine reason")
+        if self.outcome in {"duplicate", "rejected"} and self.candidates:
+            raise ValueError(f"outcome {self.outcome!r} has no candidates")
+        if len(set(self.candidates)) != len(self.candidates):
+            raise ValueError("a candidate case is listed twice")
+        return self
+
+
 class InboundItemRow(Strict):
-    """A row expected in `inbound_items`; `references` counts Message-IDs in References."""
+    """A row expected in `inbound_items`; `references` counts Message-IDs in References.
+
+    `subject_length` is the length of the stored subject, after any cut to the contract's limit.
+    """
 
     message_id_header: MessageId
     case: CaseLetter | None = None
     classification: Classification | None = None
     references: int | None = Field(default=None, ge=0)
     sender: str | None = None
+    subject_length: int | None = Field(default=None, ge=0)
+
+
+class AttachmentRow(Strict):
+    """A row expected in `inbound_attachments`: one attachment of a stored email."""
+
+    message_id_header: MessageId
+    position: int = Field(ge=0)
+    filename: FileName
+    content_type: ContentType
+    sha256: Sha256
 
 
 class CaseRow(Strict):
@@ -187,6 +244,12 @@ class InboundItems(Strict):
     added: list[InboundItemRow]
 
 
+class InboundAttachments(Strict):
+    """Rows added to `inbound_attachments`."""
+
+    added: list[AttachmentRow]
+
+
 class Cases(Strict):
     """Rows added to `cases` and status changes of earlier cases."""
 
@@ -237,9 +300,10 @@ class Outbox(Strict):
 
 
 class Db(Strict):
-    """Expected changes in all seven intake tables; none may be left out."""
+    """Expected changes in all eight intake tables; none may be left out."""
 
     inbound_items: InboundItems
+    inbound_attachments: InboundAttachments
     cases: Cases
     case_threads: CaseThreads
     documents: Documents
@@ -248,9 +312,10 @@ class Db(Strict):
     outbox: Outbox
 
     def changes(self) -> int:
-        """How many rows are added or changed across all seven tables."""
+        """How many rows are added or changed across all eight tables."""
         return (
             len(self.inbound_items.added)
+            + len(self.inbound_attachments.added)
             + len(self.cases.added)
             + len(self.cases.changed)
             + len(self.case_threads.added)
@@ -278,9 +343,34 @@ class Expected(Strict):
     spec: str = Field(min_length=1)
     given: Given = Given()
     input: list[FileName] = Field(min_length=1)
-    decision: Decision
+    decision: Decision | None = None
+    filter: list[FilterResult] = []
+    runs: int = Field(default=1, ge=1, le=2)
     db: Db
     traps: list[str] = []
+
+    @model_validator(mode="after")
+    def _someone_decides(self) -> "Expected":
+        if self.decision is None and not self.filter:
+            raise ValueError("a case needs a decision or the filter's outcomes")
+        if self.runs > 1 and not self.filter:
+            raise ValueError("a second run needs the filter's outcomes")
+        return self
+
+    @model_validator(mode="after")
+    def _every_file_every_run(self) -> "Expected":
+        if not self.filter:
+            return self
+        expected = [(run, name) for run in range(1, self.runs + 1) for name in self.input]
+        if [(r.run, r.file) for r in self.filter] != expected:
+            raise ValueError("filter needs one entry per input file per run, in input order")
+        return self
+
+    @model_validator(mode="after")
+    def _stored_are_inputs(self) -> "Expected":
+        if not set(self.given.stored) <= set(self.input):
+            raise ValueError("given.stored names a file that is not an input")
+        return self
 
     @model_validator(mode="after")
     def _not_after_itself(self) -> "Expected":
@@ -290,9 +380,19 @@ class Expected(Strict):
 
     @model_validator(mode="after")
     def _duplicate_writes_nothing(self) -> "Expected":
-        if self.decision.kind == "duplicate" and self.db.changes():
+        silent = {"duplicate", "rejected"}
+        by_decision = self.decision is not None and self.decision.kind == "duplicate"
+        by_filter = bool(self.filter) and all(r.outcome in silent for r in self.filter)
+        if (by_decision or by_filter) and self.db.changes():
             raise ValueError("a duplicate writes nothing: every table in db must stay empty")
         return self
+
+    def rejected_files(self) -> set[str]:
+        """Input files the filter rejects in every run: they need not be emails."""
+        if not self.filter:
+            return set()
+        kept = {r.file for r in self.filter if r.outcome != "rejected"}
+        return set(self.input) - kept
 
     def created(self) -> set[str]:
         """Case letters this case creates."""
@@ -305,8 +405,10 @@ class Expected(Strict):
     def used(self) -> set[str]:
         """Case letters this case refers to anywhere."""
         used = self.db.letters() | self.given_letters()
-        if self.decision.case is not None:
+        if self.decision is not None and self.decision.case is not None:
             used.add(self.decision.case)
+        for result in self.filter:
+            used |= set(result.candidates)
         return used
 
 

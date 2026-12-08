@@ -1,0 +1,60 @@
+{
+  "case": "50",
+  "title": "Filter: a delivery report nested in multipart/mixed is not noise",
+  "spec": "exam-filter spec, row 50",
+  "input": [
+    "01_bounce_nested.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_bounce_nested.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<20261207160317.1A6562590E@queensbank.example>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "postmaster@queensbank.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The delivery-status part is two levels down (mixed, then report): found at any depth.",
+    "`Auto-Submitted: auto-replied` on the outer email would make it noise otherwise."
+  ]
+}

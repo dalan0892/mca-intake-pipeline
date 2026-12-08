@@ -1,0 +1,61 @@
+{
+  "case": "49",
+  "title": "Filter: a delivery report without report-type is not noise",
+  "spec": "exam-filter spec, row 49",
+  "input": [
+    "01_bounce_no_report_type.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_bounce_no_report_type.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<20261207154031.0E17DACA5F@relay.lenderlist.example>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "postmaster@relay.lenderlist.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "`Precedence: bulk` and List-Id with no candidate case would make it mailing noise.",
+    "The report has no report-type parameter, but a message/DELIVERY-STATUS part (types compared ignoring case) makes it a delivery report.",
+    "The returned MESSAGE/RFC822 part has no Content-Disposition: it is not an attachment."
+  ]
+}

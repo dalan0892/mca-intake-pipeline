@@ -1,0 +1,64 @@
+{
+  "case": "59",
+  "title": "Filter: an auto-reply with a signature logo is noise",
+  "spec": "exam-filter spec, row 59",
+  "input": [
+    "01_auto_reply_with_logo.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_auto_reply_with_logo.eml",
+      "outcome": "noise",
+      "reason": "Auto-Submitted: auto-replied",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<SA1PR11MB67343E1E967E9B793E908F8E@SA1PR11MB6734.namprd11.prod.outlook.example>",
+          "case": null,
+          "classification": "noise",
+          "references": 1,
+          "sender": "priya@northlakecapital.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The PNG is an inline image of the html (Content-ID, `cid:`), not an attachment: no inbound_attachments row, and it does not stop the email being noise."
+  ]
+}

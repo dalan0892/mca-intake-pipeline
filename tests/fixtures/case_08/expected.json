@@ -28,6 +28,7 @@
         }
       ]
     },
+    "inbound_attachments": {"added": []},
     "cases": {"added": [], "changed": [{"case": "A", "status": "awaiting_client"}]},
     "case_threads": {"added": []},
     "documents": {"added": []},
