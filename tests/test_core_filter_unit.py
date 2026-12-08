@@ -44,6 +44,7 @@ def item(
     headers: tuple[tuple[str, str], ...] = (),
     attachments: tuple[Attachment, ...] = (),
     part_types: tuple[str, ...] = (),
+    subject: str = "",
 ) -> InboundItem:
     return InboundItem(
         source="folder",
@@ -54,6 +55,7 @@ def item(
         headers=headers,
         attachments=attachments,
         part_types=part_types,
+        subject=subject,
     )
 
 
@@ -174,20 +176,124 @@ def test_delivery_status_as_the_whole_email_is_not_a_report_part() -> None:
 
 
 def test_auto_response_suppress_alone_is_not_noise() -> None:
-    # Outlook and Exchange put this header on mail written by people: it asks the receiver not
-    # to auto-reply, it does not say the email is automatic.
-    headers = (("X-Auto-Response-Suppress", "All"), ("Subject", "Re: Marbleton Deli Corp"))
-    assert noise_reason(item(headers=headers), has_candidate=False) is None
+    # Exchange puts this header on ordinary mail too: without the subject of an automatic
+    # reply it does not say the email is automatic.
+    headers = (("X-Auto-Response-Suppress", "All"),)
+    email = item(headers=headers, subject="Re: Marbleton Deli Corp")
+    assert noise_reason(email, has_candidate=False) is None
 
 
-def test_exchange_out_of_office_reason_names_only_signal_headers() -> None:
+def test_automatic_reply_subject_alone_is_not_noise() -> None:
+    email = item(headers=(("From", "mike@x"),), subject="Automatic reply: Marbleton Deli Corp")
+    assert noise_reason(email, has_candidate=False) is None
+
+
+@pytest.mark.parametrize(
+    "subject", ["Automatic reply: Marbleton Deli Corp", "  AUTOMATIC REPLY:Marbleton"]
+)
+def test_outlook_automatic_reply_is_noise_even_with_a_case(subject: str) -> None:
+    email = item(headers=(("X-Auto-Response-Suppress", "All"),), subject=subject)
+    assert noise_reason(email, has_candidate=True) == "X-Auto-Response-Suppress: All"
+
+
+def test_outlook_reply_subject_must_start_with_automatic_reply() -> None:
+    headers = (("X-Auto-Response-Suppress", "All"),)
+    email = item(headers=headers, subject="Re: Automatic reply: Marbleton Deli Corp")
+    assert noise_reason(email, has_candidate=False) is None
+
+
+def test_exchange_out_of_office_reason_names_only_signal_headers_in_order() -> None:
     headers = (
         ("Subject", "Automatic reply: Marbleton Deli Corp"),
         ("X-Auto-Response-Suppress", "All"),
         ("X-MS-Exchange-Inbox-Rules-Loop", "mike@summitbridgefunding.example"),
         ("Auto-Submitted", "auto-replied"),
     )
-    assert noise_reason(item(headers=headers), has_candidate=True) == "Auto-Submitted: auto-replied"
+    email = item(headers=headers, subject="Automatic reply: Marbleton Deli Corp")
+    assert noise_reason(email, has_candidate=True) == (
+        "X-Auto-Response-Suppress: All; Auto-Submitted: auto-replied"
+    )
+
+
+def test_icloud_vacation_reply_is_noise_even_with_a_case() -> None:
+    email = item(headers=(("X-Apple-Action", " Vacation "),))
+    assert noise_reason(email, has_candidate=True) == "X-Apple-Action:  Vacation "
+
+
+def test_other_apple_action_is_not_noise() -> None:
+    assert noise_reason(item(headers=(("X-Apple-Action", "FORWARD"),)), False) is None
+
+
+READ_RECEIPT_REASON = "Content-Type: multipart/report; report-type=disposition-notification"
+READ_RECEIPT_PARTS = ("multipart/report", "text/plain", "message/disposition-notification")
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        'multipart/report; report-type=disposition-notification;\n\tboundary="b"',
+        'Multipart/Report; boundary="b"; Report-Type="Disposition-Notification"',
+    ],
+)
+def test_read_receipt_is_noise_even_with_a_case(content_type: str) -> None:
+    email = item(headers=(("Content-Type", content_type),), part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=True) == READ_RECEIPT_REASON
+
+
+def test_read_receipt_reason_keeps_header_order() -> None:
+    headers = (
+        ("Content-Type", "multipart/report; report-type=disposition-notification"),
+        ("Auto-Submitted", "auto-replied"),
+    )
+    email = item(headers=headers, part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=False) == (
+        f"{READ_RECEIPT_REASON}; Auto-Submitted: auto-replied"
+    )
+
+
+def test_read_receipt_with_an_attachment_is_not_noise() -> None:
+    headers = (("Content-Type", "multipart/report; report-type=disposition-notification"),)
+    email = item(headers=headers, attachments=(PDF,), part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=False) is None
+
+
+def test_other_report_type_is_not_a_read_receipt() -> None:
+    headers = (("Content-Type", "multipart/report; report-type=disposition-notifications"),)
+    assert noise_reason(item(headers=headers), has_candidate=False) is None
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        'multipart/report; x-report-type=disposition-notification; boundary="b"',
+        'multipart/report; boundary="x; report-type=disposition-notification"',
+    ],
+)
+def test_report_type_text_in_another_parameter_is_not_a_read_receipt(content_type: str) -> None:
+    email = item(headers=(("Content-Type", content_type),), part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=False) is None
+
+
+def test_read_receipt_report_type_may_be_single_quoted() -> None:
+    content_type = "multipart/report; REPORT-TYPE='disposition-notification'"
+    email = item(headers=(("Content-Type", content_type),), part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=False) == READ_RECEIPT_REASON
+
+
+def test_malformed_content_type_parameter_is_not_a_read_receipt() -> None:
+    malformed = "multipart/report; report-type=disposition-notification; x*" + "9" * 5000 + "=a"
+    headers = (("Content-Type", "text/plain"), ("Content-Type", malformed))
+    assert noise_reason(item(headers=headers), has_candidate=True) is None
+
+
+def test_delivery_status_text_in_another_parameter_is_not_a_bounce() -> None:
+    headers = (
+        ("Auto-Submitted", "auto-replied"),
+        ("Content-Type", "multipart/report; x-report-type=delivery-status"),
+    )
+    assert noise_reason(item(headers=headers), has_candidate=False) == (
+        "Auto-Submitted: auto-replied"
+    )
 
 
 # run_filter

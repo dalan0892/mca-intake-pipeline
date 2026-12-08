@@ -116,9 +116,9 @@ def assert_goes_to_agent(client: TestClient, result: FilterResult) -> None:
     assert str(result.inbound_item_id) in {entry["id"] for entry in new}
 
 
-def assert_noise(client: TestClient, result: FilterResult) -> None:
+def assert_noise(client: TestClient, result: FilterResult, reason: str = AUTO_REPLY_REASON) -> None:
     assert result.outcome == "noise"
-    assert result.reason == AUTO_REPLY_REASON
+    assert result.reason == reason
     assert stored_classification(client, result) == "noise"
 
 
@@ -176,7 +176,12 @@ def test_n4_3_read_receipt_report_stays_noise(
         6,
         report("report-type=disposition-notification; ", TEXT_PART, DISPOSITION_PART),
     )
-    assert_noise(client, run_one(api, tmp_path / "mdn", raw))
+    assert_noise(
+        client,
+        run_one(api, tmp_path / "mdn", raw),
+        f"{AUTO_REPLY_REASON}; "
+        "Content-Type: multipart/report; report-type=disposition-notification",
+    )
 
 
 # --- a report without report-type and without a delivery-status part (spec test 4) ------------
