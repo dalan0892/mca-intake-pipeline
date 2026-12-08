@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-CONFIG = (Path(__file__).resolve().parents[1] / ".coderabbit.yaml").read_text(encoding="utf-8")
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = (ROOT / ".coderabbit.yaml").read_text(encoding="utf-8")
+AGENTS_MD = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
 
 
 @pytest.mark.parametrize(
@@ -33,7 +35,22 @@ def test_coderabbit_config_has_the_spec_block(block: str) -> None:
 
 @pytest.mark.parametrize(
     "phrase",
-    ["numbered rule", "name the test", "no rule asks for", "review comments within the spec"],
+    [
+        "numbered rule",
+        "name the test",
+        "a rule is not implemented",
+        "a rule has no test",
+        "no rule asks for",
+        "review comments within the spec",
+    ],
 )
 def test_spec_rules_check_instructions_name_what_fails(phrase: str) -> None:
     assert phrase in CONFIG
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    ["A failing CodeRabbit pre-merge check blocks like CI", "a rerun of `Spec` pass"],
+)
+def test_agents_md_blocks_the_merge_on_the_spec_checks(phrase: str) -> None:
+    assert phrase in AGENTS_MD
