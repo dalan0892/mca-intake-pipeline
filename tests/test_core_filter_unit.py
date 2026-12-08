@@ -280,6 +280,12 @@ def test_read_receipt_report_type_may_be_single_quoted() -> None:
     assert noise_reason(email, has_candidate=False) == READ_RECEIPT_REASON
 
 
+def test_malformed_content_type_parameter_is_not_a_read_receipt() -> None:
+    malformed = "multipart/report; report-type=disposition-notification; x*" + "9" * 5000 + "=a"
+    headers = (("Content-Type", "text/plain"), ("Content-Type", malformed))
+    assert noise_reason(item(headers=headers), has_candidate=True) is None
+
+
 def test_delivery_status_text_in_another_parameter_is_not_a_bounce() -> None:
     headers = (
         ("Auto-Submitted", "auto-replied"),

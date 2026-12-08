@@ -97,7 +97,11 @@ def _is_report_type(name: str, value: str, report_type: str) -> bool:
     header["Content-Type"] = value
     if header.get_content_type() != "multipart/report":
         return False
-    param = header.get_param("report-type")
+    try:
+        param = header.get_param("report-type")
+    except ValueError:
+        # A malformed parameter (such as an RFC 2231 index too long to read) matches nothing.
+        return False
     if not isinstance(param, str):
         return False
     return param.strip().strip("\"'").lower() == report_type
