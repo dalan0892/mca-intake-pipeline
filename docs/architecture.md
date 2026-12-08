@@ -32,7 +32,7 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | API keys per role (`filter`, `agent`, `human`) | `src/mca_intake/api/auth.py`, `src/mca_intake/config.py` | built |
 | Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py`, `src/mca_intake/services/inbound.py` | built |
 | Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py`, `src/mca_intake/services/cases.py` | built |
-| Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18, 22 and filter exam cases 41–68 |
+| Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18, 22 and the filter exam cases in `tests/fixtures/filter/` |
 | Decisions and flags (`POST /inbound/{id}/decision`, `POST /flags`) | `src/mca_intake/api/decisions.py`, `src/mca_intake/services/decisions.py` | built |
 | Case detail (`GET /cases/{id}`) | `src/mca_intake/api/cases.py`, `src/mca_intake/services/cases.py` | built |
 | Code filter, intake API client | `src/mca_intake/core/filter.py`, `src/mca_intake/adapters/intake_api.py` | built |
@@ -290,7 +290,8 @@ Alembic migration; a test fails if the two differ.
 Each intake case is a folder in `tests/fixtures/` with its `.eml` files and an
 `expected.json`: the decisions of the filter and the agent and the expected database rows.
 Cases are described by letters (A, B), row counts are compared exactly, fields as a subset.
-Cases 41–68 examine the code filter alone: their `expected.json` lists the filter's outcome,
+The filter exam cases in `tests/fixtures/filter/` (`01`, `02`, ..., each with a `README.md`)
+examine the code filter alone: their `expected.json` lists the filter's outcome,
 reason and candidates for each file in each run (`filter`, `runs`), the emails stored before
 the run (`given.stored`) and the attachment rows (`db.inbound_attachments`).
 Today CI checks that every `expected.json` is valid and agrees with its emails

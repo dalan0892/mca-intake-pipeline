@@ -1,6 +1,7 @@
 """The exam's expected outcome of one intake case: the `expected.json` format.
 
-One file per case folder in `tests/fixtures/case_NN/`. It says what has to be true before the
+One file per case folder: `tests/fixtures/case_NN/` (case `NN`) and the filter exam's
+`tests/fixtures/filter/NN/` (case `filter/NN`). It says what has to be true before the
 case runs (`given`), which emails go in (`input`), who decides and what (`decision`, or the code
 filter's outcome per file in `filter`), and which rows appear in each of the eight intake tables
 (`db`). `tests/test_exam_fixtures.py` checks that every file is valid and agrees with its emails.
@@ -55,7 +56,7 @@ REJECT_REASONS = ("malformed_email", "api_rejected_409", "api_rejected_422")
 AgentKind = Literal["link", "new_case", "noise", "flag"]
 
 CaseLetter = Annotated[str, Field(pattern=r"^[A-Z]$")]
-CaseId = Annotated[str, Field(pattern=r"^\d{2}$")]
+CaseId = Annotated[str, Field(pattern=r"^(filter/)?\d{2}$")]
 MessageId = Annotated[str, Field(pattern=r"^<[^<>\s]+@[^<>\s]+>$")]
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 FileName = Annotated[str, Field(pattern=r"^[^/\\]+$")]

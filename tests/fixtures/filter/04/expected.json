@@ -1,0 +1,68 @@
+{
+  "case": "filter/04",
+  "title": "Filter: a forward with the original headers in its text goes to the agent",
+  "spec": "exam-filter spec, row 44",
+  "input": [
+    "01_forwarded_inline.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_forwarded_inline.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAce5Fo8Dbmphl9zE90zcs9g3KZHnUYmHzVC65NG5KBNZx7k@mail.gmail.com>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "mike@summitbridgefunding.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": [
+        {
+          "message_id_header": "<CAce5Fo8Dbmphl9zE90zcs9g3KZHnUYmHzVC65NG5KBNZx7k@mail.gmail.com>",
+          "position": 0,
+          "filename": "RiverdaleHardware_App.pdf",
+          "content_type": "application/pdf",
+          "sha256": "696257697cd8c966ea700dfab87b9316b0bb803b57741a410bb1bedd84560c7d"
+        }
+      ]
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The From, Date, Subject and To lines of the forwarded email are text in the body, not headers.",
+    "No References: no candidate case."
+  ]
+}

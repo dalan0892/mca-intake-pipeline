@@ -111,6 +111,9 @@ def test_minimal_case_is_valid() -> None:
         ("input", []),
         ("input", ["sub/01.eml"]),
         ("case", "1"),
+        ("case", "filter/1"),
+        ("case", "case_01"),
+        ("given", {"after": ["filter_01"]}),
         ("decision.kind", "merge"),
         ("decision.min_confidence", 1.5),
         ("decision.min_confidence", -0.1),
@@ -219,6 +222,11 @@ def test_run_order_puts_dependencies_first_once() -> None:
     }
     assert run_order(catalogue, "03") == ["01", "02"]
     assert run_order(catalogue, "01") == []
+
+
+def test_filter_exam_cases_are_named_by_their_folder() -> None:
+    catalogue = {"01": _case("01", [], "A"), "filter/07": _case("filter/07", ["01"])}
+    assert run_order(catalogue, "filter/07") == ["01"]
 
 
 def test_run_order_rejects_a_cycle() -> None:

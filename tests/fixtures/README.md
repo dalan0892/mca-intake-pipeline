@@ -6,9 +6,12 @@ domains; every PDF and image is marked SAMPLE / SYNTHETIC and lives only inside 
 
 ```
 _generator/gen.py           builds the emails of cases 1, 2, 8, 10, 18 and 22 and _shared/
-_generator/filter_exam.py   builds the emails of the filter exam, cases 41-63 and 65-68
+_generator/filter_exam.py   builds the emails of the filter exam, filter/01 to filter/27
 _shared/                    our outgoing emails that seed `outbox` (never fed to intake)
-case_NN/                    the input emails, expected.json, README.md (story and traps)
+case_NN/                    intake case NN: the input emails, expected.json, README.md
+filter/NN/                  filter exam case filter/NN: the input emails, expected.json,
+                            README.md (the email, what it checks, the expected outcome, the
+                            template and its license)
 ```
 
 Both generators are deterministic; `filter_exam.py` reuses the PDF helpers of `gen.py` and
@@ -35,44 +38,16 @@ Message-IDs look like Gmail's (`<CA…@mail.gmail.com>`), so their domain is not
 The auto-reply and the replies carry `In-Reply-To` = our request and `References` = submission
 + request.
 
-## Cases 41-68: the filter exam
+## filter/01 to filter/27: the filter exam
 
 What the code filter alone does with every kind of email that reaches the intake mailbox; the
-agent does not run. Each `expected.json` has a `filter` list instead of a `decision`: the
-outcome (`agent`, `noise`, `duplicate`, `rejected`), the noise reason or quarantine code and
-the candidate cases of every file in every run, and the rows of `inbound_items`,
-`inbound_attachments` and `events`; the other five tables stay empty. Case A is case 1's
-Marbleton Deli Corp (`awaiting_client`, our request in `outbox`). Number 64 is not used.
-
-| Case | Email | Expected |
-|---|---|---|
-| 41 | new submission, two PDFs (Outlook) | agent |
-| 42 | reply in case A's thread, one PDF | agent, candidate A |
-| 43 | reply to our request under a new subject (Apple Mail) | agent, candidate A |
-| 44 | forward with the original's headers in the text | agent |
-| 45 | forward as an attached email (`message/rfc822`) with two PDFs inside | agent, one attachment |
-| 46 | another company's PDF in case A's thread | agent, candidate A |
-| 47 | case 41's email from a second mailbox | agent, nothing written |
-| 48 | bounce, `report-type=delivery-status`, `Auto-Submitted` | agent |
-| 49 | bounce without `report-type`, `Precedence: bulk`, `List-Id` | agent |
-| 50 | bounce nested in `multipart/mixed` | agent |
-| 51 | auto-reply with a PDF | agent |
-| 52 | mailing-list copy in case A's thread | agent, candidate A |
-| 53 | noise headers and an instruction written in the body | agent |
-| 54 | vacation reply, only `Auto-Submitted: auto-replied` | noise |
-| 55 | Exchange auto-reply, `X-Autoreply: yes` | noise |
-| 56 | only `Precedence: auto_reply` | noise |
-| 57 | newsletter, no candidate case | noise |
-| 58 | read receipt (`report-type=disposition-notification`) | noise |
-| 59 | auto-reply with an inline signature logo | noise, no attachment |
-| 60 | `Auto-Submitted: no` | agent |
-| 61 | subject "Out of office until Monday", no auto-reply header | agent |
-| 62 | a file without headers between two good emails | agent / rejected / noise |
-| 63 | subject of 12 000 characters | agent, subject cut to 10 000 |
-| 65 | the folder run twice | run 2: agent (nothing written) / duplicate / rejected |
-| 66 | auto-reply stored before a crash, without a decision | noise, one decision |
-| 67 | Outlook automatic reply: only `X-Auto-Response-Suppress: All`, `Automatic reply:` | noise |
-| 68 | iCloud vacation reply: only `X-Apple-Action: VACATION` | noise |
+agent does not run. The cases are numbered consecutively from `01`; a case is named
+`filter/NN` in `expected.json` (`case`, `given.after`). Each `expected.json` has a `filter`
+list instead of a `decision`: the outcome (`agent`, `noise`, `duplicate`, `rejected`), the
+noise reason or quarantine code and the candidate cases of every file in every run, and the
+rows of `inbound_items`, `inbound_attachments` and `events`; the other five tables stay empty.
+Case A is case 1's Marbleton Deli Corp (`awaiting_client`, our request in `outbox`). Each
+folder's `README.md` describes its case; the folder source reads only `*.eml` files.
 
 ## Regenerating
 
@@ -82,7 +57,7 @@ the sha256 values in `expected.json`. To rebuild after changing the story:
 ```bash
 pip install -e ".[fixtures]"
 python -I tests/fixtures/_generator/gen.py           # cases 1, 2, 8, 10, 18, 22 and _shared/
-python -I tests/fixtures/_generator/filter_exam.py   # cases 41-63 and 65-68
+python -I tests/fixtures/_generator/filter_exam.py   # filter/01 to filter/27
 ```
 
 Both need the DejaVu Sans Bold font (`DejaVuSans-Bold.ttf`) where Pillow finds it: a system

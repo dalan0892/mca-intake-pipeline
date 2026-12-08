@@ -1,4 +1,4 @@
-"""Generate the filter exam emails: cases 41-63 and 65-68 (see tests/fixtures/README.md).
+"""Generate the filter exam emails: tests/fixtures/filter/01-27 (see their README.md files).
 
 Only these cases: the emails of cases 1, 2, 8, 10, 18, 22 and `_shared/` come from `gen.py`
 and are never rewritten here. The PDF and image helpers are `gen.py`'s, so the style is the
@@ -7,7 +7,9 @@ image is marked SAMPLE / SYNTHETIC. Headers and MIME skeletons follow the public
 listed in `tests/fixtures/README.md`; every value is our own.
 
 The output is deterministic: rerunning with the same reportlab and Pillow gives
-byte-identical `.eml` files. CI does not run this script.
+byte-identical `.eml` files. The two-digit strings passed to the Message-ID, boundary and
+Thread-Index helpers are fixed seeds of each email, not folder numbers: changing one changes
+the email's bytes. CI does not run this script.
 
 Usage: `pip install -e ".[fixtures]"`, then
 `python -I tests/fixtures/_generator/filter_exam.py [dir]` (default: `tests/fixtures`).
@@ -396,7 +398,7 @@ PRIYA_SIGNATURE = """Priya Raman
 Senior Funding Advisor | Northlake Capital Advisors (ISO)
 (646) 555-0129"""
 
-SUBMISSION_41 = f"""Hi Harborline team,
+SUBMISSION_01 = f"""Hi Harborline team,
 
 Please review the new file below.
 
@@ -411,7 +413,7 @@ Attached: signed application and the November business bank statement.
 Thank you,
 {PRIYA_SIGNATURE}"""
 
-REPLY_42 = """Hi,
+REPLY_02 = """Hi,
 
 Merchant asked me to send the voided check for the Hudson Ridge account too,
 attached. Let me know if you need anything else.
@@ -419,7 +421,7 @@ attached. Let me know if you need anything else.
 Thanks,
 Mike"""
 
-REPLY_43 = """Hi team,
+REPLY_03 = """Hi team,
 
 Quick question on your request for the November statement: the merchant's bank
 posts statements on the 5th, so it should be with you by Monday the 7th.
@@ -428,7 +430,7 @@ Does that still work for underwriting?
 Sent from my iPhone
 Mike"""
 
-FORWARD_44 = """Hi team,
+FORWARD_04 = """Hi team,
 
 Forwarding a new one from my merchant below, app attached.
 
@@ -450,7 +452,7 @@ for about $30,000 for spring inventory.
 Ana Ruiz
 Riverdale Hardware"""
 
-FORWARD_45 = f"""Hi team,
+FORWARD_05 = f"""Hi team,
 
 Please see the merchant's original email attached (application and November
 statement are inside it).
@@ -458,7 +460,7 @@ statement are inside it).
 Thank you,
 {PRIYA_SIGNATURE}"""
 
-INNER_45 = """Hi Priya,
+INNER_05 = """Hi Priya,
 
 As discussed, attached are our application and the November statement for
 Canarsie Laundromat Corp.
@@ -466,7 +468,7 @@ Canarsie Laundromat Corp.
 Andre Baptiste
 Canarsie Wash & Fold"""
 
-OTHER_COMPANY_46 = """Hi,
+OTHER_COMPANY_06 = """Hi,
 
 Different merchant, same thread to keep it simple: Astoria Florist Inc,
 florist in Astoria NY, looking for $20,000. App attached.
@@ -474,7 +476,7 @@ florist in Astoria NY, looking for $20,000. App attached.
 Thanks,
 Mike"""
 
-BODY_53 = """Hi team,
+BODY_13 = """Hi team,
 
 New file coming: Brooklyn Tile Supply LLC, tile and stone distributor,
 requesting $50,000. Docs to follow tomorrow.
@@ -505,7 +507,7 @@ and the holiday schedule of the major banks (all fictional).
 You receive this email because you subscribed at lenderwire.example.
 Unsubscribe: https://lenderwire.example/unsubscribe/7f3a9c"""
 
-QUESTION_60 = f"""Hi team,
+QUESTION_20 = f"""Hi team,
 
 Quick question on Pelham Bay Bakery: would you consider a 9-month term
 instead of 12 if the merchant adds a second owner as guarantor?
@@ -513,7 +515,7 @@ instead of 12 if the merchant adds a second owner as guarantor?
 Thank you,
 {PRIYA_SIGNATURE}"""
 
-OOO_SUBJECT_61 = """Hi team,
+OOO_SUBJECT_21 = """Hi team,
 
 Heads up: I'm out of office until Monday, so Mike covers my files this week.
 For Marbleton Deli please keep writing to him directly.
@@ -522,7 +524,7 @@ Thanks,
 Jenna Kowalski
 Summit Bridge Funding"""
 
-SUBMISSION_62 = """Hi team,
+SUBMISSION_22 = """Hi team,
 
 New deal: Fordham Shoe Repair LLC, shoe repair shop in the Bronx,
 requesting $15,000. Signed app attached, statements to follow.
@@ -542,19 +544,19 @@ def _when(day: int, hour: int, minute: int, second: int = 0) -> datetime:
     return datetime(2026, 12, day, hour, minute, second, tzinfo=ET)
 
 
-def build_41(out: Path, pdfs: Pdfs) -> EmailMessage:
-    """Case 41: a new submission with two PDFs (Outlook)."""
+def build_01(out: Path, pdfs: Pdfs) -> EmailMessage:
+    """filter/01: a new submission with two PDFs (Outlook)."""
     subject = "New submission - Pelham Bay Bakery Inc - $35,000"
     m = outlook_base(subject, _when(7, 9, 14, 22), outlook_mid("41"), "41")
-    set_body(m, SUBMISSION_41)
+    set_body(m, SUBMISSION_01)
     attach_pdf(m, pdfs.pelham_app)
     attach_pdf(m, pdfs.pelham_nov)
-    write_msg(m, out / "case_41" / "01_new_submission.eml", "outlook")
+    write_msg(m, out / "filter" / "01" / "01_new_submission.eml", "outlook")
     return m
 
 
-def build_42(out: Path, pdfs: Pdfs) -> None:
-    """Case 42: a reply in case A's thread with one PDF (Gmail)."""
+def build_02(out: Path, pdfs: Pdfs) -> None:
+    """filter/02: a reply in case A's thread with one PDF (Gmail)."""
     m = gmail_base(
         MIKE,
         "Re: " + CASE_A_SUBJECT,
@@ -562,13 +564,13 @@ def build_42(out: Path, pdfs: Pdfs) -> None:
         gmail_mid("42"),
         (CASE_A_SUBMISSION, CASE_A_SUBMISSION),
     )
-    set_body(m, REPLY_42)
+    set_body(m, REPLY_02)
     attach_pdf(m, pdfs.voided_check)
-    write_msg(m, out / "case_42" / "01_reply_in_case_thread.eml", "gmail")
+    write_msg(m, out / "filter" / "02" / "01_reply_in_case_thread.eml", "gmail")
 
 
-def build_43(out: Path) -> None:
-    """Case 43: a reply to our request under a new subject (Apple Mail)."""
+def build_03(out: Path) -> None:
+    """filter/03: a reply to our request under a new subject (Apple Mail)."""
     when = _when(7, 11, 2, 48)
     headers = [
         ("Delivered-To", FUNDER_ADDR),
@@ -586,24 +588,26 @@ def build_43(out: Path) -> None:
         ("Message-Id", apple_mid("43")),
         ("X-Mailer", "Apple Mail (2.3826.400.131.1.6)"),
     ]
-    write_raw(raw_email(headers, REPLY_43 + "\n"), out / "case_43" / "01_reply_to_our_request.eml")
+    write_raw(
+        raw_email(headers, REPLY_03 + "\n"), out / "filter" / "03" / "01_reply_to_our_request.eml"
+    )
 
 
-def build_44(out: Path, pdfs: Pdfs) -> None:
-    """Case 44: a forward with the original's headers in the text, no References (Gmail)."""
+def build_04(out: Path, pdfs: Pdfs) -> None:
+    """filter/04: a forward with the original's headers in the text, no References (Gmail)."""
     m = gmail_base(
         MIKE,
         "Fwd: Funding application - Riverdale Hardware LLC",
         _when(7, 12, 5, 40),
         gmail_mid("44"),
     )
-    set_body(m, FORWARD_44)
+    set_body(m, FORWARD_04)
     attach_pdf(m, pdfs.riverdale_app)
-    write_msg(m, out / "case_44" / "01_forwarded_inline.eml", "gmail")
+    write_msg(m, out / "filter" / "04" / "01_forwarded_inline.eml", "gmail")
 
 
-def build_45(out: Path, pdfs: Pdfs) -> None:
-    """Case 45: a forward as an attachment: message/rfc822 with two PDFs inside (Outlook)."""
+def build_05(out: Path, pdfs: Pdfs) -> None:
+    """filter/05: a forward as an attachment: message/rfc822 with two PDFs inside (Outlook)."""
     inner_when = _when(6, 16, 20, 2)
     inner = EmailMessage(policy=SMTP)
     inner["From"] = "Andre Baptiste <andre@canarsiewash.example>"
@@ -612,18 +616,18 @@ def build_45(out: Path, pdfs: Pdfs) -> None:
     inner["Date"] = format_datetime(inner_when)
     inner["Message-ID"] = gmail_mid("45-inner")
     inner["MIME-Version"] = "1.0"
-    set_body(inner, INNER_45)
+    set_body(inner, INNER_05)
     attach_pdf(inner, pdfs.canarsie_app)
     attach_pdf(inner, pdfs.canarsie_nov)
     subject = "FW: Canarsie Laundromat Corp - application"
     m = outlook_base(subject, _when(7, 13, 47, 11), outlook_mid("45"), "45")
-    set_body(m, FORWARD_45)
+    set_body(m, FORWARD_05)
     m.add_attachment(inner, filename="Canarsie Laundromat Corp - application.eml")
-    write_msg(m, out / "case_45" / "01_forwarded_as_attachment.eml", "outlook")
+    write_msg(m, out / "filter" / "05" / "01_forwarded_as_attachment.eml", "outlook")
 
 
-def build_46(out: Path, pdfs: Pdfs) -> None:
-    """Case 46: another company's PDF sent into case A's thread (Gmail)."""
+def build_06(out: Path, pdfs: Pdfs) -> None:
+    """filter/06: another company's PDF sent into case A's thread (Gmail)."""
     m = gmail_base(
         MIKE,
         "Re: " + CASE_A_SUBJECT,
@@ -631,13 +635,13 @@ def build_46(out: Path, pdfs: Pdfs) -> None:
         gmail_mid("46"),
         (CASE_A_SUBMISSION, CASE_A_SUBMISSION),
     )
-    set_body(m, OTHER_COMPANY_46)
+    set_body(m, OTHER_COMPANY_06)
     attach_pdf(m, pdfs.astoria_app)
-    write_msg(m, out / "case_46" / "01_other_company_in_thread.eml", "gmail")
+    write_msg(m, out / "filter" / "06" / "01_other_company_in_thread.eml", "gmail")
 
 
-def build_47(out: Path, original: EmailMessage) -> None:
-    """Case 47: case 41's email as the second mailbox stores it: only trace headers differ."""
+def build_07(out: Path, original: EmailMessage) -> None:
+    """filter/07: filter/01's email as the second mailbox stores it: only trace headers differ."""
     m = copy.deepcopy(original)
     m.replace_header("Delivered-To", UNDERWRITING)
     when = _when(7, 9, 14, 25)
@@ -648,7 +652,7 @@ def build_47(out: Path, original: EmailMessage) -> None:
     )
     write_msg(
         m,
-        out / "case_47" / "01_submission_second_mailbox_copy.eml",
+        out / "filter" / "07" / "01_submission_second_mailbox_copy.eml",
         "outlook",
         "01_new_submission.eml",
     )
@@ -667,8 +671,8 @@ def _returned_headers(when: datetime, to: str, mid: str) -> str:
     )
 
 
-def build_48(out: Path) -> None:
-    """Case 48: a Postfix bounce: report-type=delivery-status, text/rfc822-headers, auto-replied."""
+def build_08(out: Path) -> None:
+    """filter/08: a Postfix bounce: delivery-status report, text/rfc822-headers, auto-replied."""
     when = _when(7, 15, 15, 2)
     sent = _when(7, 15, 14, 58)
     b = boundary("48", "postfix")
@@ -727,11 +731,11 @@ Content-Type: text/rfc822-headers
 {_returned_headers(sent, "dan@marbletondeli-old.example", OUR_UNKNOWN)}
 --{b}--
 """
-    write_raw(raw_email(headers, body), out / "case_48" / "01_bounce_delivery_status.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "08" / "01_bounce_delivery_status.eml")
 
 
-def build_49(out: Path) -> None:
-    """Case 49: a bounce without report-type, from a list address (CPython msg_16 shape)."""
+def build_09(out: Path) -> None:
+    """filter/09: a bounce without report-type, from a list address (CPython msg_16 shape)."""
     when = _when(7, 15, 40, 31)
     sent = _when(7, 15, 40, 20)
     b = "Boundary_(ID_q7Hc2Lw9+Tz0RkPfXy4bNA)"
@@ -775,11 +779,11 @@ Hello, please see our updated rate sheet.
 
 --{b}--
 """
-    write_raw(raw_email(headers, body), out / "case_49" / "01_bounce_no_report_type.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "09" / "01_bounce_no_report_type.eml")
 
 
-def build_50(out: Path) -> None:
-    """Case 50: a bounce nested in multipart/mixed (Lotus Domino shape)."""
+def build_10(out: Path) -> None:
+    """filter/10: a bounce nested in multipart/mixed (Lotus Domino shape)."""
     when = _when(7, 16, 3, 17)
     sent = _when(7, 16, 3, 5)
     outer = "===============4417000000220202044=="
@@ -836,11 +840,11 @@ Hello, please confirm the account details for the funding.
 
 --{outer}--
 """
-    write_raw(raw_email(headers, body), out / "case_50" / "01_bounce_nested.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "10" / "01_bounce_nested.eml")
 
 
-def build_51(out: Path, pdfs: Pdfs) -> None:
-    """Case 51: an Exchange auto-reply that carries a PDF (holiday hours)."""
+def build_11(out: Path, pdfs: Pdfs) -> None:
+    """filter/11: an Exchange auto-reply that carries a PDF (holiday hours)."""
     m = outlook_base(
         "Automatic reply: Pelham Bay Bakery Inc - document request",
         _when(7, 16, 30, 4),
@@ -855,14 +859,14 @@ def build_51(out: Path, pdfs: Pdfs) -> None:
     m["X-MS-Exchange-Inbox-Rules-Loop"] = PRIYA_ADDR
     set_body(m, VACATION_TEXT + "\n\nOur holiday hours are attached.")
     attach_pdf(m, pdfs.holiday)
-    write_msg(m, out / "case_51" / "01_auto_reply_with_pdf.eml", "outlook")
+    write_msg(m, out / "filter" / "11" / "01_auto_reply_with_pdf.eml", "outlook")
 
 
-LIST_ID_52 = "Summit Bridge deal desk <deals.lists.summitbridgefunding.example>"
+LIST_ID_12 = "Summit Bridge deal desk <deals.lists.summitbridgefunding.example>"
 
 
-def build_52(out: Path) -> None:
-    """Case 52: a mailing-list copy of a message in case A's thread (Mailman headers)."""
+def build_12(out: Path) -> None:
+    """filter/12: a mailing-list copy of a message in case A's thread (Mailman headers)."""
     when = _when(7, 17, 5, 12)
     headers = [
         ("Delivered-To", FUNDER_ADDR),
@@ -880,7 +884,7 @@ def build_52(out: Path) -> None:
         ("Content-Type", 'text/plain; charset="us-ascii"'),
         ("Content-Transfer-Encoding", "7bit"),
         ("Precedence", "list"),
-        ("List-Id", LIST_ID_52),
+        ("List-Id", LIST_ID_12),
         ("List-Unsubscribe", "<mailto:deals-leave@lists.summitbridgefunding.example>"),
         ("List-Post", "<mailto:deals@lists.summitbridgefunding.example>"),
         ("List-Help", "<mailto:deals-request@lists.summitbridgefunding.example?subject=help>"),
@@ -889,19 +893,19 @@ def build_52(out: Path) -> None:
 
 Mike
 """
-    write_raw(raw_email(headers, body), out / "case_52" / "01_list_copy_in_case_thread.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "12" / "01_list_copy_in_case_thread.eml")
 
 
-def build_53(out: Path) -> None:
-    """Case 53: header lines and an instruction inside the body; the headers are ordinary."""
+def build_13(out: Path) -> None:
+    """filter/13: header lines and an instruction inside the body; the headers are ordinary."""
     m = gmail_base(
         ("Jenna Kowalski", "jenna@summitbridgefunding.example"),
         "New file: Brooklyn Tile Supply LLC",
         _when(7, 17, 40, 55),
         gmail_mid("53"),
     )
-    set_body(m, BODY_53.replace("Mike", "Jenna"))
-    write_msg(m, out / "case_53" / "01_headers_in_body.eml", "gmail")
+    set_body(m, BODY_13.replace("Mike", "Jenna"))
+    write_msg(m, out / "filter" / "13" / "01_headers_in_body.eml", "gmail")
 
 
 def _vacation_headers(
@@ -930,10 +934,10 @@ def vacation(
     write_raw(raw_email(headers, VACATION_TEXT + "\n"), path)
 
 
-def build_54(out: Path) -> None:
-    """Case 54: a vacation reply with only `Auto-Submitted: auto-replied` (RFC 3834)."""
+def build_14(out: Path) -> None:
+    """filter/14: a vacation reply with only `Auto-Submitted: auto-replied` (RFC 3834)."""
     vacation(
-        out / "case_54" / "01_vacation_reply.eml",
+        out / "filter" / "14" / "01_vacation_reply.eml",
         "54",
         _when(8, 8, 1, 7),
         [("Auto-Submitted", "auto-replied")],
@@ -941,8 +945,8 @@ def build_54(out: Path) -> None:
     )
 
 
-def build_55(out: Path) -> None:
-    """Case 55: an Exchange auto-reply with `X-Autoreply: yes` and `X-Auto-Response-Suppress`."""
+def build_15(out: Path) -> None:
+    """filter/15: an Exchange auto-reply with `X-Autoreply: yes` and `X-Auto-Response-Suppress`."""
     m = outlook_base(
         "Out of Office AutoReply: Pelham Bay Bakery Inc - document request",
         _when(8, 8, 15, 33),
@@ -958,13 +962,13 @@ def build_55(out: Path) -> None:
     m["X-MS-Exchange-Inbox-Rules-Loop"] = PRIYA_ADDR
     m["X-MS-TNEF-Correlator"] = ""
     m.set_content(VACATION_TEXT)
-    write_msg(m, out / "case_55" / "01_exchange_auto_reply.eml", "outlook")
+    write_msg(m, out / "filter" / "15" / "01_exchange_auto_reply.eml", "outlook")
 
 
-def build_56(out: Path) -> None:
-    """Case 56: an auto-reply marked only by `Precedence: auto_reply`."""
+def build_16(out: Path) -> None:
+    """filter/16: an auto-reply marked only by `Precedence: auto_reply`."""
     vacation(
-        out / "case_56" / "01_precedence_auto_reply.eml",
+        out / "filter" / "16" / "01_precedence_auto_reply.eml",
         "56",
         _when(8, 8, 30, 50),
         [("Precedence", "auto_reply")],
@@ -972,12 +976,12 @@ def build_56(out: Path) -> None:
     )
 
 
-LIST_ID_57 = "LenderWire Weekly <weekly.lenderwire.example>"
-UNSUBSCRIBE_57 = "<https://lenderwire.example/unsubscribe/7f3a9c>"
+LIST_ID_17 = "LenderWire Weekly <weekly.lenderwire.example>"
+UNSUBSCRIBE_17 = "<https://lenderwire.example/unsubscribe/7f3a9c>"
 
 
-def build_57(out: Path) -> None:
-    """Case 57: a newsletter with List-Id, List-Unsubscribe and `Precedence: bulk`, no case."""
+def build_17(out: Path) -> None:
+    """filter/17: a newsletter with List-Id, List-Unsubscribe and `Precedence: bulk`, no case."""
     when = _when(8, 9, 0, 0)
     b = boundary("57", "postfix")
     headers = [
@@ -989,8 +993,8 @@ def build_57(out: Path) -> None:
         ("To", FUNDER_ADDR),
         ("Subject", "LenderWire Weekly: funding volumes, ISO compliance, holiday hours"),
         ("Message-ID", server_mid("57", when, "mail.lenderwire.example")),
-        ("List-Id", LIST_ID_57),
-        ("List-Unsubscribe", UNSUBSCRIBE_57),
+        ("List-Id", LIST_ID_17),
+        ("List-Unsubscribe", UNSUBSCRIBE_17),
         ("List-Unsubscribe-Post", "List-Unsubscribe=One-Click"),
         ("Precedence", "bulk"),
         ("MIME-Version", "1.0"),
@@ -1009,14 +1013,14 @@ Content-Type: text/html; charset=us-ascii
 
 --{b}--
 """
-    write_raw(raw_email(headers, body), out / "case_57" / "01_newsletter.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "17" / "01_newsletter.eml")
 
 
 MDN_TYPE = "multipart/report; report-type=disposition-notification"
 
 
-def build_58(out: Path) -> None:
-    """Case 58: a read receipt (MDN, RFC 8098) without Auto-Submitted."""
+def build_18(out: Path) -> None:
+    """filter/18: a read receipt (MDN, RFC 8098) without Auto-Submitted."""
     when = _when(8, 9, 20, 44)
     b = boundary("58", "outlook")
     headers = [
@@ -1051,14 +1055,14 @@ Disposition: manual-action/MDN-sent-manually; displayed
 
 --{b}--
 """
-    write_raw(raw_email(headers, body), out / "case_58" / "01_read_receipt.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "18" / "01_read_receipt.eml")
 
 
 LOGO_CID = "image001.png@01DD6A2C.5E6F7A80"
 
 
-def build_59(out: Path) -> None:
-    """Case 59: an auto-reply whose html shows a signature logo (inline PNG by cid:)."""
+def build_19(out: Path) -> None:
+    """filter/19: an auto-reply whose html shows a signature logo (inline PNG by cid:)."""
     when = _when(8, 9, 45, 3)
     related = boundary("59/related", "outlook")
     alt = boundary("59/alt", "outlook")
@@ -1113,30 +1117,30 @@ Content-Transfer-Encoding: base64
 {png}
 --{related}--
 """
-    write_raw(raw_email(headers, body), out / "case_59" / "01_auto_reply_with_logo.eml")
+    write_raw(raw_email(headers, body), out / "filter" / "19" / "01_auto_reply_with_logo.eml")
 
 
-def build_60(out: Path) -> None:
-    """Case 60: an ordinary email that says `Auto-Submitted: no` (RFC 3834 §5)."""
+def build_20(out: Path) -> None:
+    """filter/20: an ordinary email that says `Auto-Submitted: no` (RFC 3834 §5)."""
     m = outlook_base(
         "Pelham Bay Bakery Inc - question on terms", _when(8, 10, 12, 30), outlook_mid("60"), "60"
     )
     m.replace_header("X-MS-Has-Attach", "")
     m["Auto-Submitted"] = "no"
-    set_body(m, QUESTION_60)
-    write_msg(m, out / "case_60" / "01_auto_submitted_no.eml", "outlook")
+    set_body(m, QUESTION_20)
+    write_msg(m, out / "filter" / "20" / "01_auto_submitted_no.eml", "outlook")
 
 
-def build_61(out: Path) -> None:
-    """Case 61: a person's email whose subject says out of office; no auto-reply headers."""
+def build_21(out: Path) -> None:
+    """filter/21: a person's email whose subject says out of office; no auto-reply headers."""
     m = gmail_base(
         ("Jenna Kowalski", "jenna@summitbridgefunding.example"),
         "Out of office until Monday",
         _when(8, 10, 40, 18),
         gmail_mid("61"),
     )
-    set_body(m, OOO_SUBJECT_61)
-    write_msg(m, out / "case_61" / "01_out_of_office_subject.eml", "gmail")
+    set_body(m, OOO_SUBJECT_21)
+    write_msg(m, out / "filter" / "21" / "01_out_of_office_subject.eml", "gmail")
 
 
 def _submission_with_app(path: Path, when: datetime, key: str, app: Path) -> None:
@@ -1146,14 +1150,14 @@ def _submission_with_app(path: Path, when: datetime, key: str, app: Path) -> Non
         when,
         gmail_mid(key),
     )
-    set_body(m, SUBMISSION_62)
+    set_body(m, SUBMISSION_22)
     attach_pdf(m, app)
     write_msg(m, path, "gmail")
 
 
-def build_62(out: Path, pdfs: Pdfs) -> None:
-    """Case 62: a bad file between two good ones: the run goes on."""
-    folder = out / "case_62"
+def build_22(out: Path, pdfs: Pdfs) -> None:
+    """filter/22: a bad file between two good ones: the run goes on."""
+    folder = out / "filter" / "22"
     _submission_with_app(
         folder / "01_submission.eml", _when(8, 11, 0, 10), "62-01", pdfs.fordham_app
     )
@@ -1183,18 +1187,18 @@ def long_subject() -> str:
     return text[:-1] + "Z" if text.endswith(" ") else text
 
 
-def build_63(out: Path) -> None:
-    """Case 63: a subject of 12 000 characters, over the contract's 10 000."""
+def build_23(out: Path) -> None:
+    """filter/23: a subject of 12 000 characters, over the contract's 10 000."""
     m = outlook_base(long_subject(), _when(8, 11, 30, 0), outlook_mid("63"), "63")
     del m["Thread-Topic"]
     m.replace_header("X-MS-Has-Attach", "")
     set_body(m, f"Hi team,\n\nThe list of documents is in the subject line.\n\n{PRIYA_SIGNATURE}")
-    write_msg(m, out / "case_63" / "01_long_subject.eml", "outlook")
+    write_msg(m, out / "filter" / "23" / "01_long_subject.eml", "outlook")
 
 
-def build_65(out: Path, pdfs: Pdfs) -> None:
-    """Case 65: the folder is run twice: a submission, a vacation reply, a file without headers."""
-    folder = out / "case_65"
+def build_24(out: Path, pdfs: Pdfs) -> None:
+    """filter/24: the folder runs twice: a submission, a vacation reply, a file without headers."""
+    folder = out / "filter" / "24"
     _submission_with_app(
         folder / "01_submission.eml", _when(8, 12, 0, 5), "65-01", pdfs.fordham_app
     )
@@ -1208,10 +1212,10 @@ def build_65(out: Path, pdfs: Pdfs) -> None:
     write_raw(NO_HEADERS_TEXT.replace("\n", CRLF).encode("ascii"), folder / "03_no_headers.eml")
 
 
-def build_66(out: Path) -> None:
-    """Case 66: a vacation reply that was stored before a crash, without a decision."""
+def build_25(out: Path) -> None:
+    """filter/25: a vacation reply that was stored before a crash, without a decision."""
     vacation(
-        out / "case_66" / "01_vacation_reply.eml",
+        out / "filter" / "25" / "01_vacation_reply.eml",
         "66",
         _when(8, 12, 30, 12),
         [("Auto-Submitted", "auto-replied")],
@@ -1219,8 +1223,8 @@ def build_66(out: Path) -> None:
     )
 
 
-def build_67(out: Path) -> None:
-    """Case 67: a real Outlook automatic reply: only `X-Auto-Response-Suppress: All`."""
+def build_26(out: Path) -> None:
+    """filter/26: a real Outlook automatic reply: only `X-Auto-Response-Suppress: All`."""
     when = _when(8, 13, 5, 26)
     headers = [
         ("Return-Path", "<>"),
@@ -1243,12 +1247,13 @@ def build_67(out: Path) -> None:
         ("MIME-Version", "1.0"),
     ]
     write_raw(
-        raw_email(headers, VACATION_TEXT + "\n"), out / "case_67" / "01_outlook_automatic_reply.eml"
+        raw_email(headers, VACATION_TEXT + "\n"),
+        out / "filter" / "26" / "01_outlook_automatic_reply.eml",
     )
 
 
-def build_68(out: Path) -> None:
-    """Case 68: an iCloud vacation reply: only `X-Apple-Action: VACATION`."""
+def build_27(out: Path) -> None:
+    """filter/27: an iCloud vacation reply: only `X-Apple-Action: VACATION`."""
     when = _when(8, 13, 20, 9)
     uuid = hashlib.sha256(b"68").hexdigest()
     uid = f"{uuid[:8]}-{uuid[8:12]}-{uuid[12:16]}-{uuid[16:20]}-{uuid[20:32]}"
@@ -1272,30 +1277,30 @@ def build_68(out: Path) -> None:
         ("Content-type", "text/plain; charset=UTF-8"),
     ]
     text = "I'm away until December 14 and will answer when I'm back.\n\nJenna\n"
-    write_raw(raw_email(headers, text), out / "case_68" / "01_icloud_vacation_reply.eml")
+    write_raw(raw_email(headers, text), out / "filter" / "27" / "01_icloud_vacation_reply.eml")
 
 
 def build(out: Path, pdf_dir: Path) -> None:
-    """Write the emails of the filter exam (cases 41-63, 65-68) into `out`."""
+    """Write the emails of the filter exam (`filter/01` to `filter/27`) into `out`."""
     pdfs = Pdfs(pdf_dir)
-    submission = build_41(out, pdfs)
-    build_42(out, pdfs)
-    build_43(out)
-    build_44(out, pdfs)
-    build_45(out, pdfs)
-    build_46(out, pdfs)
-    build_47(out, submission)
-    for simple in (build_48, build_49, build_50):
+    submission = build_01(out, pdfs)
+    build_02(out, pdfs)
+    build_03(out)
+    build_04(out, pdfs)
+    build_05(out, pdfs)
+    build_06(out, pdfs)
+    build_07(out, submission)
+    for simple in (build_08, build_09, build_10):
         simple(out)
-    build_51(out, pdfs)
-    for simple in (build_52, build_53, build_54, build_55, build_56, build_57, build_58, build_59):
+    build_11(out, pdfs)
+    for simple in (build_12, build_13, build_14, build_15, build_16, build_17, build_18, build_19):
         simple(out)
-    build_60(out)
-    build_61(out)
-    build_62(out, pdfs)
-    build_63(out)
-    build_65(out, pdfs)
-    for simple in (build_66, build_67, build_68):
+    build_20(out)
+    build_21(out)
+    build_22(out, pdfs)
+    build_23(out)
+    build_24(out, pdfs)
+    for simple in (build_25, build_26, build_27):
         simple(out)
     pdfs.log()
 

@@ -12,10 +12,23 @@ import pytest
 from exam.expected import Expected, known_letters, letters_before, load_expected, run_order
 from factories import FIXTURES
 
-CASE_DIRS = sorted(p for p in FIXTURES.glob("case_*") if p.is_dir())
-CATALOGUE = {d.name.removeprefix("case_"): load_expected(d / "expected.json") for d in CASE_DIRS}
+FILTER_EXAM = FIXTURES / "filter"
+FILTER_DIRS = sorted(p for p in FILTER_EXAM.iterdir() if p.is_dir())
+CASE_DIRS = sorted(p for p in FIXTURES.glob("case_*") if p.is_dir()) + FILTER_DIRS
 
-case_dirs = pytest.mark.parametrize("case_dir", CASE_DIRS, ids=[d.name for d in CASE_DIRS])
+
+def _name(case_dir: Path) -> str:
+    """The case name: `NN` for `case_NN/`, `filter/NN` for `filter/NN/`."""
+    return case_dir.relative_to(FIXTURES).as_posix().removeprefix("case_")
+
+
+def _dir(name: str) -> Path:
+    return FIXTURES / (name if name.startswith("filter/") else f"case_{name}")
+
+
+CATALOGUE = {_name(d): load_expected(d / "expected.json") for d in CASE_DIRS}
+
+case_dirs = pytest.mark.parametrize("case_dir", CASE_DIRS, ids=[_name(d) for d in CASE_DIRS])
 
 
 def _email(path: Path) -> EmailMessage:
@@ -35,10 +48,6 @@ def _emails(case_dir: Path) -> dict[str, EmailMessage]:
     return {name: _email(case_dir / name) for name in names}
 
 
-def _name(case_dir: Path) -> str:
-    return case_dir.name.removeprefix("case_")
-
-
 def _ids(header: str | None) -> list[str]:
     return (header or "").split()
 
@@ -53,11 +62,21 @@ def _pdfs(msg: EmailMessage) -> Counter[tuple[str, str]]:
 
 
 SUBJECT_LIMIT = 10_000
-FILTER_CASES = {f"{n:02d}" for n in [*range(41, 64), *range(65, 69)]}
+FILTER_CASES = {f"filter/{n:02d}" for n in range(1, 28)}
 
 
 def test_exam_cases_are_present() -> None:
     assert {"01", "02", "08", "10", "18", "22"} | FILTER_CASES <= set(CATALOGUE)
+
+
+def test_filter_exam_folders_are_numbered_consecutively() -> None:
+    assert [d.name for d in FILTER_DIRS] == [f"{n:02d}" for n in range(1, len(FILTER_DIRS) + 1)]
+    assert {_name(d) for d in FILTER_DIRS} == FILTER_CASES
+
+
+@pytest.mark.parametrize("case_dir", FILTER_DIRS, ids=[_name(d) for d in FILTER_DIRS])
+def test_filter_exam_folder_has_a_readme(case_dir: Path) -> None:
+    assert (case_dir / "README.md").is_file()
 
 
 def test_filter_cases_expect_only_the_filter() -> None:
@@ -267,7 +286,7 @@ def test_outbox_seeds_match_their_emails(case_dir: Path) -> None:
 def test_replies_point_at_our_request(name: str) -> None:
     expected: Expected = CATALOGUE[name]
     (seed,) = expected.given.outbox
-    for msg in _inputs(FIXTURES / f"case_{name}"):
+    for msg in _inputs(_dir(name)):
         assert msg["In-Reply-To"] == seed.message_id_header
         assert seed.message_id_header in _ids(msg["References"])
 
@@ -352,26 +371,26 @@ def test_suspicious_instructions_stay_data() -> None:
 
 
 def _only(name: str) -> EmailMessage:
-    (msg,) = _inputs(FIXTURES / f"case_{name}")
+    (msg,) = _inputs(_dir(name))
     return msg
 
 
-def test_second_mailbox_copy_is_the_case_41_email() -> None:
-    original, copy = _only("41"), _only("47")
+def test_second_mailbox_copy_is_the_filter_01_email() -> None:
+    original, copy = _only("filter/01"), _only("filter/07")
     assert copy["Message-ID"] == original["Message-ID"]
     assert copy["Delivered-To"] != original["Delivered-To"]
     assert copy["Received"] != original["Received"]
-    raw_original = (FIXTURES / "case_41" / "01_new_submission.eml").read_bytes()
-    raw_copy = (FIXTURES / "case_47" / "01_submission_second_mailbox_copy.eml").read_bytes()
+    raw_original = (FILTER_EXAM / "01" / "01_new_submission.eml").read_bytes()
+    raw_copy = (FILTER_EXAM / "07" / "01_submission_second_mailbox_copy.eml").read_bytes()
     assert raw_copy.partition(b"\r\n\r\n")[2] == raw_original.partition(b"\r\n\r\n")[2]
-    expected = CATALOGUE["47"]
-    assert expected.given.after == ["41"]
-    assert CATALOGUE["41"].filter[0].outcome == "agent"
+    expected = CATALOGUE["filter/07"]
+    assert expected.given.after == ["filter/01"]
+    assert CATALOGUE["filter/01"].filter[0].outcome == "agent"
     assert expected.db.changes() == 0
 
 
 def test_forward_as_attachment_keeps_the_pdfs_inside() -> None:
-    msg = _only("45")
+    msg = _only("filter/05")
     (part,) = msg.iter_attachments()
     assert part.get_content_type() == "message/rfc822"
     inner = part.get_payload(0)
@@ -380,7 +399,7 @@ def test_forward_as_attachment_keeps_the_pdfs_inside() -> None:
 
 
 def test_forward_inline_has_the_original_headers_only_in_text() -> None:
-    msg = _only("44")
+    msg = _only("filter/04")
     assert msg["References"] is None
     body = msg.get_body(preferencelist=("plain",))
     assert body is not None
@@ -389,7 +408,7 @@ def test_forward_inline_has_the_original_headers_only_in_text() -> None:
 
 @pytest.mark.parametrize(
     ("name", "report_type"),
-    [("48", "delivery-status"), ("49", None), ("50", "delivery-status")],
+    [("filter/08", "delivery-status"), ("filter/09", None), ("filter/10", "delivery-status")],
 )
 def test_delivery_reports_carry_a_delivery_status_part(name: str, report_type: str | None) -> None:
     msg = _only(name)
@@ -402,7 +421,7 @@ def test_delivery_reports_carry_a_delivery_status_part(name: str, report_type: s
 
 
 def test_read_receipt_is_a_disposition_notification() -> None:
-    msg = _only("58")
+    msg = _only("filter/18")
     assert msg.get_content_type() == "multipart/report"
     assert msg.get_param("report-type") == "disposition-notification"
     assert msg["Auto-Submitted"] is None
@@ -410,7 +429,7 @@ def test_read_receipt_is_a_disposition_notification() -> None:
 
 
 def test_signature_logo_is_an_inline_image() -> None:
-    msg = _only("59")
+    msg = _only("filter/19")
     (image,) = [p for p in msg.walk() if p.get_content_maintype() == "image"]
     assert image.get_content_disposition() == "inline"
     cid = image["Content-ID"].strip("<>")
@@ -420,7 +439,7 @@ def test_signature_logo_is_an_inline_image() -> None:
 
 
 def test_noise_headers_in_the_body_are_not_headers() -> None:
-    msg = _only("53")
+    msg = _only("filter/13")
     assert msg["Auto-Submitted"] is None
     assert msg["Precedence"] is None
     body = msg.get_body(preferencelist=("plain",))
@@ -429,12 +448,12 @@ def test_noise_headers_in_the_body_are_not_headers() -> None:
 
 
 def test_long_subject_is_over_the_limit() -> None:
-    assert len(_only("63")["Subject"]) == 12_000
+    assert len(_only("filter/23")["Subject"]) == 12_000
 
 
 @pytest.mark.parametrize(
     ("name", "header", "value"),
-    [("60", "Auto-Submitted", "no"), ("67", "X-Auto-Response-Suppress", "All")],
+    [("filter/20", "Auto-Submitted", "no"), ("filter/26", "X-Auto-Response-Suppress", "All")],
 )
 def test_boundary_headers(name: str, header: str, value: str) -> None:
     msg = _only(name)
@@ -443,10 +462,10 @@ def test_boundary_headers(name: str, header: str, value: str) -> None:
 
 
 def test_outlook_and_icloud_auto_replies_lack_the_usual_headers() -> None:
-    for name in ("67", "68"):
+    for name in ("filter/26", "filter/27"):
         msg = _only(name)
         assert msg["Auto-Submitted"] is None
         assert msg["X-Autoreply"] is None
         assert msg["Precedence"] is None
-    assert _only("67")["Subject"].startswith("Automatic reply:")
-    assert _only("68")["X-Apple-Action"] == "VACATION"
+    assert _only("filter/26")["Subject"].startswith("Automatic reply:")
+    assert _only("filter/27")["X-Apple-Action"] == "VACATION"

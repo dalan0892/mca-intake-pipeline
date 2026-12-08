@@ -1,0 +1,65 @@
+{
+  "case": "filter/26",
+  "title": "Filter: a real Outlook automatic reply is noise",
+  "spec": "exam-filter spec, Outlook automatic reply",
+  "input": [
+    "01_outlook_automatic_reply.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_outlook_automatic_reply.eml",
+      "outcome": "noise",
+      "reason": "X-Auto-Response-Suppress: All",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<SA1PR11MB673449D180ECF56132819571@SA1PR11MB6734.namprd11.prod.outlook.example>",
+          "case": null,
+          "classification": "noise",
+          "references": 1,
+          "sender": "priya@northlakecapital.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "Outlook / Exchange marks its automatic reply only by `X-Auto-Response-Suppress: All` and the subject `Automatic reply:`; no Auto-Submitted, no X-Autoreply.",
+    "Exchange also sets X-Auto-Response-Suppress on ordinary emails; here the subject says it is an automatic reply."
+  ]
+}
