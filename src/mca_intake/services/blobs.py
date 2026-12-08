@@ -3,8 +3,9 @@
 A file lives at `root/ab/cd/<sha256>`, where `ab` and `cd` are the first two pairs of hex
 digits of its hash. Identical files are stored once. A write goes to a temporary file in the
 same folder and is renamed into place, so a reader never sees half a file and two concurrent
-writes of the same file both succeed with one file on disk. Errors name the hash only, never
-the content or the folder.
+writes of the same file both succeed with one file on disk. A put returns only after the file
+and the folder entries that lead to it are synced to disk, so a stored hash survives a crash.
+Errors name the hash only, never the content or the folder.
 """
 
 import hashlib
@@ -49,12 +50,15 @@ class BlobStore:
         if hashlib.sha256(data).hexdigest() != sha256:
             raise ValidationFailed(HASH_MISMATCH)
         try:
-            if target.exists():
-                return False
-            _write_atomically(target, data)
+            written = not target.exists()
+            if written:
+                _write_atomically(target, data)
+            # Also on a repeat put: an earlier put may have renamed the file into place and
+            # failed before its folder entries reached the disk.
+            self._sync_folders(target)
         except OSError as err:
             raise StorageUnavailable(f"cannot write blob {sha256}: {type(err).__name__}") from err
-        return True
+        return written
 
     def read(self, sha256: str) -> bytes:
         """The bytes stored under `sha256`.
@@ -70,6 +74,20 @@ class BlobStore:
             raise NotFoundError(BLOB_NOT_FOUND) from err
         except OSError as err:
             raise StorageUnavailable(f"cannot read blob {sha256}: {type(err).__name__}") from err
+
+    def _sync_folders(self, target: Path) -> None:
+        """Sync every folder entry from the root's parent down to `target`."""
+        for folder in (target.parent, target.parent.parent, self.root, self.root.parent):
+            _sync_folder(folder)
+
+
+def _sync_folder(folder: Path) -> None:
+    """Flush the entries of `folder` to disk."""
+    handle = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 def _write_atomically(target: Path, data: bytes) -> None:

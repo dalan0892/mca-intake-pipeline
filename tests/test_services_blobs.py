@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from mca_intake.errors import NotFoundError, StorageUnavailable, ValidationFailed
+from mca_intake.services import blobs
 from mca_intake.services.blobs import BlobStore
 
 DATA = b"%PDF-1.7 synthetic statement"
@@ -81,6 +82,38 @@ def test_a_disk_error_on_write_is_transient_and_leaves_no_temp_file(
     assert SHA in str(raised.value)
     assert str(tmp_path) not in str(raised.value)
     assert files_under(tmp_path) == []
+
+
+def record_synced_folders(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    synced: list[Path] = []
+    monkeypatch.setattr(blobs, "_sync_folder", synced.append)
+    return synced
+
+
+@pytest.mark.parametrize("repeat", [False, True])
+def test_put_syncs_the_folder_entries_down_to_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repeat: bool
+) -> None:
+    root = tmp_path / "blobs"
+    store = BlobStore(root)
+    if repeat:
+        store.put(SHA, DATA)
+    synced = record_synced_folders(monkeypatch)
+
+    store.put(SHA, DATA)
+
+    target = store.path(SHA)
+    assert set(synced) == {target.parent, target.parent.parent, root, tmp_path}
+
+
+def test_a_failed_folder_sync_is_transient(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(folder: Path) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(blobs, "_sync_folder", fail)
+
+    with pytest.raises(StorageUnavailable):
+        BlobStore(tmp_path).put(SHA, DATA)
 
 
 def test_an_unwritable_root_is_transient(tmp_path: Path) -> None:
