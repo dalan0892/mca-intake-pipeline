@@ -163,7 +163,7 @@ email with the outcome and ids, never content. Details:
 import-linter keeps the boundaries: the core and the adapters import neither `api`, `db` nor
 `services`; `api` and `db` import neither `core` nor `adapters`; `db` imports neither `api`
 nor `services`; `services` imports none of `api`, `core`, `adapters` and `fastapi`; the
-routers (`api/inbound.py`, `api/cases.py`, `api/decisions.py`) import neither `db` nor
+routers (`api/inbound.py`, `api/cases.py`, `api/decisions.py`, `api/blobs.py`) import neither `db` nor
 `sqlalchemy`; adapters do not import `core`.
 
 ## Development commands

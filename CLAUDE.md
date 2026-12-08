@@ -364,8 +364,8 @@ PR.
   does not import `api`, `db` or `services`; adapters do not import `api`, `db`, `core` or
   `services`; `api` and `db` do not import `core` or `adapters`; `db` does not import `api` or
   `services`; `services` does not import `api`, `core`, `adapters` or `fastapi`; the routers
-  (`api/inbound.py`, `api/cases.py`, `api/decisions.py`) do not import `db` or `sqlalchemy`;
-  `domain` imports none of `api`, `db`, `core`, `adapters` and `services`.
+  (`api/inbound.py`, `api/cases.py`, `api/decisions.py`, `api/blobs.py`) do not import `db` or
+  `sqlalchemy`; `domain` imports none of `api`, `db`, `core`, `adapters` and `services`.
 
 ## Python conventions
 
