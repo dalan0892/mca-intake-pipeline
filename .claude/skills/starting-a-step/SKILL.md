@@ -16,7 +16,8 @@ Every change (feature, fix, refactoring, tests, docs, config) is a step, and eve
 spec in a GitHub issue; a small fix gets a short spec, but still an issue. Read it with
 `gh issue view [N] --comments`. Build only when the issue is open and D has approved it: a
 comment from the owner's account whose first line is `yes` or `да`, written after the last edit
-of the issue body. A change of scope needs a new approval comment after the edit. No issue or
+of the issue body. A change of scope needs a new approval comment after the edit; fixes for
+review comments within the spec belong to the same issue and need none. No issue or
 no approval: stop and ask for it. A spec has these sections: why, what changes, numbered rules,
 done when, questions. It names, each in a line:
 

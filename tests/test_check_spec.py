@@ -170,3 +170,29 @@ def test_rule4_issue_data_types_are_frozen() -> None:
     issue = _issue(comments=(_comment(),))
     with pytest.raises(AttributeError):
         issue.state = "CLOSED"
+
+
+# main: the exit code (rule 4), with the GitHub reads replaced
+
+
+@pytest.mark.parametrize(
+    ("comments", "expected"),
+    [
+        pytest.param((_comment(),), 0, id="approved"),
+        pytest.param((), 1, id="not-approved"),
+    ],
+)
+def test_rule4_main_exit_code_follows_the_approval(
+    monkeypatch: pytest.MonkeyPatch, comments: tuple[Any, ...], expected: int
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
+    monkeypatch.setattr(check_spec, "read_issue", lambda number: _issue(comments))
+    assert check_spec.main(["--pr", "47"]) == expected
+
+
+def test_rule4_main_fails_without_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("GITHUB_REPOSITORY_OWNER", raising=False)
+    monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
+    monkeypatch.setattr(check_spec, "read_issue", lambda number: _issue((_comment(),)))
+    assert check_spec.main(["--pr", "47"]) == 1
