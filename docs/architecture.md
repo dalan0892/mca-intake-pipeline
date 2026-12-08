@@ -81,7 +81,8 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
     HTML does not count.
   - an attached email (`message/rfc822`) is one attachment, not unpacked, whose content is the
     exact bytes of the part's body in the file (line ends, headers and their order as they
-    stand);
+    stand); when its place in the file is not certain, it is written out again from its parsed
+    form, and those bytes can differ from the file;
   - a returned email or its headers (`message/rfc822`, `message/global`,
     `text/rfc822-headers`, `message/global-headers`) anywhere inside a `multipart/report`,
     whatever its `report-type` and however deep the report sits, is not an attachment.

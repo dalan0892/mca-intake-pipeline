@@ -11,8 +11,10 @@ cannot parse keeps its raw text (an unreadable `From` gives no sender, an unread
 file time); text fields are cut to the contract's limits and lose their NUL characters.
 An image the email's HTML shows by its `Content-ID` (`cid:...`), such as a logo in a
 signature, is not an attachment unless its disposition says `attachment`.
-An attached email (`message/rfc822`) is kept as the exact bytes of its body in the file. A
-returned email or its headers inside a `multipart/report` (a bounce) is not an attachment.
+An attached email (`message/rfc822`) is kept as the exact bytes of its body in the file when
+its place there is certain; otherwise it is written out again from its parsed form, and those
+bytes can differ from the file. A returned email or its headers inside a `multipart/report`
+(a bounce) is not an attachment.
 """
 
 import hashlib
@@ -420,14 +422,17 @@ def _attached_email_bytes(message: EmailMessage, raw: bytes) -> dict[int, bytes]
 def _raw_attached_emails(part: Message, entity: bytes) -> Iterator[tuple[Message, bytes]]:
     """Each `message/rfc822` part with its body as it stands in `entity`, the part's bytes.
 
-    The raw bytes are split as the standard library parser splits them; a multipart whose
-    pieces are ambiguous or do not match the parsed parts in number is not searched further.
+    The raw bytes are split as the standard library parser splits them; only a multipart is
+    split at its boundary, and one whose pieces are ambiguous or do not match the parsed parts
+    in number is not searched further.
     """
     body = _entity_body(entity)
     if _content_type(part) == _ATTACHED_EMAIL_TYPE:
         yield part, body
         return
-    subparts = part.get_payload() if part.is_multipart() else None
+    if not part.is_multipart() or not _content_type(part).startswith("multipart/"):
+        return
+    subparts = part.get_payload()
     boundary = _boundary(part)
     if not isinstance(subparts, list) or boundary is None:
         return

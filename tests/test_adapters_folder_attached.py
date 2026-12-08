@@ -197,3 +197,17 @@ def test_raw_search_stops_without_a_usable_boundary() -> None:
     message = BytesParser(policy=policy.default).parsebytes(raw)
 
     assert list(_raw_attached_emails(message, raw)) == []
+
+
+def test_boundary_of_a_non_multipart_part_does_not_split_it(tmp_path: Path) -> None:
+    raw = FROM + (
+        b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
+        b"--zz\r\nContent-Type: message/global; boundary=z\r\n\r\n"
+        b"Content-Type: message/rfc822\r\n\r\n--z\r\nFAKE\r\n--z--\r\n"
+        b"\r\n--zz--\r\n"
+    )
+
+    (attachment,) = parse(tmp_path, raw).attachments
+
+    assert attachment.content != b"FAKE"
+    assert b"--z" in attachment.content
