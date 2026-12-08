@@ -151,7 +151,12 @@ forbidden_modules = ["mca_intake.api", "mca_intake.core", "mca_intake.adapters",
 [[tool.importlinter.contracts]]
 name = "The routers reach the database only through the services"
 type = "forbidden"
-source_modules = ["mca_intake.api.inbound", "mca_intake.api.cases", "mca_intake.api.decisions"]
+source_modules = [
+    "mca_intake.api.inbound",
+    "mca_intake.api.cases",
+    "mca_intake.api.decisions",
+    "mca_intake.api.blobs",
+]
 forbidden_modules = ["mca_intake.db", "sqlalchemy"]
 # The session type comes through `api.deps` and the services, so only direct imports count.
 allow_indirect_imports = true

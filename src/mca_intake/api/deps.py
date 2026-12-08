@@ -7,7 +7,9 @@ from fastapi import Depends, Request
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from mca_intake.config import Settings, get_settings
 from mca_intake.db.session import get_engine
+from mca_intake.services.blobs import BlobStore
 
 
 def get_session(engine: Annotated[Engine, Depends(get_engine)]) -> Iterator[Session]:
@@ -31,3 +33,12 @@ def rollback_request_session(request: Request) -> None:
 
 SessionDep = Annotated[Session, Depends(request_session)]
 """The session parameter of a route."""
+
+
+def get_blob_store(settings: Annotated[Settings, Depends(get_settings)]) -> BlobStore:
+    """The file storage of raw emails and attachments, in the folder `BLOB_DIR`."""
+    return BlobStore(settings.blob_dir)
+
+
+BlobStoreDep = Annotated[BlobStore, Depends(get_blob_store)]
+"""The file storage parameter of a route."""

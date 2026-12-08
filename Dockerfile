@@ -14,7 +14,9 @@ RUN pip install .
 COPY alembic.ini ./
 COPY migrations ./migrations
 
-RUN useradd --create-home --uid 1000 app
+RUN useradd --create-home --uid 1000 app \
+    && mkdir -p /data/blobs \
+    && chown app:app /data/blobs
 USER app
 
 EXPOSE 8000

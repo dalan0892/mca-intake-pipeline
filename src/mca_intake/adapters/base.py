@@ -44,7 +44,8 @@ class InboundItem:
     `<...>`, the format of `outbox.message_id_header`), `subject`, `headers` (all
     top-level headers in order, for the noise filter) and `part_types` (the lowercase MIME
     type of every part, depth first, the email itself first, for the noise filter). Other
-    sources leave them empty.
+    sources leave them empty. `raw` holds the bytes of the email exactly as the source read
+    them; other sources leave it empty.
     """
 
     source: str
@@ -60,6 +61,12 @@ class InboundItem:
     subject: str = ""
     headers: tuple[tuple[str, str], ...] = ()
     part_types: tuple[str, ...] = ()
+    raw: bytes = field(default=b"", repr=False)
+
+    @property
+    def raw_sha256(self) -> str | None:
+        """Hash of the raw email in the file storage; None when the source has no raw email."""
+        return hashlib.sha256(self.raw).hexdigest() if self.raw else None
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from hypothesis import event, example, given, settings
@@ -222,12 +223,14 @@ def decisions(session: Session) -> dict[str, tuple[str | None, str | None, uuid.
 
 
 @contextmanager
-def filter_api(engine: Engine, *, with_case: bool) -> Iterator[tuple[Session, IntakeApiClient]]:
+def filter_api(
+    engine: Engine, blob_dir: Path, *, with_case: bool
+) -> Iterator[tuple[Session, IntakeApiClient]]:
     """The real API, called with the filter's key on a rolled-back transaction.
 
-    A case on `THREAD_OF_CASE` is seeded if asked.
+    A case on `THREAD_OF_CASE` is seeded if asked; uploaded files go to `blob_dir`.
     """
-    with api_on_rollback(engine, Role.FILTER) as (session, client):
+    with api_on_rollback(engine, Role.FILTER, blob_dir) as (session, client):
         if with_case:
             case = Case(source="folder", company_name="Marbleton Deli")
             session.add(case)
@@ -241,9 +244,9 @@ def filter_api(engine: Engine, *, with_case: bool) -> Iterator[tuple[Session, In
 @settings(max_examples=40)
 @given(st.lists(stored_email(), min_size=1, max_size=6), st.booleans())
 def test_rerun_of_the_filter_creates_nothing_and_changes_no_decision(
-    migrated_engine: Engine, emails: list[InboundItem], with_case: bool
+    migrated_engine: Engine, session_blob_dir: Path, emails: list[InboundItem], with_case: bool
 ) -> None:
-    with filter_api(migrated_engine, with_case=with_case) as (session, api):
+    with filter_api(migrated_engine, session_blob_dir, with_case=with_case) as (session, api):
         first = run_filter(ListSource(emails), api)
         after_first = (counts(session), decisions(session))
         second = run_filter(ListSource(emails), api)
@@ -270,10 +273,14 @@ def test_rerun_of_the_filter_creates_nothing_and_changes_no_decision(
     False,
 )
 def test_a_later_copy_never_makes_an_email_for_the_agent_noise(
-    migrated_engine: Engine, email: InboundItem, sign: tuple[str, str], with_case: bool
+    migrated_engine: Engine,
+    session_blob_dir: Path,
+    email: InboundItem,
+    sign: tuple[str, str],
+    with_case: bool,
 ) -> None:
     copy = replace(email, headers=(*email.headers, sign), attachments=())
-    with filter_api(migrated_engine, with_case=with_case) as (_, api):
+    with filter_api(migrated_engine, session_blob_dir, with_case=with_case) as (_, api):
         (original,) = run_filter(ListSource([email]), api)
         if original.outcome != "agent":
             return

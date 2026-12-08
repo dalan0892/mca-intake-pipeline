@@ -14,7 +14,8 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 ```
 
 1. A **source** yields new emails as `InboundItem`s.
-2. The **API** stores each one; a duplicate is recognised and stored nowhere.
+2. The **API** stores each one, after its raw email and attachments are in the file storage;
+   a duplicate is recognised and stored nowhere.
 3. The **code filter** settles duplicates and noise without an LLM.
 4. The **agent** reads every other email and records a decision through the API: link to a
    case, new case, or noise. Unsure decisions become flags for a human.
@@ -31,6 +32,7 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 | Intake rules (services: inbound, cases, decisions, events) | `src/mca_intake/services/` | built |
 | API keys per role (`filter`, `agent`, `human`) | `src/mca_intake/api/auth.py`, `src/mca_intake/config.py` | built |
 | Inbound email API (`POST /inbound`, `GET /inbound/new`, `GET /inbound/{id}`) | `src/mca_intake/api/inbound.py`, `src/mca_intake/services/inbound.py` | built |
+| File storage (`PUT /blobs/{sha256}`, `GET /blobs/{sha256}`) | `src/mca_intake/api/blobs.py`, `src/mca_intake/services/blobs.py` | built |
 | Candidate cases (`GET /inbound/{id}/candidates`, `GET /cases?company=`) | `src/mca_intake/api/cases.py`, `src/mca_intake/services/cases.py` | built |
 | Exam format and fixtures | `tests/fixtures/`, `tests/exam/` | built for cases 1, 2, 8, 10, 18, 22 and the filter exam cases in `tests/fixtures/filter/` |
 | Decisions and flags (`POST /inbound/{id}/decision`, `POST /flags`) | `src/mca_intake/api/decisions.py`, `src/mca_intake/services/decisions.py` | built |
@@ -48,12 +50,14 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
 
 - The core knows one interface, `Source.fetch_new()`, yielding `InboundItem`: `source`,
   `external_id`, `thread_key`, `sender`, `body`, `attachments`, `received_at` and the email
-  headers (`Message-ID`, `In-Reply-To`, `References`). An event the source cannot turn into
+  headers (`Message-ID`, `In-Reply-To`, `References`), and `raw`: the bytes of the email as
+  the source read them (empty for a source without a raw email; `raw_sha256` is then `None`).
+  An event the source cannot turn into
   an item comes as a `SourceReject` in its place (`source`, `external_id` such as the file
   name, `reason` such as `malformed_email`; no content), and the read goes on.
 - `FolderSource` reads a folder of `.eml` files: `external_id` is the Message-ID, or
   `sha256:<hex>` of the file when there is no valid one; `thread_key` comes from the References
-  chain. A file without email headers gives a `SourceReject` (`malformed_email`). Every item
+  chain; `raw` is the file's bytes. A file without email headers gives a `SourceReject` (`malformed_email`). Every item
   fits the contract of `POST /inbound`:
   - a bare Message-ID (`local@domain`: no angle brackets, whitespace or NUL) is wrapped as
     `<local@domain>`, so two deliveries of one email share a key;
@@ -91,10 +95,11 @@ from HTTP:
   threshold (it applies to an agent) and the author written to the flag and the event. The
   routers pass the role of the request's API key; request bodies carry no author.
 - A service never commits and raises only project exceptions (`NotFoundError`,
-  `ConflictError`, `ExternalIdConflictError`, `ValidationFailed`). The routers in `api/` only
-  parse the request, call a service, commit and answer; one exception handler in `api/app.py`
-  answers 404, 409 or 422 with the exception's message as `detail` and rolls the request's
-  session back, so a failed call leaves nothing in the database.
+  `ConflictError`, `ExternalIdConflictError`, `ValidationFailed`, `PayloadTooLarge`,
+  `StorageUnavailable`). The routers in `api/` only parse the request, call a service, commit
+  and answer; one exception handler in `api/app.py` answers 404, 409, 422, 413 or 503 with the
+  exception's message as `detail` and rolls the request's session back, so a failed call
+  leaves nothing in the database.
 - `services/events.py` (`record_event`) is the only place that writes an event. The event
   type follows from the payload's class (the reverse of `EVENT_PAYLOADS`); `DecisionPayload`
   serves both `case_linked` and `noise_received`, so the type is named there. A type that does
@@ -141,6 +146,8 @@ checking that the new key is accepted and the old one gets 401.
 | `POST /inbound/{id}/decision` with `kind=noise` | yes | yes | yes |
 | `POST /inbound/{id}/decision` with `kind=link`, `new_case` or `flag` | no | yes | yes |
 | `POST /flags` | no | yes | yes |
+| `PUT /blobs/{sha256}` | yes | no | no |
+| `GET /blobs/{sha256}` | no | yes | yes |
 
 The filter and the agent call the API through `IntakeApiClient`
 (`intake_api_client(base_url, api_key)`), each with its own role's key; the human key
@@ -161,9 +168,29 @@ belongs only to a person.
 - **Decisions** (link / new case / noise) check that the case is open: a closed case gives
   409. Every decision is written to `events`.
 - **Files** are deduplicated by `case_id + sha256`.
+- **File storage.** Raw emails and attachments are kept in a folder on disk (`BLOB_DIR`; in
+  docker the `blobs` volume), each named by the sha256 of its bytes under `ab/cd/<sha256>`, so
+  identical files are stored once. `services/blobs.py` (`BlobStore`) is the only code that
+  touches the folder; another store (S3, say) replaces it without touching the rest.
+  - `PUT /blobs/{sha256}`: the body is the raw bytes. 201 when written, 200 when the file was
+    already stored (nothing is written). 422 when the path is not 64 lowercase hex digits or
+    the bytes have another sha256; 413 when `Content-Length` or the bytes actually sent exceed
+    `BLOB_MAX_BYTES` (25 MiB; the body is read only up to the limit); 503 when the disk cannot
+    be written (`StorageUnavailable`, transient). A write goes to a temporary file in the same
+    folder and is renamed into place, so concurrent uploads of one file both succeed and leave
+    one file. An upload writes no event.
+  - `GET /blobs/{sha256}`: the bytes as `application/octet-stream`; 404 when unknown.
+  - `inbound_items.raw_sha256` names the raw email of a stored email (`null` for a source
+    without one). The filter uploads every file before `POST /inbound`, so the database never
+    names a file the storage does not have.
+  - Error details, logs and exception messages name a file only by its sha256, never its
+    content.
 - **Idempotency:** a repeated call never creates anything twice.
 
 ## Code filter
+
+Before storing an email, the filter uploads its raw email (when it has one) and each
+attachment with `PUT /blobs/{sha256}`; only then does it call `POST /inbound`.
 
 Decides on its own only:
 
@@ -183,9 +210,11 @@ can send a new company into an old thread.
 
 An email the API already has is compared with the stored one (`GET /inbound/{id}`). When the
 stored email has a decision, the email is a duplicate. When it has none and the email is the
-same (headers equal in names, values and order, attachment sha256s equal in order: a rerun
-after a crash between storing and recording noise), it is checked for noise like a new one.
-Otherwise it is a copy (the same Message-ID or source key, other headers or attachments): a
+same (a rerun after a crash between storing and recording noise), it is checked for noise like
+a new one. It is the same when both have a raw email and the raw sha256s are equal; when either
+has none, when the headers are equal in names, values and order and the attachment sha256s are
+equal in order. Otherwise it is a copy (the same Message-ID or source key, another raw email,
+or other headers or attachments): a
 copy never decides for the original and goes to the agent with its candidates, whatever its
 own headers say.
 
@@ -194,11 +223,11 @@ own headers say.
 One bad email never stops the intake. Failures are of two kinds:
 
 - **Permanent** (`PermanentError`): this email is never accepted as it is. A `SourceReject`
-  from the source, or `ApiRejected` from the API client (409 or 422 on any call for the
-  email). The filter sets the email aside as `rejected` with a reason code
-  (`malformed_email`, `api_rejected_409`, `api_rejected_422`) and goes on with the next one.
-  The filter writes nothing more for it. When the refusal is the answer to `POST /inbound`,
-  nothing is stored; when a later call is refused (for example a 409 because a decision was
+  from the source, or `ApiRejected` from the API client (409, 413 or 422 on any call for the
+  email, its file uploads included). The filter sets the email aside as `rejected` with a
+  reason code (`malformed_email`, `api_rejected_409`, `api_rejected_413`, `api_rejected_422`) and goes on with the next one.
+  The filter writes nothing more for it. When the refusal is the answer to an upload or to
+  `POST /inbound`, the email is not stored; when a later call is refused (for example a 409 because a decision was
   already recorded), the stored email stays as the API left it: decided, or still undecided
   and listed by `GET /inbound/new`. A rejected email is tried again on every run, and the
   result and the log carry no inbound id for it.
@@ -271,7 +300,7 @@ PostgreSQL 16, SQLAlchemy 2, psycopg 3, Alembic.
 | Table | Holds |
 |---|---|
 | `cases` | one application: pack, status, source, sender, company name |
-| `inbound_items` | every email received, with its headers; unique Message-ID and `(source, external_id)` |
+| `inbound_items` | every email received, with its headers and `raw_sha256` of its raw email in the file storage; unique Message-ID and `(source, external_id)` |
 | `inbound_attachments` | file facts of each email's attachments (name, type, size, sha256) |
 | `case_threads` | links between cases and threads; one thread can belong to several cases |
 | `case_flags` | flags for a human: kind, severity `soft`/`hard`, author `filter`/`agent`/`human` |

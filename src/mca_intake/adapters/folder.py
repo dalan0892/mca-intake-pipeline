@@ -152,6 +152,7 @@ def parse_eml(path: Path, *, source: str) -> InboundItem:
         subject=_subject(headers),
         headers=_limited_headers(headers),
         part_types=tuple(_content_type(part) for part in message.walk()),
+        raw=raw,
     )
 
 

@@ -19,7 +19,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from factories import api_settings, bearer
+from factories import bearer, blob_settings
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
 from mca_intake.config import DEFAULT_DATABASE_URL, get_settings
@@ -114,11 +114,29 @@ def session(db_conn: Connection) -> Iterator[Session]:
 
 
 @pytest.fixture
-def api_app(session: Session) -> Iterator[FastAPI]:
-    """The API on the test's session, with the known role keys of `factories.API_KEYS`."""
+def blob_dir(tmp_path: Path) -> Path:
+    """The test's own blob directory, empty: the API of `api_app` stores files here."""
+    path = tmp_path / "blobs"
+    path.mkdir()
+    return path
+
+
+@pytest.fixture(scope="session")
+def session_blob_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A blob directory shared by the tests of a run, for tests that cannot take `tmp_path`."""
+    return tmp_path_factory.mktemp("session-blobs")
+
+
+@pytest.fixture
+def api_app(session: Session, blob_dir: Path) -> Iterator[FastAPI]:
+    """The API on the test's session, with the known role keys of `factories.API_KEYS`.
+
+    Its files go to the test's `blob_dir`.
+    """
     app = create_app()
+    settings = blob_settings(blob_dir)
     app.dependency_overrides[get_session] = lambda: session
-    app.dependency_overrides[get_settings] = api_settings
+    app.dependency_overrides[get_settings] = lambda: settings
     yield app
     app.dependency_overrides.clear()
 
