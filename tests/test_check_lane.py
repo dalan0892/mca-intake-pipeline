@@ -155,6 +155,8 @@ def test_main_checks_deleted_files(repo: Path) -> None:
         "tests/test_check_lane.py",
         "tests/test_gitleaks_config.py",
         "tests/test_repo_hygiene.py",
+        "scripts/check_spec.py",
+        "tests/test_check_spec.py",
     ],
 )
 def test_ci_gate_files_need_the_shared_label(path: str) -> None:
