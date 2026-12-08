@@ -7,8 +7,8 @@ rule here and a habit differ, the rule wins. Procedures live in the skills ("Doc
 
 Funding Intake Copilot turns MCA (merchant cash advance) application emails into cases in
 PostgreSQL: a code filter and an agent decide each email through our API, plain code exports
-finished cases, every outgoing email waits for a human. What is built and what is target design (built only through
-approved steps): [docs/architecture.md](docs/architecture.md).
+finished cases, every outgoing email waits for a human. What is built and what is target
+design (built only through approved steps): [docs/architecture.md](docs/architecture.md).
 
 ## Commands
 
@@ -90,8 +90,7 @@ the lane check, gitleaks config and repo hygiene) needs `lane:shared`.
 
 - Change your lane's files within the approved spec; add tests, fixtures and test helpers.
 - Change the schema (API and database lane): a model change plus a migration in one PR.
-- Add a dependency the spec needs (`pyproject.toml`, through the coordinator); mock external
-  services (Gmail, Drive, HubSpot, Sheets, Claude) in tests.
+- Add a dependency the spec needs (`pyproject.toml`, through the coordinator); mock external services (Gmail, Drive, HubSpot, Sheets, Claude) in tests.
 
 ## Forbidden
 
@@ -114,6 +113,7 @@ the lane check, gitleaks config and repo hygiene) needs `lane:shared`.
   exception message or an API answer.
 - MCA-specific logic in the core; it belongs in `packs/mca/`.
 - Merging cases, or linking an email to a case by sender alone. History in docs (rule zero).
+- An AI tool named as an author of a file, commit or PR: the owner is the only author.
 - Secrets in the repository, logs or PRs; they live only in `.env` (template `.env.example`, empty values).
   `.env`, `credentials.json` and `token.json` are git-ignored; agents never read them.
 - Network access in tests (except PostgreSQL for `db`-marked tests); mocking PostgreSQL.
