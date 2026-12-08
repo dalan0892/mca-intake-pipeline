@@ -113,8 +113,10 @@ def test_each_input_parses_as_an_email(case_dir: Path) -> None:
 
 
 @case_dirs
-def test_rejected_inputs_have_no_email_headers(case_dir: Path) -> None:
-    for name in CATALOGUE[_name(case_dir)].rejected_files():
+def test_malformed_inputs_have_no_email_headers(case_dir: Path) -> None:
+    expected = CATALOGUE[_name(case_dir)]
+    malformed = {r.file for r in expected.filter if r.reason == "malformed_email"}
+    for name in malformed & expected.rejected_files():
         msg = _email(case_dir / name)
         assert msg["Message-ID"] is None
         assert msg["From"] is None
