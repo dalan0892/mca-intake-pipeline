@@ -230,6 +230,16 @@ def test_unreadable_body_parts_give_an_empty_body(
     assert parse(tmp_path, raw).body == ""
 
 
+CONTAINER_AS_FILE = (
+    FROM + b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
+    b"--zz\r\nContent-Type: text/plain\r\n\r\nhello\r\n"
+    b"--zz\r\nContent-Type: multipart/mixed; boundary=yy\r\n"
+    b"Content-Disposition: attachment\r\n\r\n"
+    b"--yy\r\nContent-Type: text/plain\r\n\r\ninner\r\n--yy--\r\n"
+    b"--zz--\r\n"
+)
+
+
 def test_a_part_that_cannot_be_folded_is_written_with_the_legacy_policy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -242,7 +252,7 @@ def test_a_part_that_cannot_be_folded_is_written_with_the_legacy_policy(
 
     monkeypatch.setattr(Message, "as_bytes", as_bytes)
 
-    attachment = parse(tmp_path, MULTIPART).attachments[-1]
+    attachment = parse(tmp_path, CONTAINER_AS_FILE).attachments[-1]
 
     assert b"inner" in attachment.content
 
@@ -252,7 +262,7 @@ def test_a_part_that_cannot_be_written_at_all_gives_empty_content(
 ) -> None:
     monkeypatch.setattr(Message, "as_bytes", fail(ValueError))
 
-    assert parse(tmp_path, MULTIPART).attachments[-1].content == b""
+    assert parse(tmp_path, CONTAINER_AS_FILE).attachments[-1].content == b""
 
 
 @pytest.mark.parametrize(

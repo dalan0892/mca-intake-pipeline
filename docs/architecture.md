@@ -79,6 +79,12 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
     decoded, case-sensitive), such as a logo in a signature, is not an attachment unless its
     disposition is `attachment`, even when it has a file name; `cid:` text elsewhere in the
     HTML does not count.
+  - an attached email (`message/rfc822`) is one attachment, not unpacked, whose content is the
+    exact bytes of the part's body in the file (line ends, headers and their order as they
+    stand);
+  - a returned email or its headers (`message/rfc822`, `message/global`,
+    `text/rfc822-headers`, `message/global-headers`) anywhere inside a `multipart/report`,
+    whatever its `report-type` and however deep the report sits, is not an attachment.
 - `GmailSource` reads all mail of a mailbox dedicated to intake, and its Spam folder once an
   hour. The service classifies every email itself and sets the labels `processed`,
   `ignored` and `needs-review`.
