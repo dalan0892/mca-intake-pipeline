@@ -751,7 +751,7 @@ def test_rule7_received_at_past_the_calendar_is_rejected_by_the_api_and_the_run_
 
 
 @pytest.mark.parametrize("status", [409, 422])
-@pytest.mark.parametrize("call", ["candidates", "classification", "decision"])
+@pytest.mark.parametrize("call", ["candidates", "stored_email", "decision"])
 def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
     status: int, call: str
 ) -> None:
@@ -764,7 +764,7 @@ def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
         if request.method == "POST" and path == "/inbound":
             external_id = json.loads(request.content)["external_id"]
             stored.append(external_id)
-            duplicate = call == "classification" and external_id == "<one@x.example>"
+            duplicate = call == "stored_email" and external_id == "<one@x.example>"
             return httpx.Response(201, json={"id": str(ids[external_id]), "duplicate": duplicate})
         if path.startswith(f"/inbound/{first_id}") and path.endswith(call_path(call)):
             return httpx.Response(status, json={"detail": "refused"})
@@ -772,7 +772,7 @@ def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
             return httpx.Response(200, json=[])
         if path.endswith("/decision"):
             return httpx.Response(201, json={})
-        return httpx.Response(200, json={"classification": None})
+        return httpx.Response(200, json={"classification": None, "headers": [], "attachments": []})
 
     first = plain(("X-Autoreply", "yes"), message_id="<one@x.example>")
     second = plain(message_id="<two@x.example>")
@@ -789,7 +789,7 @@ def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
 
 
 def call_path(call: str) -> str:
-    return {"candidates": "/candidates", "decision": "/decision", "classification": ""}[call]
+    return {"candidates": "/candidates", "decision": "/decision", "stored_email": ""}[call]
 
 
 def test_rule7_rerun_rejects_the_same_email_again_and_creates_nothing_twice(
@@ -1007,7 +1007,7 @@ CALLS: dict[str, tuple[str, str, Callable[[IntakeApiClient], object]]] = {
         "/inbound",
         lambda c: c.store(plain(message_id="<c@x.example>", subject=SECRET_SUBJECT)),
     ),
-    "classification": ("GET", f"/inbound/{ITEM_ID}", lambda c: c.classification(ITEM_ID)),
+    "stored_email": ("GET", f"/inbound/{ITEM_ID}", lambda c: c.stored_email(ITEM_ID)),
     "candidates": ("GET", f"/inbound/{ITEM_ID}/candidates", lambda c: c.candidates(ITEM_ID)),
     "record_noise": (
         "POST",

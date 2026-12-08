@@ -176,9 +176,13 @@ compared ignoring case.
 A thread or References match only gives a candidate case for the agent, because a broker
 can send a new company into an old thread.
 
-A later copy of a stored email (the same Message-ID, other delivery headers) never decides for
-the original: when the stored email has a decision the copy is a duplicate, and when it has
-none the copy goes to the agent with its candidates, whatever its own headers say.
+An email the API already has is compared with the stored one (`GET /inbound/{id}`). When the
+stored email has a decision, the email is a duplicate. When it has none and the email is the
+same (headers equal in names, values and order, attachment sha256s equal in order: a rerun
+after a crash between storing and recording noise), it is checked for noise like a new one.
+Otherwise it is a copy (the same Message-ID or source key, other headers or attachments): a
+copy never decides for the original and goes to the agent with its candidates, whatever its
+own headers say.
 
 ### Quarantine
 

@@ -68,8 +68,9 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   recorded as a flag for a human.
 - **The code filter decides only duplicates and noise** (auto-replies by headers such as
   `Auto-Submitted`, `X-Autoreply`, `Precedence`). A thread or References match gives only a
-  candidate case. A later copy of a stored email without a decision goes to the agent: the
-  headers of a copy never decide for the original.
+  candidate case. A stored email without a decision that comes again with the same headers and
+  attachment hashes (a rerun after a crash) is checked for noise like a new one; a copy with other
+  headers or attachments goes to the agent: the headers of a copy never decide for the original.
 - **One bad email never stops the intake (quarantine).** A permanent refusal
   (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) sets the email aside
   as `rejected` with a reason code and the run goes on; the filter writes nothing more for it

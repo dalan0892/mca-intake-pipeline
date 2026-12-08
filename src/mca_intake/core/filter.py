@@ -1,9 +1,11 @@
 """Code filter: stores every email through the API and decides only duplicates and noise.
 
 Noise is judged by headers alone. Everything else stays undecided for the agent, with its
-candidate cases: a thread or a reference never decides by itself. A later copy of a stored
-email that has no decision yet goes to the agent as well: the headers of a copy never decide
-for the original.
+candidate cases: a thread or a reference never decides by itself. An email the API already
+has with a decision is a duplicate. One it has without a decision is compared with the stored
+email: the same email (a rerun after a crash) is checked for noise like a new one, while a
+copy with other headers or attachments goes to the agent, as the headers of a copy never
+decide for the original.
 
 An email the source or the API refuses for good (`SourceReject`, `ApiRejected`) is set aside as
 `rejected` with a reason code and the run goes on; any other API error stops the run.
@@ -21,6 +23,7 @@ from mca_intake.adapters.intake_api import (
     ApiUnavailable,
     IntakeApiClient,
     IntakeApiError,
+    StoredEmail,
 )
 
 logger = logging.getLogger(__name__)
@@ -114,13 +117,27 @@ def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
     return reason[: REASON_LIMIT - len(_ELLIPSIS)] + _ELLIPSIS
 
 
+def same_email(item: InboundItem, stored: StoredEmail) -> bool:
+    """Whether `item` is the stored email itself rather than a copy of it.
+
+    It is when the headers are equal exactly (names, values and order) and the attachment
+    sha256s are equal in the same order.
+    """
+    hashes = tuple(attachment.sha256 for attachment in item.attachments)
+    return item.headers == stored.headers and hashes == stored.attachment_sha256s
+
+
 def _filter_one(item: InboundItem, api: IntakeApiClient) -> FilterResult:
     stored = api.store(item)
-    if stored.duplicate and api.classification(stored.id) is not None:
-        return FilterResult(item.external_id, stored.id, "duplicate", "duplicate", ())
+    copy = False
+    if stored.duplicate:
+        kept = api.stored_email(stored.id)
+        if kept.classification is not None:
+            return FilterResult(item.external_id, stored.id, "duplicate", "duplicate", ())
+        copy = not same_email(item, kept)
     candidates = api.candidates(stored.id)
     case_ids = tuple(candidate.case_id for candidate in candidates)
-    reason = None if stored.duplicate else noise_reason(item, has_candidate=bool(case_ids))
+    reason = None if copy else noise_reason(item, has_candidate=bool(case_ids))
     if reason is None:
         return FilterResult(item.external_id, stored.id, "agent", "", case_ids)
     api.record_noise(stored.id, case_ids[0] if case_ids else None, reason)

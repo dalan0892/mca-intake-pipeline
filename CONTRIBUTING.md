@@ -153,8 +153,9 @@ content) for an event that is not a valid item, and every `InboundItem` it yield
 contract of `POST /inbound`. The code filter sets a permanently refused email aside as
 `rejected` (`PermanentError`: a `SourceReject`, or `ApiRejected` for a 409 or 422) and goes
 on; a transient failure (`TransientError`: `ApiUnavailable` for the network, a timeout, 429 or
-5xx) or any other API error stops the run, and the next run creates nothing twice. A later
-copy of a stored email without a decision goes to the agent. The filter logs one line per
+5xx) or any other API error stops the run, and the next run creates nothing twice. A stored
+email without a decision that comes again unchanged is checked for noise; a copy with other
+headers or attachments goes to the agent. The filter logs one line per
 email with the outcome and ids, never content. Details:
 [docs/architecture.md](docs/architecture.md).
 

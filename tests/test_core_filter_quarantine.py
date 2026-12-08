@@ -68,7 +68,10 @@ class FakeApi:
         classification = next(
             (c for key, c in self.duplicate.items() if path == f"/inbound/{self.ids[key]}"), None
         )
-        return httpx.Response(200, json={"classification": classification})
+        # The stored original has no headers, so every email sent again is a copy of it.
+        return httpx.Response(
+            200, json={"classification": classification, "headers": [], "attachments": []}
+        )
 
     def _store(self, external_id: str) -> httpx.Response:
         if external_id in self.store_status:

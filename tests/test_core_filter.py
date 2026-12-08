@@ -565,7 +565,7 @@ class TestRunFilter:
         assert rows_with_message_id(session, SUBMISSION_ID) == 1
         assert new_ids(client).count(str(first.inbound_item_id)) == 1
 
-    def test_f5_stored_noise_without_a_decision_goes_to_the_agent_on_the_next_run(
+    def test_f5_rerun_after_a_crash_records_the_stored_auto_reply_as_noise(
         self, api: IntakeApiClient, client: TestClient, requests: list[httpx.Request]
     ) -> None:
         item = case_8()
@@ -575,10 +575,12 @@ class TestRunFilter:
 
         [result] = run_filter(source(item), api)
 
-        assert result.outcome == "agent"
+        assert (result.outcome, result.reason) == ("noise", CASE_8_REASON)
         assert result.inbound_item_id == interrupted.id
-        assert decision_calls(requests, interrupted.id) == []
-        assert stored(client, interrupted.id)["classification"] is None
+        assert decision_calls(requests, interrupted.id) == [
+            {"kind": "noise", "confidence": None, "case_id": None, "reason": CASE_8_REASON}
+        ]
+        assert stored(client, interrupted.id)["classification"] == "noise"
 
     def test_f5_same_email_twice_in_one_run_stores_it_once(
         self, api: IntakeApiClient, session: Session

@@ -9,6 +9,7 @@ from mca_intake.adapters.intake_api import (
     IntakeApiClient,
     IntakeApiError,
     Stored,
+    StoredEmail,
     intake_api_client,
 )
 
@@ -25,5 +26,6 @@ __all__ = [
     "Source",
     "SourceReject",
     "Stored",
+    "StoredEmail",
     "intake_api_client",
 ]

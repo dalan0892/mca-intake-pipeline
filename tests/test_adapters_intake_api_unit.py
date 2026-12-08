@@ -14,6 +14,7 @@ from mca_intake.adapters import (
     InboundItem,
     IntakeApiClient,
     IntakeApiError,
+    StoredEmail,
 )
 from mca_intake.adapters.intake_api import inbound_payload
 
@@ -76,10 +77,37 @@ def test_store_parses_id_and_duplicate() -> None:
     assert (stored.id, stored.duplicate) == (item_id, True)
 
 
-def test_classification_reads_the_stored_email() -> None:
-    api = client(httpx.MockTransport(lambda r: httpx.Response(200, json={"classification": None})))
+STORED_ANSWER: dict[str, object] = {
+    "id": "ignored",
+    "classification": "noise",
+    "headers": [["Subject", "Hi"], ["X-Autoreply", "yes"]],
+    "attachments": [{"sha256": "b" * 64, "filename": "b.pdf"}, {"sha256": "a" * 64}],
+}
 
-    assert api.classification(uuid.uuid4()) is None
+
+def test_stored_email_reads_class_headers_and_attachment_hashes_in_order() -> None:
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        seen.append(f"{request.method} {request.url.path}")
+        return httpx.Response(200, json=STORED_ANSWER)
+
+    item_id = uuid.uuid4()
+    stored = client(httpx.MockTransport(answer)).stored_email(item_id)
+
+    assert stored == StoredEmail(
+        classification="noise",
+        headers=(("Subject", "Hi"), ("X-Autoreply", "yes")),
+        attachment_sha256s=("b" * 64, "a" * 64),
+    )
+    assert seen == [f"GET /inbound/{item_id}"]
+
+
+def test_stored_email_of_an_undecided_email_has_no_class() -> None:
+    body = {"classification": None, "headers": [], "attachments": []}
+    api = client(httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
+
+    assert api.stored_email(uuid.uuid4()) == StoredEmail(None, (), ())
 
 
 @pytest.mark.parametrize(
@@ -98,12 +126,26 @@ def test_bad_answers_raise_intake_api_error(response: httpx.Response, message: s
         api.store(ITEM)
 
 
-@pytest.mark.parametrize("response", [httpx.Response(200, json={}), httpx.Response(200, json=[])])
-def test_classification_without_the_field_is_an_error(response: httpx.Response) -> None:
-    api = client(httpx.MockTransport(lambda r: response))
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        [],
+        None,
+        {"headers": [], "attachments": []},
+        {"classification": None, "attachments": []},
+        {"classification": None, "headers": []},
+        {"classification": None, "headers": [["Subject"]], "attachments": []},
+        {"classification": None, "headers": "Subject: Hi", "attachments": []},
+        {"classification": None, "headers": [], "attachments": [{"filename": "a.pdf"}]},
+        {"classification": None, "headers": [], "attachments": ["abc"]},
+    ],
+)
+def test_stored_email_of_the_wrong_shape_is_an_error(body: object) -> None:
+    api = client(httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
 
     with pytest.raises(IntakeApiError, match="unexpected response"):
-        api.classification(uuid.uuid4())
+        api.stored_email(uuid.uuid4())
 
 
 def test_another_client_error_is_a_fault() -> None:

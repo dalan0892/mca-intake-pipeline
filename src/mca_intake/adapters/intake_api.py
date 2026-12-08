@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from typing import Any, TypeVar
 
 import httpx
-from pydantic import SecretStr, TypeAdapter, ValidationError
+from pydantic import BaseModel, SecretStr, TypeAdapter, ValidationError
 
 from mca_intake.adapters.base import InboundItem
 from mca_intake.domain import DecisionKind
@@ -71,11 +71,36 @@ class Candidate:
     open: bool
 
 
+@dataclass(frozen=True, slots=True)
+class StoredEmail:
+    """What the API keeps of a stored email: its decision class, headers and attachment hashes.
+
+    `classification` is `None` while the email is undecided; `headers` are in their order and
+    `attachment_sha256s` in attachment order.
+    """
+
+    classification: str | None
+    headers: tuple[tuple[str, str], ...]
+    attachment_sha256s: tuple[str, ...]
+
+
+class _StoredAttachment(BaseModel):
+    sha256: str
+
+
+class _StoredEmailAnswer(BaseModel):
+    """The fields of `GET /inbound/{id}` the client reads; other fields are ignored."""
+
+    classification: str | None
+    headers: list[tuple[str, str]]
+    attachments: list[_StoredAttachment]
+
+
 _T = TypeVar("_T")
 
 _STORED = TypeAdapter(Stored)
 _CANDIDATES = TypeAdapter(list[Candidate])
-_CLASSIFICATION: TypeAdapter[str | None] = TypeAdapter(str | None)
+_STORED_EMAIL = TypeAdapter(_StoredEmailAnswer)
 
 
 def inbound_payload(item: InboundItem) -> dict[str, Any]:
@@ -124,13 +149,20 @@ class IntakeApiClient:
         body = self._call("POST", "/inbound", json=inbound_payload(item))
         return self._parse(_STORED, body, "POST /inbound")
 
-    def classification(self, item_id: uuid.UUID) -> str | None:
-        """Decision class of a stored email (`GET /inbound/{id}`); `None` while undecided."""
+    def stored_email(self, item_id: uuid.UUID) -> StoredEmail:
+        """A stored email's decision class, headers and attachment hashes (`GET /inbound/{id}`).
+
+        Raises:
+            IntakeApiError: the call failed, or the answer lacks these fields or has them in
+                the wrong shape ("unexpected response").
+        """
         path = f"/inbound/{item_id}"
-        body = self._call("GET", path)
-        if not isinstance(body, dict) or "classification" not in body:
-            raise IntakeApiError(f"GET {path}: unexpected response")
-        return self._parse(_CLASSIFICATION, body["classification"], f"GET {path}")
+        answer = self._parse(_STORED_EMAIL, self._call("GET", path), f"GET {path}")
+        return StoredEmail(
+            classification=answer.classification,
+            headers=tuple(answer.headers),
+            attachment_sha256s=tuple(a.sha256 for a in answer.attachments),
+        )
 
     def candidates(self, item_id: uuid.UUID) -> list[Candidate]:
         """Candidate cases of a stored email, strongest first (`GET /inbound/{id}/candidates`)."""
