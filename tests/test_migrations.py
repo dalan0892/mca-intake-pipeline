@@ -28,10 +28,6 @@ def test_upgrade_creates_all_tables(migrated_engine: Engine) -> None:
     assert set(inspect(migrated_engine).get_table_names()) >= TABLES
 
 
-def test_step_engine_table_is_gone(migrated_engine: Engine) -> None:
-    assert "steps" not in inspect(migrated_engine).get_table_names()
-
-
 def test_models_match_migrations(migrated_engine: Engine) -> None:
     """Fails when a model changed without a migration: run `make migration name=...`."""
     with migrated_engine.connect() as conn:

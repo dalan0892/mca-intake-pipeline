@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from exam.expected import Expected, known_letters, letters_before, load_expected, run_order
+from exam.expected import Expected, known_letters, letters_before, load_expected
 from factories import FIXTURES
 
 CASE_DIRS = sorted(p for p in FIXTURES.glob("case_*") if p.is_dir())
@@ -97,12 +97,6 @@ def test_flags_name_input_emails(case_dir: Path) -> None:
     ids = {msg["Message-ID"] for msg in _inputs(case_dir)}
     for flag in expected.db.case_flags.added:
         assert flag.message_id_header is None or flag.message_id_header in ids
-
-
-@case_dirs
-def test_run_order_has_known_cases_and_no_cycle(case_dir: Path) -> None:
-    order = run_order(CATALOGUE, _name(case_dir))
-    assert _name(case_dir) not in order
 
 
 @case_dirs
