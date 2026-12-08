@@ -90,20 +90,31 @@ def record_synced_folders(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     return synced
 
 
-@pytest.mark.parametrize("repeat", [False, True])
-def test_put_syncs_the_folder_entries_down_to_the_file(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, repeat: bool
+def test_a_new_put_syncs_the_folders_down_to_the_file_and_every_created_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root = tmp_path / "blobs"
+    root = tmp_path / "a" / "blobs"
     store = BlobStore(root)
-    if repeat:
-        store.put(SHA, DATA)
     synced = record_synced_folders(monkeypatch)
 
     store.put(SHA, DATA)
 
     target = store.path(SHA)
-    assert set(synced) == {target.parent, target.parent.parent, root, tmp_path}
+    assert set(synced) == {target.parent, target.parent.parent, root, root.parent, tmp_path}
+
+
+def test_a_repeat_put_syncs_the_folders_inside_the_root_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = tmp_path / "blobs"
+    store = BlobStore(root)
+    store.put(SHA, DATA)
+    synced = record_synced_folders(monkeypatch)
+
+    store.put(SHA, DATA)
+
+    target = store.path(SHA)
+    assert set(synced) == {target.parent, target.parent.parent, root}
 
 
 def test_a_failed_folder_sync_is_transient(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

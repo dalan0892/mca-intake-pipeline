@@ -3,9 +3,9 @@
 A file lives at `root/ab/cd/<sha256>`, where `ab` and `cd` are the first two pairs of hex
 digits of its hash. Identical files are stored once. A write goes to a temporary file in the
 same folder and is renamed into place, so a reader never sees half a file and two concurrent
-writes of the same file both succeed with one file on disk. A put returns only after the file
-and the folder entries that lead to it are synced to disk, so a stored hash survives a crash.
-Errors name the hash only, never the content or the folder.
+writes of the same file both succeed with one file on disk. A put returns only after the file,
+the folder entries that lead to it and those of any folder it created are synced to disk, so a
+stored hash survives a crash. Errors name the hash only, never the content or the folder.
 """
 
 import hashlib
@@ -51,11 +51,12 @@ class BlobStore:
             raise ValidationFailed(HASH_MISMATCH)
         try:
             written = not target.exists()
+            created = _missing_folders(target.parent) if written else []
             if written:
                 _write_atomically(target, data)
             # Also on a repeat put: an earlier put may have renamed the file into place and
             # failed before its folder entries reached the disk.
-            self._sync_folders(target)
+            self._sync_folders(target, created)
         except OSError as err:
             raise StorageUnavailable(f"cannot write blob {sha256}: {type(err).__name__}") from err
         return written
@@ -75,10 +76,21 @@ class BlobStore:
         except OSError as err:
             raise StorageUnavailable(f"cannot read blob {sha256}: {type(err).__name__}") from err
 
-    def _sync_folders(self, target: Path) -> None:
-        """Sync every folder entry from the root's parent down to `target`."""
-        for folder in (target.parent, target.parent.parent, self.root, self.root.parent):
+    def _sync_folders(self, target: Path, created: list[Path]) -> None:
+        """Sync the folders from the root down to `target` and the parent of each created folder."""
+        folders = {target.parent, target.parent.parent, self.root}
+        folders.update(folder.parent for folder in created)
+        for folder in sorted(folders, key=lambda folder: len(folder.parts), reverse=True):
             _sync_folder(folder)
+
+
+def _missing_folders(folder: Path) -> list[Path]:
+    """`folder` and its ancestors that do not exist yet, deepest first."""
+    missing: list[Path] = []
+    while not folder.exists() and folder.parent != folder:
+        missing.append(folder)
+        folder = folder.parent
+    return missing
 
 
 def _sync_folder(folder: Path) -> None:
