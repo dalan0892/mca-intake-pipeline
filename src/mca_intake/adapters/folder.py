@@ -11,6 +11,10 @@ cannot parse keeps its raw text (an unreadable `From` gives no sender, an unread
 file time); text fields are cut to the contract's limits and lose their NUL characters.
 An image the email's HTML shows by its `Content-ID` (`cid:...`), such as a logo in a
 signature, is not an attachment unless its disposition says `attachment`.
+An attached email (`message/rfc822`) is kept as the exact bytes of its body in the file when
+its place there is certain; otherwise it is written out again from its parsed form, and those
+bytes can differ from the file. A returned email or its headers inside a `multipart/report`
+(a bounce) is not an attachment.
 """
 
 import hashlib
@@ -70,6 +74,14 @@ _DEFAULT_TYPE = "text/plain"
 _UNKNOWN_TYPE = "application/octet-stream"
 _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
 _HTML_SKIPPED = {"script", "style"}
+_RETURNED_TYPES = frozenset(
+    {"message/rfc822", "message/global", "text/rfc822-headers", "message/global-headers"}
+)
+_REPORT_TYPE = "multipart/report"
+_ATTACHED_EMAIL_TYPE = "message/rfc822"
+# What the standard library parser takes for a header line (`email.feedparser.headerRE`).
+_HEADER_LINE = re.compile(rb"From |[\x21-\x39\x3b-\x7e]*:|[\t ]")
+_LINE_ENDS = (b"\r\n", b"\n", b"\r")
 
 
 class _TolerantPolicy(EmailPolicy):
@@ -145,7 +157,7 @@ def parse_eml(path: Path, *, source: str) -> InboundItem:
         received_at=_received_at(message, path),
         body=_clean(_body(message))[:BODY_LIMIT],
         thread_key=thread_key(references, in_reply_to, external_id),
-        attachments=_attachments(list(_leaf_parts(message))),
+        attachments=_attachments(list(_leaf_parts(message)), _attached_email_bytes(message, raw)),
         message_id=message_id,
         in_reply_to=in_reply_to,
         references=references,
@@ -382,21 +394,113 @@ def _html_to_text(html: str) -> str:
     return _BLANK_LINES.sub("\n\n", "".join(extractor.chunks)).strip()
 
 
-def _leaf_parts(part: EmailMessage) -> Iterator[EmailMessage]:
-    """Parts in order; a forwarded email or a container sent as a file stays one part."""
-    if not part.is_multipart() or _content_type(part) == "message/rfc822":
+def _leaf_parts(part: EmailMessage, *, in_report: bool = False) -> Iterator[EmailMessage]:
+    """Parts in order; a forwarded email or a container sent as a file stays one part.
+
+    A returned email or its headers anywhere inside a `multipart/report` is left out.
+    """
+    content_type = _content_type(part)
+    if in_report and content_type in _RETURNED_TYPES:
+        return
+    if not part.is_multipart() or content_type == _ATTACHED_EMAIL_TYPE or _is_attachment(part):
         yield part
         return
-    if _is_attachment(part):
-        yield part
-        return
+    in_report = in_report or content_type == _REPORT_TYPE
     for sub in part.iter_parts():
         if isinstance(sub, EmailMessage):
-            yield from _leaf_parts(sub)
+            yield from _leaf_parts(sub, in_report=in_report)
+
+
+def _attached_email_bytes(message: EmailMessage, raw: bytes) -> dict[int, bytes]:
+    """The body bytes in the file of each attached email, keyed by the `id()` of its part.
+
+    An attached email whose place in the file cannot be found with certainty is not listed.
+    """
+    return {id(part): body for part, body in _raw_attached_emails(message, raw)}
+
+
+def _raw_attached_emails(part: Message, entity: bytes) -> Iterator[tuple[Message, bytes]]:
+    """Each `message/rfc822` part with its body as it stands in `entity`, the part's bytes.
+
+    The raw bytes are split as the standard library parser splits them; only a multipart is
+    split at its boundary, and one whose pieces are ambiguous or do not match the parsed parts
+    in number is not searched further.
+    """
+    body = _entity_body(entity)
+    if _content_type(part) == _ATTACHED_EMAIL_TYPE:
+        yield part, body
+        return
+    if not part.is_multipart() or not _content_type(part).startswith("multipart/"):
+        return
+    subparts = part.get_payload()
+    boundary = _boundary(part)
+    if not isinstance(subparts, list) or boundary is None:
+        return
+    pieces = _multipart_pieces(body, boundary)
+    if pieces is None or len(pieces) != len(subparts):
+        return
+    for sub, piece in zip(subparts, pieces, strict=True):
+        if isinstance(sub, Message):
+            yield from _raw_attached_emails(sub, piece)
+
+
+def _boundary(part: Message) -> bytes | None:
+    """The multipart boundary of a part as bytes; `None` when it has none or it is unreadable."""
+    try:
+        boundary = part.get_boundary()
+        return None if boundary is None else boundary.encode("utf-8", "surrogateescape")
+    except (*_PARSE_ERRORS, UnicodeError):
+        return None
+
+
+def _entity_body(entity: bytes) -> bytes:
+    """What follows the headers of a raw part and the blank line after them."""
+    offset = 0
+    for line in entity.splitlines(keepends=True):
+        if line in _LINE_ENDS:
+            return entity[offset + len(line) :]
+        if not _HEADER_LINE.match(line):
+            return entity[offset:]
+        offset += len(line)
+    return b""
+
+
+def _multipart_pieces(body: bytes, boundary: bytes) -> list[bytes] | None:
+    """The raw parts of a multipart body: between its delimiter lines, preamble and epilogue cut.
+
+    The line break before a delimiter line belongs to the delimiter, not to the part. `None`
+    when a delimiter line directly follows another: the standard library parser does not split
+    such a body at every delimiter, so its parts cannot be matched with certainty.
+    """
+    delimiter = re.compile(rb"--" + re.escape(boundary) + rb"(--)?[ \t]*(?:\r\n|\n|\r)?")
+    pieces: list[bytes] = []
+    start: int | None = None
+    offset = 0
+    for line in body.splitlines(keepends=True):
+        found = delimiter.fullmatch(line)
+        if found and start == offset:
+            return None
+        if found and start is not None:
+            pieces.append(_without_line_end(body[start:offset]))
+        if found:
+            start = None if found.group(1) else offset + len(line)
+        offset += len(line)
+        if found and start is None:
+            return pieces
+    if start is not None:
+        pieces.append(body[start:])
+    return pieces
+
+
+def _without_line_end(piece: bytes) -> bytes:
+    for line_end in _LINE_ENDS:
+        if piece.endswith(line_end):
+            return piece[: -len(line_end)]
+    return piece
 
 
 def _is_attachment(part: EmailMessage) -> bool:
-    if _content_type(part) == "message/rfc822":
+    if _content_type(part) == _ATTACHED_EMAIL_TYPE:
         return True
     try:
         return part.get_content_disposition() == "attachment" or bool(part.get_filename())
@@ -405,12 +509,17 @@ def _is_attachment(part: EmailMessage) -> bool:
         return not part.is_multipart()
 
 
-def _attachments(parts: list[EmailMessage]) -> tuple[Attachment, ...]:
+def _attachments(
+    parts: list[EmailMessage], email_bytes: dict[int, bytes]
+) -> tuple[Attachment, ...]:
     cids = _referenced_cids(parts)
     files = [part for part in parts if _is_attachment(part) and not _is_shown_image(part, cids)][
         :ATTACHMENT_LIMIT
     ]
-    return tuple(_attachment(part, number) for number, part in enumerate(files, start=1))
+    return tuple(
+        _attachment(part, number, email_bytes.get(id(part)))
+        for number, part in enumerate(files, start=1)
+    )
 
 
 def _referenced_cids(parts: list[EmailMessage]) -> frozenset[str]:
@@ -490,9 +599,9 @@ def _content_id(part: Message) -> str:
     return value
 
 
-def _attachment(part: EmailMessage, number: int) -> Attachment:
+def _attachment(part: EmailMessage, number: int, email_bytes: bytes | None) -> Attachment:
     content_type = _content_type(part)
-    content, extension = _attachment_content(part, content_type)
+    content, extension = _attachment_content(part, content_type, email_bytes)
     filename = _clean(_filename(part)) or f"attachment-{number}{extension}"
     return Attachment(
         filename=_limited_filename(filename),
@@ -501,9 +610,17 @@ def _attachment(part: EmailMessage, number: int) -> Attachment:
     )
 
 
-def _attachment_content(part: EmailMessage, content_type: str) -> tuple[bytes, str]:
-    """The bytes of an attached file and the extension its generated name would get."""
-    if content_type == "message/rfc822":
+def _attachment_content(
+    part: EmailMessage, content_type: str, email_bytes: bytes | None
+) -> tuple[bytes, str]:
+    """The bytes of an attached file and the extension its generated name would get.
+
+    An attached email is its bytes in the file (`email_bytes`); only when they are unknown is
+    it written out again from its parsed form.
+    """
+    if content_type == _ATTACHED_EMAIL_TYPE:
+        if email_bytes is not None:
+            return email_bytes, ".eml"
         inner = part.get_payload(0) if part.is_multipart() else None
         return (_serialized(inner) if isinstance(inner, Message) else b""), ".eml"
     extension = mimetypes.guess_extension(content_type) or ".bin"
