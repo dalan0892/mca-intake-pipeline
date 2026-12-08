@@ -63,7 +63,9 @@ _NOT_BARE = re.compile(r"[<>\s\x00]")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _NEWLINES = re.compile(r"\r\n?")
 _LINE_BREAKS = re.compile(r"[\r\n]")
-_CID_REFERENCE = re.compile(r"cid:([^\s\"'<>()]+)")
+_CSS_CID = re.compile(r"url\(\s*[\"']?\s*cid:([^\s\"'()]+)", re.IGNORECASE)
+_CID_SCHEME = "cid:"
+_RESOURCE_ATTRIBUTES = frozenset({"src", "background", "poster"})
 _DEFAULT_TYPE = "text/plain"
 _UNKNOWN_TYPE = "application/octet-stream"
 _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
@@ -411,13 +413,53 @@ def _attachments(parts: list[EmailMessage]) -> tuple[Attachment, ...]:
 
 
 def _referenced_cids(parts: list[EmailMessage]) -> frozenset[str]:
-    """The `cid:` addresses, `%XX` decoded, that the HTML parts of the email refer to."""
+    """The `cid:` addresses, decoded, that the HTML parts of the email load as resources."""
     html_parts = (
         part for part in parts if _content_type(part) == "text/html" and not _is_attachment(part)
     )
     return frozenset(
-        unquote(address) for part in html_parts for address in _CID_REFERENCE.findall(_text(part))
+        unquote(address) for part in html_parts for address in _cid_resources(_text(part))
     )
+
+
+class _CidCollector(HTMLParser):
+    """Collects the `cid:` addresses an HTML document loads: `src`-like attributes, CSS `url()`."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.addresses: list[str] = []
+        self._in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "style":
+            self._in_style = True
+        for name, value in attrs:
+            if value is None:
+                continue
+            if name in _RESOURCE_ATTRIBUTES:
+                self._add_source(value.strip())
+            elif name == "style":
+                self.addresses.extend(_CSS_CID.findall(value))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "style":
+            self._in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self.addresses.extend(_CSS_CID.findall(data))
+
+    def _add_source(self, value: str) -> None:
+        if value[: len(_CID_SCHEME)].lower() == _CID_SCHEME:
+            self.addresses.append(value[len(_CID_SCHEME) :])
+
+
+def _cid_resources(html: str) -> list[str]:
+    """The `cid:` addresses, HTML character references decoded, that an HTML document loads."""
+    collector = _CidCollector()
+    collector.feed(html)
+    collector.close()
+    return collector.addresses
 
 
 def _is_shown_image(part: EmailMessage, cids: frozenset[str]) -> bool:

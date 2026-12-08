@@ -70,9 +70,11 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
     the first 200 attachments, a file name cut to 255 characters keeping an extension of up to
     16 characters, `content_type` 255 characters;
   - NUL (U+0000) is removed from every text field;
-  - an image (`image/*`) the email's HTML shows by its `Content-ID` (`cid:...`, `%XX`
+  - an image (`image/*`) the email's HTML shows by its `Content-ID` (`cid:...` in a `src`,
+    `background` or `poster` attribute or a CSS `url()`; HTML character references and `%XX`
     decoded, case-sensitive), such as a logo in a signature, is not an attachment unless its
-    disposition is `attachment`, even when it has a file name.
+    disposition is `attachment`, even when it has a file name; `cid:` text elsewhere in the
+    HTML does not count.
 - `GmailSource` reads all mail of a mailbox dedicated to intake, and its Spam folder once an
   hour. The service classifies every email itself and sets the labels `processed`,
   `ignored` and `needs-review`.

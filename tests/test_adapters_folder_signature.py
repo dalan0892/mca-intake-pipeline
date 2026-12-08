@@ -108,6 +108,29 @@ def test_reference_without_quotes_or_in_css_matches(tmp_path: Path) -> None:
     assert read(tmp_path, related(css, image_part())).attachments == ()
 
 
+def test_character_reference_in_reference_is_decoded(tmp_path: Path) -> None:
+    html = '<img src="cid:image001.png&#64;01DB0000.ABCD">'
+
+    assert read(tmp_path, related(html, image_part())).attachments == ()
+
+
+def test_reference_in_style_element_and_background_matches(tmp_path: Path) -> None:
+    style = "<style>td { background: url('cid:image001.png@01DB0000.ABCD') }</style><td>x</td>"
+    background = '<table><td background="cid:image001.png@01DB0000.ABCD">x</td></table>'
+
+    assert read(tmp_path, related(style, image_part())).attachments == ()
+    assert read(tmp_path, related(background, image_part())).attachments == ()
+
+
+def test_cid_text_outside_resource_locations_does_not_count(tmp_path: Path) -> None:
+    prose = "<p>see cid:image001.png@01DB0000.ABCD</p>"
+    comment = '<!-- <img src="cid:image001.png@01DB0000.ABCD"> --><p>x</p>'
+    link = '<a href="cid:image001.png@01DB0000.ABCD">logo</a>'
+
+    for html in (prose, comment, link):
+        assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+
+
 def test_content_id_without_brackets_and_with_spaces_matches(tmp_path: Path) -> None:
     bare = image_part(content_id="image001.png@01DB0000.ABCD")
     spaced = image_part(content_id="  < image001.png@01DB0000.ABCD >  ")
