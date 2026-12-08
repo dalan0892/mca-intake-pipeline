@@ -42,8 +42,9 @@ and work logs are kept by the owner outside the repository.
 assigns steps, checks, opens the PR, merges and brings D only finished work; a test writer
 writes the acceptance tests; a lane implements the step.
 
-1. **Spec.** Before any code, a short design proposal with numbered rules. After D's "yes" it
-   is a contract: build exactly that; a change of scope needs a new "yes".
+1. **Spec.** Before any change (a small fix too), a GitHub issue: why, what changes, numbered
+   rules, done when, questions. D's comment `yes`/`да` makes it a contract: build exactly that;
+   new scope needs a new approval, review fixes within the spec none. PRs say `Closes #N`.
 2. **Branch** off `main`: `feature/[name]` or `fix/[name]` (lowercase, digits, `.`, `_`, `-`).
 3. **Tests and code in parallel; the spec is the only contract.** The test writer writes
    acceptance tests on `tests/[step]` from the spec, reading `main`'s code only for its
@@ -57,7 +58,7 @@ writes the acceptance tests; a lane implements the step.
    the whole suite. The coordinator runs the full check.
 5. **Break check.** The coordinator breaks each rule in the code in turn; each must fail a test.
 6. **PR** into `main`, opened by the coordinator: Conventional Commits title, every section of
-   `.github/pull_request_template.md`, the spec linked, the break table, the test writer's "what is
+   `.github/pull_request_template.md`, `Closes #N`, the break table, the test writer's "what is
    tested" report (at most 30 lines: per rule, which tests check what; what is deliberately not).
 7. **Review.** The coordinator compares the PR with the spec point by point, an independent
    reviewer reads the diff, CI and coverage are checked; anything off goes back to the lane. Every
@@ -82,9 +83,9 @@ every CodeRabbit comment handled; only your lane's files changed; docs follow ru
 
 `.github/lanes.toml` is the exact map; a new lane is added there and here when it starts. Need a
 file outside your lane: ask the coordinator. Only the coordinator sets `lane:[name]` labels, one
-per lane the PR changes (a step: its lane plus `test-writer`). The lane check runs from the base
-branch; a PR changing a CI gate (`lanes.toml`, `scripts/check_lane.py`, a workflow, the gitleaks
-configs, `.gitleaksignore`, the tests of lane check, gitleaks config, repo hygiene) needs `lane:shared`.
+per lane the PR changes (a step: its lane plus `test-writer`). The lane and spec checks run from
+the base branch; a PR changing a CI gate (`lanes.toml`, `scripts/check_lane.py`, `check_spec.py`,
+a workflow, the gitleaks configs, `.gitleaksignore`, their tests, the repo hygiene test) needs `lane:shared`.
 
 ## Allowed
 
@@ -95,8 +96,8 @@ configs, `.gitleaksignore`, the tests of lane check, gitleaks config, repo hygie
 
 ## Forbidden
 
-- Committing to `main`; code before D's "yes" or beyond the spec; merging before review, green
-  CI and handled CodeRabbit comments.
+- Committing to `main`; a PR without a spec issue D approved; code beyond the spec; merging
+  before review, green CI and handled CodeRabbit comments.
 - Changing files outside your lane. An implementer reading or changing the acceptance tests, or
   a test writer reading the implementation, before the step is merged.
 - Skipping, deleting or weakening a test to get green; `# noqa`, `type: ignore` or
@@ -124,14 +125,12 @@ configs, `.gitleaksignore`, the tests of lane check, gitleaks config, repo hygie
 - Every schema change is a model change plus an Alembic migration; read the generated file
   (autogenerate misses renames and server-default changes). `tests/test_migrations.py` fails
   if models and migrations differ.
-- Constraint names come from the naming convention in `db/models.py`. Statuses are strings
-  with CHECK constraints whose values come from the `StrEnum`s of `domain.py`, never
-  PostgreSQL enum types.
+- Constraint names follow the naming convention of `db/models.py`; statuses are strings with
+  CHECK constraints from the `StrEnum`s of `domain.py`, never PostgreSQL enum types.
 - `events.type` has a CHECK from `EventType`; every payload is built by its model in
   `EVENT_PAYLOADS`, so a new event type or field starts in `domain.py`. A CHECK keeps `outbox`
   rows from being `approved` or `sent` without `approved_at`.
-- `db`-marked tests run on `TEST_DATABASE_URL` (a `_test` database wiped each run), each in a
-  rolled-back transaction.
+- `db` tests run on `TEST_DATABASE_URL` (a `_test` database wiped each run), each rolled back.
 
 ## Python conventions
 
@@ -170,6 +169,7 @@ Every PR runs these checks and a CodeRabbit review; any failed check blocks the 
 |---|---|
 | Branch & PR title | a branch other than `feature/[name]` or `fix/[name]`; a title that is not Conventional Commits |
 | Lane ownership | a changed file outside the PR's `lane:[name]` labels, or no lane label |
+| Spec | the PR body has no `Closes #N`; the issue is missing or closed; no `yes`/`да` comment by the owner after the issue's last edit |
 | Secrets | gitleaks finds a key, token, private key or database URL with a password in the history or the working tree (`.gitleaks.toml`; the tree scan skips git-ignored tool caches, `.gitleaks-dir.toml`); inline `gitleaks:allow` does not count, a false positive is fixed in `.gitleaks.toml` |
 | Lint & type check | ruff (with the size limits) or mypy |
 | Architecture rules | `make rules`: a forbidden import, duplicated code, a semgrep rule |

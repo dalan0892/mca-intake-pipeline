@@ -384,7 +384,7 @@ migrations/       Alembic env and versions/
 tests/            pytest, one file per module; acceptance/ (acceptance tests per step),
                   properties/ (property tests), factories.py (shared test data),
                   fixtures/ (exam emails per case), exam/ (exam format)
-scripts/          check_lane.py (CI lane ownership check)
+scripts/          check_lane.py (CI lane ownership check), check_spec.py (CI approved spec check)
 semgrep-rules/    project semgrep rules, each with a test file of the same name
 .claude/          settings.json (hooks, denied files), skills/ (project skills)
 .github/          workflows (ci.yml; nightly mutation.yml, properties-nightly.yml), lanes.toml,
