@@ -1,5 +1,7 @@
 """Implementer's unit tests of `raw_sha256` on `POST /inbound` and `GET /inbound/{id}`."""
 
+import hashlib
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -11,7 +13,8 @@ from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
-SHA = "ab" * 32
+RAW = b"From: a@x\r\nSubject: raw\r\n\r\nbody\r\n"
+SHA = hashlib.sha256(RAW).hexdigest()
 
 
 def email(**extra: object) -> dict[str, object]:
@@ -26,6 +29,9 @@ def email(**extra: object) -> dict[str, object]:
 
 
 def test_raw_sha256_is_stored_and_read_back(client: TestClient) -> None:
+    # The API stores a raw_sha256 only when its file is in the store.
+    uploaded = client.put(f"/blobs/{SHA}", content=RAW, headers=bearer(Role.FILTER))
+    assert uploaded.status_code == 201
     stored = client.post("/inbound", json=email(raw_sha256=SHA), headers=bearer(Role.FILTER))
 
     answer = client.get(f"/inbound/{stored.json()['id']}")

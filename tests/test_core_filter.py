@@ -583,6 +583,9 @@ class TestRunFilter:
         self, api: IntakeApiClient, client: TestClient, requests: list[httpx.Request]
     ) -> None:
         item = case_8()
+        # As the filter does, the raw email's file is uploaded before the email is stored.
+        assert item.raw_sha256 is not None
+        api.put_blob(item.raw_sha256, item.raw)
         interrupted = api.store(item)
         assert interrupted.duplicate is False
         requests.clear()
