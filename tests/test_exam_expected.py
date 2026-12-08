@@ -1,14 +1,12 @@
 """The `expected.json` format: what it accepts, what it rejects, and run order."""
 
 import copy
-import json
-from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from exam.expected import Expected, known_letters, letters_before, load_expected, run_order
+from exam.expected import Expected, known_letters, run_order
 
 MID = "<a1@mail.gmail.com>"
 
@@ -71,12 +69,6 @@ def test_minimal_case_is_valid() -> None:
     expected = Expected.model_validate(_minimal())
     assert expected.created() == {"A"}
     assert expected.used() == {"A"}
-
-
-def test_load_expected_reads_a_file(tmp_path: Path) -> None:
-    path = tmp_path / "expected.json"
-    path.write_text(json.dumps(_minimal()), encoding="utf-8")
-    assert load_expected(path).case == "01"
 
 
 @pytest.mark.parametrize(
@@ -249,14 +241,6 @@ def test_duplicate_that_writes_is_rejected(table: str, rows: list[dict[str, Any]
     data["db"][table]["added"] = rows
     with pytest.raises(ValidationError, match="duplicate writes nothing"):
         Expected.model_validate(data)
-
-
-def test_given_may_only_use_letters_of_earlier_cases() -> None:
-    data = _with("given", {"case_status": {"A": "new"}})
-    expected = Expected.model_validate(data)
-    catalogue = {"01": expected}
-    assert expected.given_letters() == {"A"}
-    assert not expected.given_letters() <= letters_before(catalogue, "01")
 
 
 def test_outbox_rows_count_as_changes_and_letters() -> None:

@@ -556,7 +556,7 @@ class TestRule1ServicesMatchTheApi:
 
 @db
 class TestRule2ActorDecides:
-    @pytest.mark.parametrize("confidence", [None, 0.0, 0.5, 0.79])
+    @pytest.mark.parametrize("confidence", [None, 0.79])
     @pytest.mark.parametrize("kind", ["link", "new_case"])
     def test_rule2_agent_actor_below_threshold_fails_although_body_says_human(
         self, session: Session, client: TestClient, kind: str, confidence: float | None

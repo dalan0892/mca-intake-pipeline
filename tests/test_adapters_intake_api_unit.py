@@ -7,7 +7,14 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
-from mca_intake.adapters import Attachment, InboundItem, IntakeApiClient, IntakeApiError
+from mca_intake.adapters import (
+    ApiRejected,
+    ApiUnavailable,
+    Attachment,
+    InboundItem,
+    IntakeApiClient,
+    IntakeApiError,
+)
 from mca_intake.adapters.intake_api import inbound_payload
 
 ITEM = InboundItem(
@@ -99,9 +106,11 @@ def test_classification_without_the_field_is_an_error(response: httpx.Response) 
         api.classification(uuid.uuid4())
 
 
-def test_unreachable_api_raises_intake_api_error() -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
+def test_another_client_error_is_a_fault() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.TooManyRedirects("loop", request=request)
 
-    with pytest.raises(IntakeApiError, match=r"POST /inbound: ConnectError"):
-        client(httpx.MockTransport(refuse)).store(ITEM)
+    with pytest.raises(IntakeApiError) as raised:
+        client(httpx.MockTransport(handler)).store(ITEM)
+
+    assert not isinstance(raised.value, ApiRejected | ApiUnavailable)

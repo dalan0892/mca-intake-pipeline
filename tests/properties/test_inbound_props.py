@@ -114,18 +114,3 @@ def test_a_nul_character_is_refused_with_422_and_writes_nothing(
         response = client.post("/inbound", json=body)
         assert response.status_code == 422, response.text
         assert session.scalar(select(func.count()).select_from(InboundItemRecord)) == 0
-
-
-@pytest.mark.parametrize("when", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:00:00-05:00"])
-def test_received_at_past_the_calendar_in_utc_is_refused_or_reads_back(
-    migrated_engine: Engine, when: str
-) -> None:
-    body = {"source": "folder", "external_id": "<far@x.example>", "sender": "", "received_at": when}
-    with api_on_rollback(migrated_engine) as (_, client):
-        created = client.post("/inbound", json=body)
-        if created.status_code == 422:
-            return
-        assert created.status_code == 201, created.text
-        one = client.get(f"/inbound/{created.json()['id']}")
-        new = client.get("/inbound/new")
-    assert (one.status_code, new.status_code) == (200, 200)

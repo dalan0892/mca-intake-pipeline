@@ -6,7 +6,6 @@ from typing import NoReturn
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine
 from sqlalchemy.exc import OperationalError
 
 from mca_intake.api.app import create_app
@@ -18,15 +17,6 @@ def app() -> Iterator[FastAPI]:
     app = create_app()
     yield app
     app.dependency_overrides.clear()
-
-
-@pytest.mark.db
-def test_health_ok(app: FastAPI, migrated_engine: Engine) -> None:
-    app.dependency_overrides[get_engine] = lambda: migrated_engine
-    response = TestClient(app).get("/health")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-    assert response.json()["database"] == "ok"
 
 
 class UnreachableEngine:

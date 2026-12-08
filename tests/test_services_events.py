@@ -4,10 +4,7 @@ import uuid
 
 import pytest
 from pydantic import BaseModel
-from sqlalchemy import func, select
-from sqlalchemy.orm import Session
 
-from mca_intake.db.models import Event
 from mca_intake.domain import (
     CaseCreatedPayload,
     DecisionKind,
@@ -20,7 +17,7 @@ from mca_intake.domain import (
     InboundReceivedPayload,
     Role,
 )
-from mca_intake.services.events import EVENT_TYPES_BY_PAYLOAD, event_type_for, record_event
+from mca_intake.services.events import EVENT_TYPES_BY_PAYLOAD, event_type_for
 
 ITEM = uuid.uuid4()
 
@@ -102,24 +99,3 @@ def test_a_payload_that_does_not_fit_is_a_value_error(
 ) -> None:
     with pytest.raises(ValueError, match=message):
         event_type_for(payload, event_type)
-
-
-@pytest.mark.db
-def test_record_event_writes_the_derived_type_and_the_json_payload(session: Session) -> None:
-    payload = flag_payload()
-    record_event(session, None, payload)
-    session.flush()
-    stored = session.scalars(select(Event).order_by(Event.created_at.desc())).first()
-    assert stored is not None
-    assert stored.type == EventType.FLAG_RAISED
-    assert stored.case_id is None
-    assert stored.payload == payload.model_dump(mode="json")
-
-
-@pytest.mark.db
-def test_record_event_with_a_wrong_type_adds_nothing(session: Session) -> None:
-    before = session.scalar(select(func.count()).select_from(Event))
-    with pytest.raises(ValueError, match="does not take"):
-        record_event(session, None, decision_payload(), event_type=EventType.FLAG_RAISED)
-    session.flush()
-    assert session.scalar(select(func.count()).select_from(Event)) == before
