@@ -43,13 +43,20 @@ API_KEYS: dict[Role, str] = {
 """The key of each role in the test settings: known, distinct and at least 32 characters."""
 
 
-def api_settings() -> Settings:
-    """Settings with the three known role keys and nothing read from `.env`."""
+def api_settings(blob_dir: Path | None = None, **fields: Any) -> Settings:
+    """Settings with the three known role keys and nothing read from `.env`.
+
+    Files go to `blob_dir` when it is given; `fields` set other settings (`blob_max_bytes`,
+    say).
+    """
+    if blob_dir is not None:
+        fields["blob_dir"] = blob_dir
     return Settings(
         _env_file=None,
         api_key_filter=SecretStr(API_KEYS[Role.FILTER]),
         api_key_agent=SecretStr(API_KEYS[Role.AGENT]),
         api_key_human=SecretStr(API_KEYS[Role.HUMAN]),
+        **fields,
     )
 
 

@@ -5,6 +5,7 @@ its settings through `Depends(get_settings)`; the tests override it with known k
 (`factories.API_KEYS`) or with settings built here. Rule 12 is the rest of the suite.
 """
 
+import hashlib
 import hmac
 import importlib
 import logging
@@ -867,15 +868,19 @@ def test_rule10_filter_runs_end_to_end_with_the_filter_key(
 def test_rule10_filter_without_its_key_stops_at_the_first_call(
     api_app: FastAPI, session: Session, role: Role | None
 ) -> None:
-    """Without a key the API answers 401, with the agent's key 403 on `POST /inbound`."""
+    """Without a key the API answers 401, with the agent's key 403 on the first call.
+
+    The first call for an email with raw bytes is the upload of those bytes.
+    """
     client, sent = _filter_client(api_app, role)
     auto_reply = parse_eml(FIXTURES / "case_08" / "01_auto_reply.eml", source="folder")
+    raw_sha256 = hashlib.sha256((FIXTURES / "case_08" / "01_auto_reply.eml").read_bytes())
     before = counts(session)
 
     with pytest.raises(IntakeApiError) as raised:
         run_filter(ListSource(auto_reply), IntakeApiClient(client))
 
-    assert [(r.method, r.url.path) for r in sent] == [("POST", "/inbound")]
+    assert [(r.method, r.url.path) for r in sent] == [("PUT", f"/blobs/{raw_sha256.hexdigest()}")]
     assert counts(session) == before
     _assert_no_key_in(str(raised.value))
 
