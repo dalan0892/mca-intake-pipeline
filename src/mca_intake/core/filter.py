@@ -20,6 +20,7 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
+from email.message import Message
 from typing import Literal
 
 from mca_intake.adapters.base import InboundItem, Source, SourceReject
@@ -43,8 +44,8 @@ REASON_LIMIT = 2000
 _ELLIPSIS = "…"
 _DELIVERY_STATUS_PART = "message/delivery-status"
 _LINE_BREAKING = re.compile(r"[\\\x00-\x1f\x7f\x85\u2028\u2029]")
-_DELIVERY_STATUS = re.compile(r"""report-type\s*=\s*["']?delivery-status["']?(\s|;|$)""")
-_READ_RECEIPT = re.compile(r"""report-type\s*=\s*["']?disposition-notification["']?(\s|;|$)""")
+_DELIVERY_STATUS = "delivery-status"
+_READ_RECEIPT = "disposition-notification"
 _READ_RECEIPT_LABEL = "Content-Type: multipart/report; report-type=disposition-notification"
 _OUTLOOK_REPLY_SUBJECT = "automatic reply:"
 
@@ -84,13 +85,22 @@ def _signal(name: str, value: str) -> Signal | None:
     return None
 
 
-def _is_report_type(name: str, value: str, report_type: re.Pattern[str]) -> bool:
-    """Whether the header is a `multipart/report` Content-Type whose `report-type` matches."""
+def _is_report_type(name: str, value: str, report_type: str) -> bool:
+    """Whether the header is a `multipart/report` Content-Type with this `report-type`.
+
+    Only the `report-type` parameter itself counts (quoted or not, in any case), never the
+    same text inside another parameter.
+    """
     if name.strip().lower() != "content-type":
         return False
-    content_type = value.strip().lower()
-    media_type = content_type.split(";", 1)[0].strip()
-    return media_type == "multipart/report" and bool(report_type.search(content_type))
+    header = Message()
+    header["Content-Type"] = value
+    if header.get_content_type() != "multipart/report":
+        return False
+    param = header.get_param("report-type")
+    if not isinstance(param, str):
+        return False
+    return param.strip().strip("\"'").lower() == report_type
 
 
 def _is_delivery_report_type(name: str, value: str) -> bool:

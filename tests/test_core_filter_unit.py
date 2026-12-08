@@ -262,6 +262,34 @@ def test_other_report_type_is_not_a_read_receipt() -> None:
     assert noise_reason(item(headers=headers), has_candidate=False) is None
 
 
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        'multipart/report; x-report-type=disposition-notification; boundary="b"',
+        'multipart/report; boundary="x; report-type=disposition-notification"',
+    ],
+)
+def test_report_type_text_in_another_parameter_is_not_a_read_receipt(content_type: str) -> None:
+    email = item(headers=(("Content-Type", content_type),), part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=False) is None
+
+
+def test_read_receipt_report_type_may_be_single_quoted() -> None:
+    content_type = "multipart/report; REPORT-TYPE='disposition-notification'"
+    email = item(headers=(("Content-Type", content_type),), part_types=READ_RECEIPT_PARTS)
+    assert noise_reason(email, has_candidate=False) == READ_RECEIPT_REASON
+
+
+def test_delivery_status_text_in_another_parameter_is_not_a_bounce() -> None:
+    headers = (
+        ("Auto-Submitted", "auto-replied"),
+        ("Content-Type", "multipart/report; x-report-type=delivery-status"),
+    )
+    assert noise_reason(item(headers=headers), has_candidate=False) == (
+        "Auto-Submitted: auto-replied"
+    )
+
+
 # run_filter
 def test_new_email_without_signals_goes_to_agent_with_candidates() -> None:
     api = FakeApi(candidates={"<a@x>": [CASE, OTHER_CASE]})
