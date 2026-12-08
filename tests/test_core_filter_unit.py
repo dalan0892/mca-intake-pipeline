@@ -13,9 +13,21 @@ import httpx
 import pytest
 
 from factories import ListSource
-from mca_intake.adapters import Attachment, InboundItem, IntakeApiClient, IntakeApiError
+from mca_intake.adapters import (
+    Attachment,
+    InboundItem,
+    IntakeApiClient,
+    IntakeApiError,
+    StoredEmail,
+)
 from mca_intake.adapters.folder import parse_eml
-from mca_intake.core.filter import REASON_LIMIT, FilterResult, noise_reason, run_filter
+from mca_intake.core.filter import (
+    REASON_LIMIT,
+    FilterResult,
+    noise_reason,
+    run_filter,
+    same_email,
+)
 
 CASE = uuid.UUID("11111111-1111-1111-1111-111111111111")
 OTHER_CASE = uuid.UUID("22222222-2222-2222-2222-222222222222")
@@ -27,6 +39,7 @@ AUTO_REPLY = (
     ("X-Autoreply", "yes"),
 )
 PDF = Attachment("Nov.pdf", "application/pdf", b"%PDF-1.7")
+CSV = Attachment("Nov.csv", "text/csv", b"date,amount")
 
 
 def item(
@@ -55,6 +68,7 @@ class FakeApi:
     classification: dict[uuid.UUID, str] = field(default_factory=dict)
     ids: dict[str, uuid.UUID] = field(default_factory=dict)
     external: dict[uuid.UUID, str] = field(default_factory=dict)
+    kept: dict[uuid.UUID, dict[str, object]] = field(default_factory=dict)
     requests: list[tuple[str, str, object]] = field(default_factory=list)
     fail_on: str | None = None
 
@@ -75,13 +89,16 @@ class FakeApi:
         if path.endswith("/decision"):
             self.classification[item_id] = body["kind"]
             return httpx.Response(201, json={})
-        return httpx.Response(200, json={"classification": self.classification.get(item_id)})
+        answer = {"classification": self.classification.get(item_id), **self.kept[item_id]}
+        return httpx.Response(200, json=answer)
 
     def _store(self, body: dict[str, object]) -> httpx.Response:
         external_id = str(body["external_id"])
         duplicate = external_id in self.ids
         item_id = self.ids.setdefault(external_id, uuid.uuid4())
         self.external[item_id] = external_id
+        if not duplicate:
+            self.kept[item_id] = {"headers": body["headers"], "attachments": body["attachments"]}
         return httpx.Response(
             200 if duplicate else 201, json={"id": str(item_id), "duplicate": duplicate}
         )
@@ -289,6 +306,77 @@ def test_undecided_duplicate_is_filtered_again() -> None:
 
     assert again.outcome == "agent"
     assert again.candidate_case_ids == (CASE,)
+
+
+def test_rerun_of_a_stored_auto_reply_without_a_decision_records_noise() -> None:
+    api = FakeApi(candidates={"<a@x>": [CASE, OTHER_CASE]})
+    api.client().store(item(headers=AUTO_REPLY))
+
+    (again,) = run(api, item(headers=AUTO_REPLY))
+
+    assert (again.outcome, again.candidate_case_ids) == ("noise", (CASE, OTHER_CASE))
+    decisions = [body for _, path, body in api.requests if path.endswith("/decision")]
+    assert decisions == [
+        {"kind": "noise", "confidence": None, "case_id": str(CASE), "reason": again.reason}
+    ]
+
+
+@pytest.mark.parametrize(
+    "copy_headers",
+    [AUTO_REPLY[:-1], AUTO_REPLY[::-1], (*AUTO_REPLY[:-1], ("X-Autoreply", "no"))],
+)
+def test_undecided_copy_with_other_headers_goes_to_the_agent(
+    copy_headers: tuple[tuple[str, str], ...],
+) -> None:
+    api = FakeApi()
+    api.client().store(item(headers=AUTO_REPLY))
+
+    (again,) = run(api, item(headers=copy_headers))
+
+    assert (again.outcome, again.reason) == ("agent", "")
+    assert not [path for _, path, _ in api.requests if path.endswith("/decision")]
+
+
+def test_undecided_copy_with_added_auto_reply_signs_goes_to_the_agent() -> None:
+    api = FakeApi()
+    api.client().store(item(headers=AUTO_REPLY[:2]))
+
+    (again,) = run(api, item(headers=AUTO_REPLY))
+
+    assert again.outcome == "agent"
+    assert not [path for _, path, _ in api.requests if path.endswith("/decision")]
+
+
+# Same email
+STORED = StoredEmail(None, AUTO_REPLY, (PDF.sha256, CSV.sha256))
+
+
+def test_same_headers_and_attachments_in_order_are_the_same_email() -> None:
+    assert same_email(item(headers=AUTO_REPLY, attachments=(PDF, CSV)), STORED)
+
+
+def test_without_headers_or_attachments_both_sides_are_the_same_email() -> None:
+    assert same_email(item(), StoredEmail("noise", (), ()))
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        AUTO_REPLY[:-1],
+        (*AUTO_REPLY, ("X-Extra", "1")),
+        AUTO_REPLY[::-1],
+        (*AUTO_REPLY[:-1], ("X-Autoreply", "Yes")),
+        (*AUTO_REPLY[:-1], ("x-autoreply", "yes")),
+        (),
+    ],
+)
+def test_other_headers_are_another_email(headers: tuple[tuple[str, str], ...]) -> None:
+    assert not same_email(item(headers=headers, attachments=(PDF, CSV)), STORED)
+
+
+@pytest.mark.parametrize("attachments", [(CSV, PDF), (PDF,), (PDF, CSV, PDF), ()])
+def test_other_attachments_are_another_email(attachments: tuple[Attachment, ...]) -> None:
+    assert not same_email(item(headers=AUTO_REPLY, attachments=attachments), STORED)
 
 
 def test_results_follow_source_order() -> None:
