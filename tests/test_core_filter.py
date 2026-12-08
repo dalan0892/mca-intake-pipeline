@@ -331,7 +331,10 @@ def test_n4_report_that_is_not_a_delivery_status_stays_noise() -> None:
         ("Content-Type", 'multipart/report; report-type=disposition-notification; boundary="b"'),
     )
 
-    assert noise_reason(read_receipt, has_candidate=False) == "Auto-Submitted: auto-replied"
+    assert noise_reason(read_receipt, has_candidate=False) == (
+        "Auto-Submitted: auto-replied; "
+        "Content-Type: multipart/report; report-type=disposition-notification"
+    )
 
 
 # --- N5: how the signs combine ----------------------------------------------------------
