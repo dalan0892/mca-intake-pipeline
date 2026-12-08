@@ -1,7 +1,7 @@
 # Architecture
 
-How Funding Intake Copilot is built. Parts marked *not built* are the target design: build
-them only through approved steps (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+How Funding Intake Copilot is built. Parts marked *not built* are the target design. The
+rules for working on it are in [AGENTS.md](../AGENTS.md).
 
 ## Flow of one email
 
@@ -266,7 +266,7 @@ rejected email, the reason code; never headers, subject, body or sender.
 - With a candidate case the agent confirms the company is the same. If not, or below ~0.8
   confidence, it raises a flag and the email stays out of the case.
 - Shadow mode: the agent records decisions and `events` only, until the owner switches it on
-  for real.
+  for real. Every decision of the filter and the agent goes to `events`.
 
 ## Flags and review
 
@@ -325,21 +325,93 @@ PostgreSQL 16, SQLAlchemy 2, psycopg 3, Alembic.
 Statuses are strings with CHECK constraints whose values come from the `StrEnum`s of
 `src/mca_intake/domain.py`. `events.type` is one of `inbound_received`, `case_created`,
 `case_linked`, `noise_received` and `flag_raised` (`EventType`), and each type's payload is
-the model `EVENT_PAYLOADS` names for it. Every schema change is a model change plus an
-Alembic migration; a test fails if the two differ.
+the model `EVENT_PAYLOADS` names for it. `outbox.message_id_header` finds a case by
+`References`.
+
+## MCP (not built)
+
+A separate thin wrapper over the same API for other clients. The intake agent does not use it.
 
 ## Exam
 
 Each intake case is a folder in `tests/fixtures/` with its `.eml` files and an
 `expected.json`: the decisions of the filter and the agent and the expected database rows.
 Cases are described by letters (A, B), row counts are compared exactly, fields as a subset.
-The filter exam cases in `tests/fixtures/filter/` (`01`, `02`, ..., each with a `README.md`)
-examine the code filter alone: their `expected.json` lists the filter's outcome,
-reason and candidates for each file in each run (`filter`, `runs`), the emails stored before
-the run (`given.stored`) and the attachment rows (`db.inbound_attachments`).
-Today CI checks that every `expected.json` is valid and agrees with its emails
+The filter exam cases in `tests/fixtures/filter/` examine the code filter alone. The format,
+the cases and how the emails are generated: [tests/fixtures/README.md](../tests/fixtures/README.md).
+
+CI checks that every `expected.json` is valid and agrees with its emails
 (`tests/test_exam_fixtures.py`), and runs the emails of cases 1, 2 and 8 through `FolderSource`,
 the code filter and the API on PostgreSQL (`tests/test_filter_cases.py`). The exam script that
 runs every case through the whole pipeline and compares the database with `expected.json`, and
-the evals in CI, are not built yet; until then a green CI says nothing about the agent's
-decisions.
+the evals in CI, are not built; a green CI says nothing about the agent's decisions.
+
+## Layout
+
+```
+AGENTS.md, CLAUDE.md   the rules for agents and people; Claude Code specifics
+src/mca_intake/
+  config.py       Settings (pydantic-settings) from env and .env, the API keys of the roles;
+                  get_settings()
+  errors.py       project exceptions: IntakeError and its subclasses (TransientError,
+                  PermanentError, ...)
+  domain.py       types dictionary: StrEnums of statuses, decisions, roles, flag severities,
+                  classifications and event types; the event payload schema (EVENT_PAYLOADS)
+  core/           intake logic: filter.py (code filter); agent tools
+  adapters/       base.py: Source protocol, InboundItem, SourceReject, Attachment; folder.py:
+                  FolderSource; intake_api.py: IntakeApiClient, intake_api_client() (HTTP
+                  client of the intake API, with the caller's key), ApiRejected, ApiUnavailable
+  db/             models.py (all tables), session.py (get_engine, get_sessionmaker)
+  services/       the intake rules, no HTTP: inbound.py (store, list new, read one email),
+                  blobs.py (BlobStore: files on disk by sha256 under BLOB_DIR),
+                  cases.py (candidates, search by company, case detail), decisions.py
+                  (decisions and flags), events.py (record_event); request and answer models
+  api/            app.py (create_app(), the service-error handler), auth.py (API keys:
+                  current_role, require_role), deps.py (get_session, SessionDep,
+                  BlobStoreDep), blobs.py (PUT /blobs/{sha256}, GET /blobs/{sha256}),
+                  inbound.py (POST /inbound, GET /inbound/new, GET /inbound/{id}),
+                  cases.py (GET /inbound/{id}/candidates, GET /cases?company=, GET /cases/{id}),
+                  decisions.py (POST /inbound/{id}/decision, POST /flags)
+packs/mca/, packs/construction/   domain packs (configuration, not core code)
+migrations/       Alembic env and versions/
+tests/            pytest, one file per module; acceptance/ (acceptance tests per step),
+                  properties/ (property tests), factories.py (shared test data),
+                  fixtures/ (exam emails per case), exam/ (exam format)
+scripts/          check_lane.py (CI lane ownership check)
+semgrep-rules/    project semgrep rules, each with a test file of the same name
+.claude/          settings.json (hooks, denied files), skills/ (project skills)
+.github/          workflows (ci.yml; nightly mutation.yml, properties-nightly.yml), lanes.toml,
+                  PR template
+docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api (with the blobs volume)
+```
+
+Import boundaries (import-linter, `[tool.importlinter]` in `pyproject.toml`): the core does not
+import `api`, `db` or `services`; adapters do not import `api`, `db`, `core` or `services`;
+`api` and `db` do not import `core` or `adapters`; `db` does not import `api` or `services`;
+`services` does not import `api`, `core`, `adapters` or `fastapi`; the routers
+(`api/inbound.py`, `api/cases.py`, `api/decisions.py`, `api/blobs.py`) do not import `db` or
+`sqlalchemy`; `domain` imports none of `api`, `db`, `core`, `adapters` and `services`.
+
+## Checks
+
+The semgrep rules in `semgrep-rules/` forbid: email or document content and secrets in log
+lines (positional, keyword and `extra=` arguments), exception messages and API error details;
+`except Exception` whose last statement is not a re-raise; the core or the API importing a
+domain pack; a `Decimal` made from a float. Three rules guard code that does not exist yet and
+apply once it does: a `Recipient` built anywhere but the export module
+(`src/mca_intake/export/recipients.py`), a recipient address taken from model output, and
+`float` in money code (`packs/mca/`, `money*.py`). Each rule has a test file next to it
+(`# ruleid:` and `# ok:` lines) that `make rules` runs.
+
+Two nightly workflows, also started by hand, are reports, not PR checks:
+
+- `mutation.yml` runs mutmut on the core, the adapters and the service rules (`services/` but
+  `inbound.py`) against the tests that need no database and publishes the surviving mutants.
+- `properties-nightly.yml` runs the property tests in `tests/properties/` on PostgreSQL with
+  the hypothesis profile `nightly` (many more random examples than the derandomized `ci`
+  profile of PR checks). A failing example is printed with its reproduction blob and kept in
+  the hypothesis example database between runs. Locally, with `make db`:
+  `REQUIRE_DB=1 HYPOTHESIS_PROFILE=nightly pytest tests/properties`.
+
+The pre-commit hooks run ruff and gitleaks on every commit; `make secrets` and CI ignore inline
+`gitleaks:allow` comments.
