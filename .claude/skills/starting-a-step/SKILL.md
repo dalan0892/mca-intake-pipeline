@@ -1,6 +1,6 @@
 ---
 name: starting-a-step
-description: Takes one step of the plan from an approved spec to an open pull request into main - checks the spec and the branch name, creates the feature or fix branch, builds, checks and opens the PR with the template filled in. Use when D has approved a step's spec and the work on it starts; called by hand as /starting-a-step [name] [what to build].
+description: Takes one step of the plan from an approved spec to a branch ready for the coordinator's pull request - checks the spec and the branch name, creates the feature or fix branch, builds, checks and commits, and lists what the PR description needs. Use when D has approved a step's spec and the work on it starts; called by hand as /starting-a-step [name] [what to build].
 disable-model-invocation: true
 argument-hint: "[name] [what to build]"
 ---
@@ -26,11 +26,11 @@ names, each in a line:
 
 1. The name must match `^[a-z0-9._-]+$`; CI refuses anything else. If not, propose a fixed
    name and stop.
-2. Make sure the working tree is clean, then:
-   `git fetch origin main && git switch -c feature/[name] origin/main`
-   (`fix/[name]` for a bug fix).
-3. If the branch exists already, run `gh pr list --head feature/[name] --state open`. A PR
-   listed: stop and ask whether to pick a new name or continue on that PR. None: switch to it.
+2. Make sure the working tree is clean and fetch: `git fetch origin main`.
+3. Check whether the branch exists: `git branch -a --list '*feature/[name]'`. If it does, run
+   `gh pr list --head feature/[name] --state open`. A PR listed: stop and ask whether to pick a
+   new name or continue on that PR. None: `git switch feature/[name]` and go on.
+4. Otherwise create it: `git switch -c feature/[name] origin/main` (`fix/[name]` for a bug fix).
 
 ## 3. Build
 
@@ -44,22 +44,24 @@ make db
 make check
 ```
 
-Once the coordinator has merged `tests/[name]` into the branch, run only
-`make lint typecheck` and `pytest [your test files]`. Fix every failure and run again.
+Once the coordinator has merged `tests/[name]` into the branch, follow "How a step is done"
+(check) in `AGENTS.md`. Fix every failure and run again.
 
-## 5. Commit, push, open the PR
+## 5. Commit and hand over
 
-1. Small commits with Conventional Commits messages; no AI attribution lines.
-2. `git push -u origin feature/[name]`
-3. Write the body from [the PR template](../../../.github/pull_request_template.md): every
-   section filled, the spec linked, only the checklist items that are true ticked.
-4. `gh pr create --base main --head feature/[name] --title "feat: [summary]" --body-file [file]`
-   with a title under 72 characters (`feat(scope): ...` and `fix: ...` work too).
-5. Reply with the PR link and a two-line summary. Do not merge: the coordinator does.
+1. Small commits with Conventional Commits messages (`feat: ...`, `feat(scope): ...`,
+   `fix: ...`).
+2. Report to the coordinator: the branch, the commit sha, each rule of the spec and where it is
+   built, the check results. Do not push or open the PR yourself.
+3. The coordinator pushes and opens the PR into `main` with a title under 72 characters and a
+   body from [the PR template](../../../.github/pull_request_template.md): every section
+   filled, the spec linked, the test writer's "what is tested" report and the break table (see
+   the `breaking-the-code` skill), only the checklist items that are true ticked.
+4. Nobody but the coordinator merges.
 
 ## Done when
 
 - [ ] the branch is `feature/[name]` or `fix/[name]` off `origin/main`;
 - [ ] `make check` was green before the acceptance tests arrived;
-- [ ] the PR is open with every template section filled and the spec linked;
-- [ ] only files of your lane are in the diff (`git diff --stat origin/main`).
+- [ ] only files of your lane are in the diff (`git diff --stat origin/main`);
+- [ ] the coordinator has the report it needs to open the PR.

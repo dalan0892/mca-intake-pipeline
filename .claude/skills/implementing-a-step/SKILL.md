@@ -34,13 +34,11 @@ conventions". The design is in [docs/architecture.md](../../../docs/architecture
    ```
 
    In a worktree, run pytest with `PYTHONPATH=$PWD/src` so it uses the worktree's code.
-8. **After the coordinator merges the acceptance tests** into the branch, run only
-   `make lint typecheck` and `pytest [your test files]`, never the whole suite. Failures come
-   from the coordinator as "test N (rule N) fails: expected X, got Y": fix the code to match
+8. **After the coordinator merges the acceptance tests** into the branch, check as "How a step
+   is done" (check) in `AGENTS.md` says. Failures come from the coordinator as "test N (rule N) fails: expected X, got Y": fix the code to match
    the spec. If you think the test reads the spec wrongly, say so to the coordinator with the
    rule's text; do not ask to see the test.
-9. **Commit** with a Conventional Commits message, without AI attribution lines. Push and open
-   the PR only when the coordinator asks.
+9. **Commit** with a Conventional Commits message. The coordinator pushes and opens the PR.
 
 ## Hand-off
 
@@ -53,5 +51,5 @@ the spec with where it is built, the check results, and what you could not do.
 - [ ] `make check` is green (or, after the merge, `make lint typecheck` and your tests);
 - [ ] coverage of the changed lines is at least 90% (`make test && make diff-cover`);
 - [ ] `git diff --stat origin/main` shows only files of your lane;
-- [ ] no `# noqa`, `type: ignore` or `# nosemgrep` without a comment why;
+- [ ] nothing in the diff breaks a rule of "Forbidden" in `AGENTS.md`;
 - [ ] docs touched by the change still describe only the current state.

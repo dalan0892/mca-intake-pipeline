@@ -385,6 +385,10 @@ semgrep-rules/    project semgrep rules, each with a test file of the same name
 docker-compose.yml  db (Postgres 16), migrate (alembic upgrade head), api (with the blobs volume)
 ```
 
+ruff excludes `.claude/skills/` (`extend-exclude`): its scripts are third-party code, not part of
+the package. `packs/mca/SKILL.md` is a domain-pack skill for working with cases through the MCP
+server, not a project skill.
+
 Import boundaries (import-linter, `[tool.importlinter]` in `pyproject.toml`): the core does not
 import `api`, `db` or `services`; adapters do not import `api`, `db`, `core` or `services`;
 `api` and `db` do not import `core` or `adapters`; `db` does not import `api` or `services`;

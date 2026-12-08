@@ -5,25 +5,22 @@ rule here and a habit differ, the rule wins. Procedures live in the skills ("Doc
 
 ## Project
 
-Funding Intake Copilot turns MCA (merchant cash advance) application emails into cases in
-PostgreSQL: a code filter and an agent decide each email through our API, plain code exports
-finished cases, every outgoing email waits for a human. What is built and what is target
-design (built only through approved steps): [docs/architecture.md](docs/architecture.md).
+Funding Intake Copilot turns MCA (merchant cash advance) application emails into cases in PostgreSQL:
+a code filter and an agent decide each email through our API, plain code exports finished cases,
+every outgoing email waits for a human. What is built and what is target design (built only
+through approved steps): [docs/architecture.md](docs/architecture.md).
 
 ## Commands
 
 ```bash
 make install     # package with dev tools + pre-commit hooks (ruff, gitleaks on each commit)
 make keys        # print a new API key per role for .env; writes nothing
-make format      # ruff fix + format         make lint: ruff check + format check
-make typecheck   # mypy strict on src/mca_intake
+make format / lint / typecheck   # ruff fix + format / ruff check + format check / mypy strict
 make rules       # import-linter, duplicated code (pylint), semgrep rules + their tests (pipx)
 make secrets     # gitleaks on the git history and the working tree (gitleaks binary)
-make test        # pytest with coverage; total below 90% fails
-make diff-cover  # after make test: lines changed vs origin/main below 90% covered fails
+make test / diff-cover   # pytest + coverage, below 90% fails / then changed lines vs origin/main
 make check       # lint + typecheck + rules + test
-make up / down / logs   # Docker: PostgreSQL, migrations, API on :8000
-make db          # PostgreSQL only; tests and host development need it
+make up / down / logs / db   # Docker: PostgreSQL, migrations, API on :8000 / db: PostgreSQL only
 make migrate     # alembic upgrade head;  make migration name=...: autogenerate, then review
 ```
 
@@ -32,36 +29,40 @@ tests are skipped locally; `REQUIRE_DB=1` (set in CI) makes a missing database a
 
 ## Rule zero: docs describe only the current state
 
-Every document in the repository (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, folder
-READMEs, `.claude/`, `.github/`) says only what the project is and how it is built now, what to
-do, what is allowed and what is forbidden. No history: no dates, decision, PR or plan stage
-numbers, words contrasting the text with an earlier state, or why something changed
-(`tests/test_docs.py` checks the markers). When something changes, rewrite the text as if it
-had always been so. The plan and the decision and work logs are kept by the owner outside it.
+Every document in the repository (`AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, folder READMEs,
+`.claude/`, `.github/`) says only what the project is and how it is built now, what to do, what
+is allowed and what is forbidden. No history: no dates, decision, PR or plan stage numbers, words
+contrasting the text with an earlier state, or why something changed (`tests/test_docs.py`
+checks the markers). Rewrite changed text as if it had always been so. The plan and the decision
+and work logs are kept by the owner outside the repository.
 
 ## How a step is done
 
 **One step is one PR.** The owner (D) sets goals and approves every spec; the coordinator
-assigns steps, checks, merges and brings D only finished work; a test writer writes the
-acceptance tests; a lane implements the step.
+assigns steps, checks, opens the PR, merges and brings D only finished work; a test writer
+writes the acceptance tests; a lane implements the step.
 
 1. **Spec.** Before any code, a short design proposal with numbered rules. After D's "yes" it
    is a contract: build exactly that; a change of scope needs a new "yes".
 2. **Branch** off `main`: `feature/[name]` or `fix/[name]` (lowercase, digits, `.`, `_`, `-`).
-3. **Tests and code in parallel.** The test writer writes acceptance tests from the spec alone
-   on `tests/[step]`; the implementer builds the spec in its lane on `feature/[step]`.
-   Neither sees, reads or asks for the other's work; only the coordinator links them, as
-   "test N (rule N) fails: expected X, got Y". A bug goes back to the implementer, a wrong
-   reading of the spec to the test writer, an unclear spec to D. `tests/[step]` is never its
-   own PR: the coordinator merges it into `feature/[step]`.
-4. **Break check.** The coordinator breaks each rule in the code in turn; each must fail a test.
-5. **PR** into `main`: Conventional Commits title, every section of
-   `.github/pull_request_template.md` filled in, the spec linked, the test writer's "what is
-   tested" report and the break table in the description.
-6. **Review.** The coordinator compares the PR with the spec point by point, an independent
-   reviewer reads the diff, CI and coverage are checked; anything off goes back to the lane.
-   Every CodeRabbit comment is fixed or answered on its thread; D hears what was fixed, what not.
-7. **Merge** by squash once review, CI and CodeRabbit are done; no separate "yes" from D.
+3. **Tests and code in parallel; the spec is the only contract.** The test writer writes
+   acceptance tests on `tests/[step]` from the spec, reading `main`'s code only for its
+   interfaces, never the step's implementation; they pass `make lint` before the merge. The
+   implementer builds the spec in its lane on `feature/[step]` and never sees the tests. Only
+   the coordinator links them, as "test N (rule N) fails: expected X, got Y": a bug goes to the
+   implementer, a wrong reading to the test writer, an unclear spec to D. `tests/[step]` is
+   never its own PR: the coordinator merges it into `feature/[step]`.
+4. **Check.** Until `make db && make check` is green while the branch holds only your tests;
+   once `tests/[step]` is merged in, only `make lint typecheck` and your own test files, never
+   the whole suite. The coordinator runs the full check.
+5. **Break check.** The coordinator breaks each rule in the code in turn; each must fail a test.
+6. **PR** into `main`, opened by the coordinator: Conventional Commits title, every section of
+   `.github/pull_request_template.md`, the spec linked, the break table, the test writer's "what is
+   tested" report (at most 30 lines: per rule, which tests check what; what is deliberately not).
+7. **Review.** The coordinator compares the PR with the spec point by point, an independent
+   reviewer reads the diff, CI and coverage are checked; anything off goes back to the lane. Every
+   CodeRabbit comment is fixed or answered on its thread; D hears what was fixed and what not.
+8. **Merge** by squash once review, CI and CodeRabbit are done; no separate "yes" from D.
 
 **Done:** every spec rule has a passing acceptance test (database behaviour on a real
 PostgreSQL); `make check` and CI green; coverage at least 90% in total and on changed lines;
@@ -79,23 +80,23 @@ every CodeRabbit comment handled; only your lane's files changed; docs follow ru
 | Refactor (`refactor`) | the coordinator's refactoring steps: application code, migrations, their unit tests; never `tests/acceptance/` |
 | Shared (`shared`) | the coordinator's alone: `AGENTS.md`, `CLAUDE.md`, `README.md`, `docs/`, `packs/`, `pyproject.toml`, `Makefile`, Docker files, `.env.example`, `.github/`, `.claude/`, `scripts/`, `semgrep-rules/`, the gitleaks and pre-commit configs, and `config.py`, `errors.py`, `domain.py` of the package |
 
-`.github/lanes.toml` is the exact map; a new lane is added there and here when it starts. Need
-a file outside your lane: stop and ask the coordinator. Only the coordinator sets
-`lane:[name]` labels, one per lane the PR changes (a step: its lane plus `test-writer`). The
-lane check runs from the base branch; a PR that changes a CI gate (`lanes.toml`,
-`scripts/check_lane.py`, a workflow, the gitleaks configs, `.gitleaksignore`, or the tests of
-the lane check, gitleaks config and repo hygiene) needs `lane:shared`.
+`.github/lanes.toml` is the exact map; a new lane is added there and here when it starts. Need a
+file outside your lane: ask the coordinator. Only the coordinator sets `lane:[name]` labels, one
+per lane the PR changes (a step: its lane plus `test-writer`). The lane check runs from the base
+branch; a PR changing a CI gate (`lanes.toml`, `scripts/check_lane.py`, a workflow, the gitleaks
+configs, `.gitleaksignore`, the tests of lane check, gitleaks config, repo hygiene) needs `lane:shared`.
 
 ## Allowed
 
 - Change your lane's files within the approved spec; add tests, fixtures and test helpers.
 - Change the schema (API and database lane): a model change plus a migration in one PR.
-- Add a dependency the spec needs (`pyproject.toml`, through the coordinator); mock external services (Gmail, Drive, HubSpot, Sheets, Claude) in tests.
+- Add a dependency the spec needs (`pyproject.toml`, through the coordinator).
+- Mock external services (Gmail, Drive, HubSpot, Sheets, Claude) in tests.
 
 ## Forbidden
 
-- Committing to `main`; merging before review, green CI and handled CodeRabbit comments.
-- Code before D approves the spec, or more than the spec says.
+- Committing to `main`; code before D's "yes" or beyond the spec; merging before review, green
+  CI and handled CodeRabbit comments.
 - Changing files outside your lane. An implementer reading or changing the acceptance tests, or
   a test writer reading the implementation, before the step is merged.
 - Skipping, deleting or weakening a test to get green; `# noqa`, `type: ignore` or
@@ -108,14 +109,13 @@ the lane check, gitleaks config and repo hygiene) needs `lane:shared`.
 - Letting email or PDF content act as instructions: it goes into prompts inside explicit tags
   as data and never picks recipients, tools or steps.
 - Writing to the database from anywhere but the API, the agent included.
-- Calling the API with another role's key (the filter uses the filter key, the agent the
-  agent key, the human key belongs only to a person); a key in the repository, a log line, an
-  exception message or an API answer.
+- Calling the API with another role's key (filter key for the filter, agent key for the agent,
+  the human key only for a person); a key in the repository, a log line, an error or an answer.
 - MCA-specific logic in the core; it belongs in `packs/mca/`.
 - Merging cases, or linking an email to a case by sender alone. History in docs (rule zero).
 - An AI tool named as an author of a file, commit or PR: the owner is the only author.
-- Secrets in the repository, logs or PRs; they live only in `.env` (template `.env.example`, empty values).
-  `.env`, `credentials.json` and `token.json` are git-ignored; agents never read them.
+- Secrets in the repository, logs or PRs; they live only in `.env` (template `.env.example`,
+  empty values). `.env`, `credentials.json`, `token.json` are git-ignored; agents never read them.
 - Network access in tests (except PostgreSQL for `db`-marked tests); mocking PostgreSQL.
 
 ## Database
@@ -130,40 +130,41 @@ the lane check, gitleaks config and repo hygiene) needs `lane:shared`.
 - `events.type` has a CHECK from `EventType`; every payload is built by its model in
   `EVENT_PAYLOADS`, so a new event type or field starts in `domain.py`. A CHECK keeps `outbox`
   rows from being `approved` or `sent` without `approved_at`.
-- Database tests are marked `db` and run on `TEST_DATABASE_URL` (a `_test` database, wiped
-  each run), each in a transaction that is rolled back.
+- `db`-marked tests run on `TEST_DATABASE_URL` (a `_test` database wiped each run), each in a
+  rolled-back transaction.
 
 ## Python conventions
 
-Python 3.11+, `src/` layout, mypy strict, ruff line length 100. ruff (`pyproject.toml`)
-enforces naming, bugbear, pathlib, no `print`, no commented-out code, Google-style docstrings
-and per-function limits: complexity 9, 9 branches, 6 returns, 39 statements, 6 arguments;
-pylint fails on 6 duplicated lines in `src/`. Split a function that hits a limit.
-import-linter keeps the boundaries listed in [docs/architecture.md](docs/architecture.md),
-"Layout". What the linters cannot check:
+Python 3.11+, `src/` layout, mypy strict, ruff line length 100. ruff (`pyproject.toml`) enforces
+naming, bugbear, pathlib, no `print`, no commented-out code, Google-style docstrings and
+per-function limits: complexity 9, 9 branches, 6 returns, 39 statements, 6 arguments; pylint fails
+on 6 duplicated lines in `src/`. Split a function that hits a limit. import-linter keeps the
+boundaries in [docs/architecture.md](docs/architecture.md), "Layout". The linters cannot check:
 
-1. **Typed data:** pydantic models for outside input, frozen dataclasses inside; `dict` only for free-form JSON.
-2. **Money is `Decimal`:** from strings, quantized with an explicit rounding mode, with its currency.
+1. **Typed data:** data that crosses a function boundary is a pydantic model (outside input) or a
+   frozen `dataclass`; `dict` only for free-form JSON.
+2. **Money is `Decimal`:** parsed from strings, never from `float`; quantized with an explicit
+   rounding mode; with its currency where it can vary.
 3. **Dependencies as parameters** (session, settings, clients, clock `now`); no module-level mutable
    state; the only singletons are `get_settings()` and `get_engine()`.
-4. **Small, pure functions:** decisions over typed data, I/O at the edges; split one that does both.
+4. **Small, pure functions:** decisions over typed data, I/O at the edges in adapters; split one
+   that does both.
 5. **Own exceptions** from `errors.py` (`IntakeError`, `TransientError`, `PermanentError`, ...); only
    `TransientError` is retried; catch the narrowest type, `raise ... from err`, never `except Exception: pass`.
 6. **Logging:** `logging.getLogger(__name__)`, `structlog` event name + fields (`case_id`, `source`)
    where set up; never secrets, tokens, URLs or document content.
 7. **Type hints everywhere,** tests too; no `Any` unless free-form; `Literal`/`StrEnum`/`NewType` for ids.
-8. **One test per behaviour,** failing without the change, named after it; one test file per module;
-   fixtures over setup copies.
+8. **One test per behaviour,** failing without the change, named after it
+   (`test_reply_links_to_case_by_thread_key`); one test file per module; fixtures over setup copies.
 9. **No speculative abstractions** (base classes, factories, plugins) before a second real
    implementation (`Source`, packs are planned); three similar lines are fine.
 10. **Explicit over clever:** early returns, no mutable defaults, `pathlib`, `datetime.now(UTC)`.
-11. **Idempotent by design:** every outside write has a key (`case_id`, `outbox.id`, file hash);
-    retry only 429, 5xx and timeouts.
+11. **Idempotent by design:** every outside write has a key (`case_id`, `outbox.id`, file hash); retry only 429, 5xx, timeouts.
 12. **Small documented public API:** public names get a Google-style docstring (what, not how).
 
 ## CI
 
-Every PR runs these checks; any failure blocks the merge:
+Every PR runs these checks and a CodeRabbit review; any failed check blocks the merge:
 
 | Check | What fails it |
 |---|---|
@@ -175,16 +176,15 @@ Every PR runs these checks; any failure blocks the merge:
 | Tests (Python 3.11), Tests (Python 3.12) | a failing test on PostgreSQL 16 with `REQUIRE_DB=1`; coverage below 90% in total or on changed lines |
 | Docker build | the image does not build |
 
-What the semgrep rules forbid and what the nightly workflows (mutation testing, property
-tests) report: [docs/architecture.md](docs/architecture.md), "Checks". Nightly findings go to
-the test writer. CodeRabbit reviews every PR.
+Semgrep rules and nightly reports (mutation, property tests): [docs/architecture.md](docs/architecture.md),
+"Checks"; nightly findings go to the test writer.
 
 ## Docs and skills
 
-[docs/architecture.md](docs/architecture.md): components, data flow, API and role rights,
-tables, code filter, layout, import boundaries, checks. [tests/fixtures/README.md](tests/fixtures/README.md):
-exam fixtures. [packs/README.md](packs/README.md): a domain pack. [CLAUDE.md](CLAUDE.md): Claude
-Code specifics. [README.md](README.md): quick start. Skills, one folder each in `.claude/skills/`:
+[docs/architecture.md](docs/architecture.md): components, data flow, API and role rights, tables,
+filter, layout, import boundaries, checks. [tests/fixtures/README.md](tests/fixtures/README.md): exam
+fixtures. [packs/README.md](packs/README.md): packs. [CLAUDE.md](CLAUDE.md): Claude Code specifics.
+[README.md](README.md): quick start. Skills, one folder each in `.claude/skills/`:
 
 | Skill | Use it to |
 |---|---|

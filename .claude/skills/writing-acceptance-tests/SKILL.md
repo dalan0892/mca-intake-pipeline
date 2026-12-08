@@ -10,9 +10,10 @@ The test writer checks the spec, not the code. The rules are in
 
 ## Steps
 
-1. **Read the spec** and number its rules. The spec and the code on `main` are the only
-   inputs. Never open `feature/[step]`, another worktree or the implementer's diff; never ask
-   the implementer anything. An unclear rule goes to the coordinator.
+1. **Read the spec** and number its rules. The spec is the only contract; read `main`'s existing
+   code only for its interfaces, never the step's implementation: never open `feature/[step]`,
+   another worktree or the implementer's diff, never ask the implementer anything. An unclear
+   rule goes to the coordinator.
 2. **Branch** off `main`: `git fetch origin main && git switch -c tests/[step] origin/main`.
 3. **Plan** one or more tests per rule before writing: the input, the call, the expected
    answer and database rows. Cover the edges the spec names (limits, roles, repeats, errors).
@@ -32,8 +33,8 @@ The test writer checks the spec, not the code. The rules are in
    ```
 
    The tests may fail against `main`: the code does not exist yet.
-7. **Commit** on `tests/[step]` without AI attribution lines. Do not open a PR: the
-   coordinator merges the branch into `feature/[step]`.
+7. **Commit** on `tests/[step]`. Do not open a PR: the coordinator merges the branch into
+   `feature/[step]`.
 
 ## The "what is tested" report
 

@@ -47,7 +47,7 @@ the `expected.json` format is the docstring of `tests/exam/expected.py`.
 
    ```bash
    make db
-   REQUIRE_DB=1 pytest tests/test_exam_fixtures.py tests/test_exam_expected.py -q
+   REQUIRE_DB=1 pytest tests/test_exam_fixtures.py tests/test_exam_expected.py tests/test_filter_cases.py -q
    ```
 
    A filter case that disagrees with the filter is a finding for the coordinator, not a

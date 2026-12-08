@@ -5,17 +5,8 @@ Emails and other sources become cases in PostgreSQL; a code filter and an agent 
 each email is, through the rules of our API; plain code exports finished cases to Drive,
 HubSpot and Sheets, and every outgoing email waits for a human's approval.
 
-## How an email flows
-
-```
-Source (folder of .eml, Gmail) -> code filter -> duplicate / noise: recorded, no LLM
-                                     |
-                                     +-> the rest (+ candidate case) -> agent -> tools -> FastAPI -> Postgres
-confidence < 0.8 or a flag -> a human                      export code (outbox) <-+
-                                     Drive, HubSpot, Sheets, summary, approved emails
-```
-
-What is built and what is target design: [docs/architecture.md](docs/architecture.md).
+How an email flows through the pipeline, what is built and what is target design:
+[docs/architecture.md](docs/architecture.md).
 
 ## Requirements
 
@@ -31,7 +22,8 @@ python -m venv .venv
 source .venv/bin/activate
 make install          # the package with dev tools and the pre-commit hooks
 cp .env.example .env  # .env is git-ignored
-make keys             # prints API_KEY_FILTER, API_KEY_AGENT, API_KEY_HUMAN for .env
+make keys             # prints API_KEY_FILTER, API_KEY_AGENT, API_KEY_HUMAN
+                      # put the three lines into .env before the next step
 make up               # PostgreSQL, migrations, then the API on :8000, in Docker
 curl localhost:8000/health
 make down             # stop; the database volume is kept

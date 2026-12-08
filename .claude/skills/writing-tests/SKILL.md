@@ -12,7 +12,8 @@ The rules on tests are in [AGENTS.md](../../../AGENTS.md), "Python conventions" 
 
 - **One behaviour per test.** The name says the behaviour:
   `test_reply_links_to_case_by_thread_key`, not `test_inbound_3`.
-- **Body of 5 to 15 lines:** arrange with factories, one action, then the asserts.
+- **Aim for a body of 5 to 15 lines:** arrange with factories, one action, then the asserts.
+  A longer body is a sign to move setup into a factory or split the test.
 - **No logic in asserts:** no loops, `if` or computed expectations; write the expected value
   out. `assert response.json() == {"id": item_id, "duplicate": True}`.
 - **Assert the whole outcome** the behaviour promises: status, body, and the database rows
@@ -38,12 +39,10 @@ The rules on tests are in [AGENTS.md](../../../AGENTS.md), "Python conventions" 
 
 ## Database and the API
 
-- Database behaviour runs on PostgreSQL: mark the test (`@pytest.mark.db` or
-  `pytestmark = pytest.mark.db`) and use the `session` or `api_app` fixtures of
-  `tests/conftest.py`; each test runs in a transaction that is rolled back.
+- Database behaviour runs on PostgreSQL ("Database" in `AGENTS.md`): mark the test
+  (`@pytest.mark.db` or `pytestmark = pytest.mark.db`) and use the `session` or `api_app`
+  fixtures of `tests/conftest.py`.
 - Call the API through `TestClient(api_app)` with `bearer(role)` headers.
-- External services (Gmail, Drive, HubSpot, Sheets, Claude) are mocked; nothing goes to the
-  network.
 
 ## Running
 
@@ -57,6 +56,6 @@ pytest tests/test_x.py --cov=mca_intake --cov-report=term-missing
 ## Done when
 
 - [ ] every test fails without the behaviour it names (break the code once to see it);
-- [ ] no test body is longer than 15 lines, and no assert computes its expectation;
+- [ ] test bodies are short (aim for 5 to 15 lines), and no assert computes its expectation;
 - [ ] shared inputs come from `tests/factories.py`;
 - [ ] `make lint` and mypy pass on the test files.
