@@ -2,7 +2,9 @@
 
 An email is a duplicate when its Message-ID is already stored (one email can reach two
 mailboxes) or, without a Message-ID, when `(source, external_id)` is. A duplicate writes
-nothing. Email content is untrusted data and is stored as it came.
+nothing. An email that names its raw email by `raw_sha256` is stored only when that file is in
+the file storage, so no row points to a missing file. Email content is untrusted data and is
+stored as it came.
 """
 
 import uuid
@@ -17,7 +19,8 @@ from sqlalchemy.orm import Session, load_only
 
 from mca_intake.db.models import HEADER_LENGTH, InboundAttachment, InboundItemRecord
 from mca_intake.domain import InboundReceivedPayload
-from mca_intake.errors import ExternalIdConflictError, NotFoundError
+from mca_intake.errors import ExternalIdConflictError, NotFoundError, ValidationFailed
+from mca_intake.services.blobs import BlobStore
 from mca_intake.services.events import record_event
 
 MESSAGE_ID_PATTERN = r"^<[^<>\s]+>$"
@@ -151,12 +154,22 @@ class StoreResult:
     duplicate: bool
 
 
-def store_inbound(session: Session, email: InboundIn) -> StoreResult:
+def store_inbound(
+    session: Session, email: InboundIn, blobs: BlobStore | None = None
+) -> StoreResult:
     """Store an email unless it is a duplicate; the caller commits.
 
     A new email gets its attachments and one `inbound_received` event. Two concurrent calls
     with the same email store it once: the second waits for the first and sees a duplicate.
+    An email with `raw_sha256` is checked first, before the duplicate lookup: its file must be
+    in `blobs` (without `blobs` it cannot be found). Attachment files are not checked.
+
+    Raises:
+        ValidationFailed: the file of `raw_sha256` is not stored; nothing is written.
+        StorageUnavailable: the file storage could not be read.
+        ExternalIdConflictError: the source key belongs to an email with another Message-ID.
     """
+    _require_raw_file(email.raw_sha256, blobs)
     item_id = uuid.uuid4()
     inserted = session.execute(
         insert(InboundItemRecord)
@@ -189,6 +202,19 @@ def store_inbound(session: Session, email: InboundIn) -> StoreResult:
     )
     session.flush()
     return StoreResult(id=item_id, duplicate=False)
+
+
+def _require_raw_file(raw_sha256: str | None, blobs: BlobStore | None) -> None:
+    """Refuse a `raw_sha256` whose file is not in `blobs`; the error names the hash only.
+
+    Raises:
+        ValidationFailed: the file is not stored, or there is no file storage to look in.
+        StorageUnavailable: the file storage could not be read.
+    """
+    if raw_sha256 is None:
+        return
+    if blobs is None or not blobs.exists(raw_sha256):
+        raise ValidationFailed(f"raw email file {raw_sha256} is not stored")
 
 
 def _existing_id(session: Session, email: InboundIn) -> uuid.UUID:

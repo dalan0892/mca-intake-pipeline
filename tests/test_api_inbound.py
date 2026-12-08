@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from mca_intake.api.inbound import InboundIn, StoreResult, store_inbound
 from mca_intake.db.models import Event, InboundAttachment, InboundItemRecord
+from mca_intake.services.blobs import BlobStore
 
 pytestmark = pytest.mark.db
 
@@ -205,7 +206,9 @@ def test_database_error_text_stays_out_of_response_and_logs(
 ) -> None:
     secret = "account 4111-1111 from the email body"
 
-    def failing_store(session: Session, email: InboundIn) -> StoreResult:
+    def failing_store(
+        session: Session, email: InboundIn, blobs: BlobStore | None = None
+    ) -> StoreResult:
         raise DBAPIError(
             "INSERT INTO inbound_items ...",
             {"body": secret},
