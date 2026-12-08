@@ -1,0 +1,46 @@
+Delivered-To: submissions@harborlinecapital.example
+Return-Path: <>
+Received: from relay.lenderlist.example by mx; Mon, 07 Dec 2026 15:40:31 -0500
+Date: Mon, 07 Dec 2026 15:40:31 -0500
+From: Mail Delivery Subsystem <postmaster@relay.lenderlist.example>
+Subject: Returned mail: User unknown
+To: submissions@harborlinecapital.example
+Message-id: <20261207154031.0E17DACA5F@relay.lenderlist.example>
+MIME-version: 1.0
+Precedence: bulk
+List-Id: ISO partners <partners.lenderlist.example>
+Content-Type: multipart/report; boundary="Boundary_(ID_q7Hc2Lw9+Tz0RkPfXy4bNA)"
+
+This is a multi-part message in MIME format.
+
+--Boundary_(ID_q7Hc2Lw9+Tz0RkPfXy4bNA)
+Content-type: text/plain; charset=us-ascii
+
+Your message could not be delivered to one of its recipients:
+
+  ops@closedbroker.example (user unknown)
+
+--Boundary_(ID_q7Hc2Lw9+Tz0RkPfXy4bNA)
+Content-type: message/DELIVERY-STATUS
+
+Reporting-MTA: dns; relay.lenderlist.example
+
+Final-Recipient: rfc822; ops@closedbroker.example
+Action: failed
+Status: 5.1.1
+
+--Boundary_(ID_q7Hc2Lw9+Tz0RkPfXy4bNA)
+Content-type: MESSAGE/RFC822
+
+Return-Path: <submissions@harborlinecapital.example>
+From: Harborline Underwriting <submissions@harborlinecapital.example>
+To: ops@closedbroker.example
+Subject: Re: Marbleton Deli Corp - funding offer
+Date: Mon, 07 Dec 2026 15:40:20 -0500
+Message-ID: <HL.20261207.0211.4be81d@harborlinecapital.example>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="UTF-8"
+
+Hello, please see our updated rate sheet.
+
+--Boundary_(ID_q7Hc2Lw9+Tz0RkPfXy4bNA)--

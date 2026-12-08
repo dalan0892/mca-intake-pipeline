@@ -34,6 +34,7 @@
         }
       ]
     },
+    "inbound_attachments": {"added": []},
     "cases": {"added": [], "changed": [{"case": "A", "status": "in_progress"}]},
     "case_threads": {"added": []},
     "documents": {"added": []},

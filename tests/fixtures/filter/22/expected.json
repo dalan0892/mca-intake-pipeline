@@ -1,0 +1,99 @@
+{
+  "case": "filter/22",
+  "title": "Filter: a file without headers between two good emails is rejected and the run goes on",
+  "spec": "exam-filter spec, row 62",
+  "input": [
+    "01_submission.eml",
+    "02_no_headers.eml",
+    "03_vacation_reply.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_submission.eml",
+      "outcome": "agent",
+      "candidates": []
+    },
+    {
+      "run": 1,
+      "file": "02_no_headers.eml",
+      "outcome": "rejected",
+      "reason": "malformed_email",
+      "candidates": []
+    },
+    {
+      "run": 1,
+      "file": "03_vacation_reply.eml",
+      "outcome": "noise",
+      "reason": "Auto-Submitted: auto-replied",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAS2W99HgVJCBz6JQMd74csxCxnuJu59CU3Z5UEUxkAD5LZb@mail.gmail.com>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "mike@summitbridgefunding.example"
+        },
+        {
+          "message_id_header": "<20261208110241.6A69B0C442@mail.northlakecapital.example>",
+          "case": null,
+          "classification": "noise",
+          "references": 1,
+          "sender": "priya@northlakecapital.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": [
+        {
+          "message_id_header": "<CAS2W99HgVJCBz6JQMd74csxCxnuJu59CU3Z5UEUxkAD5LZb@mail.gmail.com>",
+          "position": 0,
+          "filename": "FordhamShoeRepair_App.pdf",
+          "content_type": "application/pdf",
+          "sha256": "793b6372a14ab62917d3296cdfe0be7cf645481effc50e42947634f42bc622b1"
+        }
+      ]
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "02_no_headers.eml is plain text without a single header: quarantined as malformed_email, nothing written for it.",
+    "The third file is still read and decided after the rejected one."
+  ]
+}

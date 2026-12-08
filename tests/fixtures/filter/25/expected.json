@@ -1,0 +1,58 @@
+{
+  "case": "filter/25",
+  "title": "Filter: an auto-reply stored before a crash gets exactly one noise decision",
+  "spec": "exam-filter spec, row 66",
+  "given": {
+    "stored": [
+      "01_vacation_reply.eml"
+    ]
+  },
+  "input": [
+    "01_vacation_reply.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_vacation_reply.eml",
+      "outcome": "noise",
+      "reason": "Auto-Submitted: auto-replied",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": []
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The email is already stored, without a decision, with the same headers: the rerun after a crash checks it for noise like a new one.",
+    "No second inbound row and no second inbound_received; exactly one noise_received."
+  ]
+}

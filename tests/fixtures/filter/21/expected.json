@@ -1,0 +1,59 @@
+{
+  "case": "filter/21",
+  "title": "Filter: a subject that says out of office is not noise",
+  "spec": "exam-filter spec, row 61",
+  "input": [
+    "01_out_of_office_subject.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_out_of_office_subject.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CA0Cn6OpXhdKGZNIVU165Qn2WchijbqAUtwrXBLxsjRzQKfo@mail.gmail.com>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "jenna@summitbridgefunding.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The subject `Out of office until Monday` is a person's words; no auto-reply header, so not noise."
+  ]
+}

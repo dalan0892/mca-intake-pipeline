@@ -33,7 +33,7 @@ What exists today: settings, the PostgreSQL schema with Alembic, the FastAPI app
 `/health`, API keys per role, the inbound email API, the file storage of raw emails and
 attachments (`/blobs`), the candidate-case lookup, decisions, flags and the case detail,
 the `Source` interface with a folder-of-`.eml` adapter, the HTTP client of the intake API, the code
-filter, the exam format and fixtures for intake cases 1, 2, 8, 10, 18 and 22, docker-compose and CI. Everything else in
+filter, the exam format and fixtures for intake cases 1, 2, 8, 10, 18 and 22 and the filter exam cases in `tests/fixtures/filter/`, docker-compose and CI. Everything else in
 `docs/architecture.md` is the target design; build it only through approved steps.
 
 ## How it is built

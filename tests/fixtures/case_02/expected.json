@@ -34,6 +34,11 @@
         }
       ]
     },
+    "inbound_attachments": {
+      "added": [
+        {"message_id_header": "<CAJ7kd9Wm4pT9xR1nQ6sL3vB8yH2cF5gK7uD0aE4zN9rM1jX6qS@mail.gmail.com>", "position": 0, "filename": "MarbletonDeli_Statements_Nov2026.pdf", "content_type": "application/pdf", "sha256": "280d5176bb45e39653af77d5c9ab49724cd4780061a915a41d6673342d43b96e"}
+      ]
+    },
     "cases": {"added": [], "changed": [{"case": "A", "status": "in_progress"}]},
     "case_threads": {"added": []},
     "documents": {

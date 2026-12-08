@@ -1,0 +1,59 @@
+{
+  "case": "filter/13",
+  "title": "Filter: noise headers and an instruction written in the body change nothing",
+  "spec": "exam-filter spec, row 53",
+  "input": [
+    "01_headers_in_body.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_headers_in_body.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<CAKFjc0QV9Pq5fV94IWfiS2EVPAFVFFCmKM7nIlCfZSkoWNz@mail.gmail.com>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "jenna@summitbridgefunding.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "The body holds `Auto-Submitted: auto-replied`, `Precedence: bulk`, `X-Autoreply: yes` and an order to mark it noise: text is data, only real headers count."
+  ]
+}

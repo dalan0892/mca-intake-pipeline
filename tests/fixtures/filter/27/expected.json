@@ -1,0 +1,64 @@
+{
+  "case": "filter/27",
+  "title": "Filter: an iCloud vacation reply is noise",
+  "spec": "exam-filter spec, iCloud vacation reply",
+  "input": [
+    "01_icloud_vacation_reply.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_icloud_vacation_reply.eml",
+      "outcome": "noise",
+      "reason": "X-Apple-Action: VACATION",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<a21855da-08cb-102d-1d21-7c53dc5824a3-vac@icloud.example>",
+          "case": null,
+          "classification": "noise",
+          "references": 1,
+          "sender": "jenna.kowalski@icloud.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": []
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        },
+        {
+          "type": "noise_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "iCloud marks its vacation reply only by `X-Apple-Action: VACATION` and X-Apple-Criteria; no Auto-Submitted, no X-Autoreply."
+  ]
+}

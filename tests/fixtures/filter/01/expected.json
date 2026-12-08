@@ -1,0 +1,75 @@
+{
+  "case": "filter/01",
+  "title": "Filter: a new submission with two PDFs goes to the agent",
+  "spec": "exam-filter spec, row 41",
+  "input": [
+    "01_new_submission.eml"
+  ],
+  "filter": [
+    {
+      "run": 1,
+      "file": "01_new_submission.eml",
+      "outcome": "agent",
+      "candidates": []
+    }
+  ],
+  "db": {
+    "inbound_items": {
+      "added": [
+        {
+          "message_id_header": "<SA1PR11MB67343D914F9348C9CC0FF8A7@SA1PR11MB6734.namprd11.prod.outlook.example>",
+          "case": null,
+          "classification": null,
+          "references": 0,
+          "sender": "priya@northlakecapital.example"
+        }
+      ]
+    },
+    "inbound_attachments": {
+      "added": [
+        {
+          "message_id_header": "<SA1PR11MB67343D914F9348C9CC0FF8A7@SA1PR11MB6734.namprd11.prod.outlook.example>",
+          "position": 0,
+          "filename": "PelhamBayBakery_App.pdf",
+          "content_type": "application/pdf",
+          "sha256": "d1938818ac230e7d869a0600bcf00e5c1e24556552db3f957f9d6ef076448acd"
+        },
+        {
+          "message_id_header": "<SA1PR11MB67343D914F9348C9CC0FF8A7@SA1PR11MB6734.namprd11.prod.outlook.example>",
+          "position": 1,
+          "filename": "PelhamBayBakery_Statements_Nov2026.pdf",
+          "content_type": "application/pdf",
+          "sha256": "c10b0e0eb11e286c3f3edcd1aaefaf5f44072a5056c735dacc80bfa8d0bed85c"
+        }
+      ]
+    },
+    "cases": {
+      "added": [],
+      "changed": []
+    },
+    "case_threads": {
+      "added": []
+    },
+    "documents": {
+      "added": []
+    },
+    "case_flags": {
+      "added": []
+    },
+    "events": {
+      "added": [
+        {
+          "type": "inbound_received",
+          "case": null
+        }
+      ]
+    },
+    "outbox": {
+      "added": []
+    }
+  },
+  "traps": [
+    "No In-Reply-To or References: no candidate case; the sender never makes one.",
+    "Both PDFs become inbound_attachments rows in their order; no documents, the agent does not run."
+  ]
+}
