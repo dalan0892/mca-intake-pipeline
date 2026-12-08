@@ -196,3 +196,119 @@ def test_rule4_main_fails_without_an_owner(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
     monkeypatch.setattr(check_spec, "read_issue", lambda number: _issue((_comment(),)))
     assert check_spec.main(["--pr", "47"]) == 1
+
+
+# Part of #N: one issue for several PRs (issue #52, rules 1 to 3)
+
+PART_OF_BODY = "Adds the lane-map entry.\n\nPart of #46\n"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param("Part of #46", 46, id="plain"),
+        pytest.param("Summary\n\npart of #7\n", 7, id="lower-case"),
+        pytest.param("PART OF #12", 12, id="upper-case"),
+        pytest.param("Part Of #8", 8, id="mixed-case"),
+    ],
+)
+def test_rule1_linked_issue_reads_part_of_line(body: str, expected: int) -> None:
+    assert check_spec.linked_issue(body) == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        pytest.param("Part of #3\nCloses #9", 3, id="part-of-first"),
+        pytest.param("Closes #9\nPart of #3", 9, id="closes-first"),
+        pytest.param("part of #4\nPART OF #5", 4, id="two-part-of"),
+        pytest.param("Intro\n\nCLOSES #6\n\npart of #2\n", 6, id="text-around"),
+    ],
+)
+def test_rule1_first_closes_or_part_of_line_wins(body: str, expected: int) -> None:
+    assert check_spec.linked_issue(body) == expected
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("Part of the plan", id="part-of-without-number"),
+        pytest.param("Part #5", id="part-without-of"),
+    ],
+)
+def test_rule1_linked_issue_is_none_without_number_after_part_of(body: str) -> None:
+    assert check_spec.linked_issue(body) is None
+
+
+@pytest.mark.parametrize(
+    ("body", "state"),
+    [
+        pytest.param(PART_OF_BODY, "OPEN", id="upper-state"),
+        pytest.param("part of #46", "open", id="lower-state"),
+    ],
+)
+def test_rule2_part_of_approved_open_issue_has_no_problems(body: str, state: str) -> None:
+    issue = _issue(comments=(_comment(),), state=state)
+    assert check_spec.spec_problems(body, issue, OWNER) == []
+
+
+def test_rule2_part_of_missing_issue_gives_same_problem_as_closes() -> None:
+    assert check_spec.spec_problems(PART_OF_BODY, None, OWNER) == check_spec.spec_problems(
+        BODY, None, OWNER
+    )
+
+
+@pytest.mark.parametrize(
+    "issue",
+    [
+        pytest.param(_issue(comments=(_comment(),), state="CLOSED"), id="closed"),
+        pytest.param(_issue(), id="no-approval"),
+        pytest.param(_issue(comments=(_comment(author="someone-else"),)), id="not-owner"),
+        pytest.param(
+            _issue(comments=(_comment(created_at=BEFORE_EDIT),), edited_at=EDITED),
+            id="approval-before-edit",
+        ),
+        pytest.param(_issue(state="closed"), id="closed-and-no-approval"),
+    ],
+)
+def test_rule2_part_of_gives_same_problems_as_closes(issue: Any) -> None:
+    problems = check_spec.spec_problems(PART_OF_BODY, issue, OWNER)
+    assert problems == check_spec.spec_problems(BODY, issue, OWNER)
+    assert problems != []
+
+
+@pytest.mark.parametrize(
+    ("issue", "prs", "expected"),
+    [
+        pytest.param(
+            5,
+            [(10, "Closes #5"), (11, "Closes #50"), (12, "Part of #5"), (13, "Closes #15")],
+            [10, 12],
+            id="exact-number-only",
+        ),
+        pytest.param(
+            50,
+            [(21, "Part of #50"), (20, "Closes #5"), (19, "closes #50")],
+            [21, 19],
+            id="input-order",
+        ),
+        pytest.param(
+            7,
+            [(30, "No issue here."), (31, ""), (32, "part of #7")],
+            [32],
+            id="skips-prs-naming-no-issue",
+        ),
+        pytest.param(
+            7,
+            [(40, "Closes #8\nPart of #7"), (41, "Part of #7\nCloses #8")],
+            [41],
+            id="first-line-decides",
+        ),
+        pytest.param(9, [(50, "Closes #1"), (51, "See #9")], [], id="none-match"),
+        pytest.param(9, [], [], id="no-prs"),
+    ],
+)
+def test_rule3_prs_naming_picks_prs_linked_to_the_issue(
+    issue: int, prs: list[tuple[int, str]], expected: list[int]
+) -> None:
+    assert check_spec.prs_naming(issue, prs) == expected
