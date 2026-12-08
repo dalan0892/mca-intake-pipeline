@@ -1,0 +1,23 @@
+# CodeRabbit: every PR is reviewed against the spec issue it closes (`Closes #N`).
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+reviews:
+  assess_linked_issues: true
+  pre_merge_checks:
+    issue_assessment:
+      mode: error
+    custom_checks:
+      - name: Spec rules
+        mode: error
+        uses_linked_issues: true
+        instructions: |
+          The issue this PR closes (`Closes #N`) is its approved spec, with numbered rules.
+          List every numbered rule of that issue. For each, say whether the diff implements it
+          and name the test that checks it.
+          Fail when a rule is not implemented, when a rule has no test, or when the diff changes
+          behaviour that no rule asks for. Fixes made for review comments within the spec's rules
+          do not fail this check. Docs, configuration and test-only changes that a rule names
+          count as implemented by the files the rule names.
+knowledge_base:
+  code_guidelines:
+    filePatterns:
+      - ".claude/skills/**/SKILL.md"
