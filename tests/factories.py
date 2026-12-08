@@ -51,20 +51,22 @@ def api_settings() -> Settings:
     return blob_settings(None)
 
 
-def blob_settings(blob_dir: Path | None, **fields: Any) -> Settings:
-    """`api_settings()` with files in `blob_dir` (when given) and other settings from `fields`.
+def blob_settings(blob_dir: Path | None, *, blob_max_bytes: int | None = None) -> Settings:
+    """`api_settings()` with files in `blob_dir` and a size limit of `blob_max_bytes` (when given).
 
     To override `get_settings` with it, wrap it: `lambda: settings`.
     """
-    if blob_dir is not None:
-        fields["blob_dir"] = blob_dir
-    return Settings(
+    settings = Settings(
         _env_file=None,
         api_key_filter=SecretStr(API_KEYS[Role.FILTER]),
         api_key_agent=SecretStr(API_KEYS[Role.AGENT]),
         api_key_human=SecretStr(API_KEYS[Role.HUMAN]),
-        **fields,
     )
+    if blob_dir is not None:
+        settings = settings.model_copy(update={"blob_dir": blob_dir})
+    if blob_max_bytes is not None:
+        settings = settings.model_copy(update={"blob_max_bytes": blob_max_bytes})
+    return settings
 
 
 def bearer(role: Role | str) -> dict[str, str]:
