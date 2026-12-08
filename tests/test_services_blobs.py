@@ -143,6 +143,48 @@ def test_a_disk_error_on_read_is_transient(tmp_path: Path) -> None:
         store.read(SHA)
 
 
+def test_exists_is_true_only_for_a_stored_file(tmp_path: Path) -> None:
+    store = BlobStore(tmp_path)
+    assert store.exists(SHA) is False
+
+    store.put(SHA, DATA)
+
+    assert store.exists(SHA) is True
+
+
+def test_exists_is_false_for_a_folder_in_place_of_the_file(tmp_path: Path) -> None:
+    store = BlobStore(tmp_path)
+    store.path(SHA).mkdir(parents=True)
+
+    assert store.exists(SHA) is False
+
+
+def test_exists_is_false_when_a_file_blocks_the_folder_path(tmp_path: Path) -> None:
+    root = tmp_path / "file"
+    root.write_bytes(b"not a folder")
+
+    assert BlobStore(root).exists(SHA) is False
+
+
+def test_exists_refuses_a_hash_that_is_not_hex(tmp_path: Path) -> None:
+    with pytest.raises(ValidationFailed):
+        BlobStore(tmp_path).exists("AB" * 32)
+
+
+def test_a_disk_error_on_exists_is_transient_and_names_the_hash_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(self: Path, **_: object) -> None:
+        raise PermissionError(13, "denied", str(self))
+
+    monkeypatch.setattr(Path, "stat", fail)
+
+    with pytest.raises(StorageUnavailable) as raised:
+        BlobStore(tmp_path).exists(SHA)
+
+    assert str(raised.value) == f"cannot check blob {SHA}: PermissionError"
+
+
 def test_concurrent_puts_of_the_same_file_both_succeed_with_one_file(tmp_path: Path) -> None:
     store = BlobStore(tmp_path)
     barrier = threading.Barrier(8)

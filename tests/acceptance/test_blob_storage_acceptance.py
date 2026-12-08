@@ -1075,6 +1075,8 @@ def test_rule9_item_without_raw_is_stored_with_a_null_raw_sha256(
 def test_rule9_post_inbound_stores_raw_sha256_and_get_returns_it(
     filter_client: TestClient, client: TestClient, session: Session
 ) -> None:
+    # The API stores a raw_sha256 only when its file is in the store.
+    assert filter_client.put(f"/blobs/{sha256(FILE)}", content=FILE).status_code == 201
     created = filter_client.post("/inbound", json=inbound_body(raw_sha256=sha256(FILE)))
     assert created.status_code == 201, created.text
 

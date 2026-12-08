@@ -11,6 +11,7 @@ stored hash survives a crash. Errors name the hash only, never the content or th
 import hashlib
 import os
 import re
+import stat
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,6 +61,22 @@ class BlobStore:
         except OSError as err:
             raise StorageUnavailable(f"cannot write blob {sha256}: {type(err).__name__}") from err
         return written
+
+    def exists(self, sha256: str) -> bool:
+        """Whether a file with this hash is stored.
+
+        Raises:
+            ValidationFailed: `sha256` is not 64 lowercase hex digits.
+            StorageUnavailable: the disk could not be read.
+        """
+        target = self.path(sha256)
+        try:
+            mode = target.stat().st_mode
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError as err:
+            raise StorageUnavailable(f"cannot check blob {sha256}: {type(err).__name__}") from err
+        return stat.S_ISREG(mode)
 
     def read(self, sha256: str) -> bytes:
         """The bytes stored under `sha256`.

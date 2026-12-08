@@ -10,7 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Query, Response, status
 
 from mca_intake.api.auth import current_role, require_role
-from mca_intake.api.deps import SessionDep
+from mca_intake.api.deps import BlobStoreDep, SessionDep
 from mca_intake.domain import Role
 from mca_intake.services.inbound import (
     AttachmentIn,
@@ -45,12 +45,15 @@ router = APIRouter(prefix="/inbound", tags=["inbound"], dependencies=[Depends(cu
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(require_role(Role.FILTER, Role.HUMAN, action="store emails"))],
 )
-def post_inbound(email: InboundIn, response: Response, session: SessionDep) -> InboundStored:
+def post_inbound(
+    email: InboundIn, response: Response, session: SessionDep, blobs: BlobStoreDep
+) -> InboundStored:
     """Store an email: 201 when new, 200 with `duplicate: true` when already stored.
 
-    409 when its source key is taken by an email with another Message-ID.
+    409 when its source key is taken by an email with another Message-ID; 422 when its
+    `raw_sha256` names a file that is not stored; 503 when the file storage cannot be read.
     """
-    result = store_inbound(session, email)
+    result = store_inbound(session, email, blobs)
     session.commit()
     if result.duplicate:
         response.status_code = status.HTTP_200_OK

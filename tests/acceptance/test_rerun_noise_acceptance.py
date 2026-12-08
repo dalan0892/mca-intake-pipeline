@@ -502,7 +502,12 @@ def record(session: Session, item_id: uuid.UUID | None) -> InboundItemRecord:
 
 
 def crash_after_store(api: IntakeApiClient, item: InboundItem) -> uuid.UUID:
-    """The filter stored `item` and stopped before it recorded anything for it."""
+    """The filter stored `item` and stopped before it recorded anything for it.
+
+    As the filter does, the raw email's file is uploaded before the email is stored.
+    """
+    if item.raw_sha256 is not None:
+        api.put_blob(item.raw_sha256, item.raw)
     first = api.store(item)
     assert first.duplicate is False
     return first.id
