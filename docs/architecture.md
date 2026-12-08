@@ -158,6 +158,11 @@ belongs only to a person.
 - **Dedup of emails** by Message-ID across the whole database (one email can reach two
   mailboxes), otherwise by `(source, external_id)`. A duplicate writes nothing; the API
   answers `duplicate: true`.
+- **Raw email file check.** `POST /inbound` with a `raw_sha256` whose file is not in the file
+  storage gives 422 and writes nothing (no email, no event); the check comes before the
+  duplicate lookup, so a duplicate with a missing file is refused too. A disk error during the
+  check gives 503 (`StorageUnavailable`, transient). Without `raw_sha256` nothing is checked.
+  Attachment files are not checked.
 - **Candidate cases** for an email (`GET /inbound/{id}/candidates`), read-only: by the
   Message-ID of our own sent emails (`outbox.message_id_header`), by References to an email
   of a case, and by a thread of the same source. One row per case with its strongest link,
@@ -181,8 +186,10 @@ belongs only to a person.
     one file. An upload writes no event.
   - `GET /blobs/{sha256}`: the bytes as `application/octet-stream`; 404 when unknown.
   - `inbound_items.raw_sha256` names the raw email of a stored email (`null` for a source
-    without one). The filter uploads every file before `POST /inbound`, so the database never
-    names a file the storage does not have.
+    without one). `POST /inbound` checks, at the time of the request, that the raw email file
+    is in the storage, and stores the email only then (422 otherwise). The check does not
+    follow a file removed from the storage later. The filter uploads every file, attachments
+    included, before `POST /inbound`.
   - Error details, logs and exception messages name a file only by its sha256, never its
     content.
 - **Idempotency:** a repeated call never creates anything twice.

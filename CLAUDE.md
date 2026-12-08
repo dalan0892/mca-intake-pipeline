@@ -51,7 +51,8 @@ confidence < 0.8 or a flag -> a human                      export code (outbox) 
   valid item. Every `InboundItem` fits the contract of `POST /inbound`. Nothing outside
   `adapters/` depends on a specific source.
 - **The rules live in the services behind the API.** Dedup by Message-ID (else by
-  `source + external_id`), the References lookup, file dedup by `case_id + sha256`, the
+  `source + external_id`), the raw email file check (a `raw_sha256` whose file is not stored
+  gives 422, before the duplicate lookup), the References lookup, file dedup by `case_id + sha256`, the
   open-case check (a closed case gives 409). A repeated call never creates anything twice.
   `services/` holds them as functions over a session with the author of a decision or a flag
   as an explicit `actor`; they raise only project exceptions and never commit. The routers in
