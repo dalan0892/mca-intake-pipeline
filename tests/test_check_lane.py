@@ -183,3 +183,14 @@ def test_service_layer_belongs_to_the_api_and_refactor_lanes(
     path = "src/mca_intake/services/decisions.py"
     assert check_lane.lane_problems([path], lanes, [lane]) == []
     assert check_lane.lane_problems([path], lanes, ["core"]) != []
+
+
+def test_coderabbit_config_belongs_to_the_shared_lane_only(
+    lanes: dict[str, tuple[str, ...]],
+) -> None:
+    owners = [
+        name
+        for name, patterns in lanes.items()
+        if check_lane.is_owned(".coderabbit.yaml", patterns)
+    ]
+    assert owners == ["shared"]
