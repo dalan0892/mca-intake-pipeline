@@ -19,7 +19,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from factories import api_settings, bearer
+from factories import bearer, blob_settings
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
 from mca_intake.config import DEFAULT_DATABASE_URL, get_settings
@@ -134,7 +134,7 @@ def api_app(session: Session, blob_dir: Path) -> Iterator[FastAPI]:
     Its files go to the test's `blob_dir`.
     """
     app = create_app()
-    settings = api_settings(blob_dir)
+    settings = blob_settings(blob_dir)
     app.dependency_overrides[get_session] = lambda: session
     app.dependency_overrides[get_settings] = lambda: settings
     yield app

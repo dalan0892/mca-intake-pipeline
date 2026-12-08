@@ -34,7 +34,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from factories import API_KEYS, FIXTURES, ListSource, api_settings, bearer, seed_email
+from factories import API_KEYS, FIXTURES, ListSource, bearer, blob_settings, seed_email
 from factories import email as inbound_body
 from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.adapters.folder import FolderSource, parse_eml
@@ -88,7 +88,7 @@ def snapshot(root: Path) -> dict[Path, tuple[int, int, bytes]]:
 def blob_app(blob_dir: Path) -> Iterator[FastAPI]:
     """The app with the known role keys, storing files in the test's `blob_dir`."""
     app = create_app()
-    settings = api_settings(blob_dir)
+    settings = blob_settings(blob_dir)
     app.dependency_overrides[get_settings] = lambda: settings
     yield app
     app.dependency_overrides.clear()
@@ -227,7 +227,7 @@ def test_rule7_file_over_25_mib_is_413_and_writes_nothing(
 def test_rule7_file_over_the_configured_limit_is_413_and_one_at_the_limit_is_stored(
     blob_app: FastAPI, blob_dir: Path
 ) -> None:
-    use_settings(blob_app, api_settings(blob_dir, blob_max_bytes=16))
+    use_settings(blob_app, blob_settings(blob_dir, blob_max_bytes=16))
     at_limit, over = b"x" * 16, b"y" * 17
 
     assert put(blob_app, sha256(over), over).status_code == 413
@@ -239,7 +239,7 @@ def test_rule7_file_over_the_configured_limit_is_413_and_one_at_the_limit_is_sto
 def test_rule7_too_large_wins_over_a_wrong_hash_but_never_writes(
     blob_app: FastAPI, blob_dir: Path
 ) -> None:
-    use_settings(blob_app, api_settings(blob_dir, blob_max_bytes=16))
+    use_settings(blob_app, blob_settings(blob_dir, blob_max_bytes=16))
 
     response = put(blob_app, sha256(b"other"), b"z" * 64)
 
@@ -871,7 +871,7 @@ def broken_store(blob_app: FastAPI, tmp_path: Path) -> None:
     """Point the app at a blob directory that is a plain file, so every write fails."""
     not_a_dir = tmp_path / "not-a-directory"
     not_a_dir.write_bytes(b"")
-    use_settings(blob_app, api_settings(not_a_dir))
+    use_settings(blob_app, blob_settings(not_a_dir))
 
 
 def test_checklist_disk_write_error_is_5xx_without_content(
@@ -904,7 +904,7 @@ def test_rule12_refused_uploads_answer_without_content(
     blob_app: FastAPI, blob_dir: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     caplog.set_level(logging.DEBUG)
-    use_settings(blob_app, api_settings(blob_dir, blob_max_bytes=len(FILE)))
+    use_settings(blob_app, blob_settings(blob_dir, blob_max_bytes=len(FILE)))
     too_large = FILE + b"!"
 
     answers = [
@@ -1180,7 +1180,7 @@ def test_rule11_file_over_the_limit_quarantines_with_413_and_the_run_goes_on(
     tmp_path: Path,
 ) -> None:
     small = item(message_id="<small@blob.example>")
-    use_settings(api_app, api_settings(blob_dir, blob_max_bytes=4096))
+    use_settings(api_app, blob_settings(blob_dir, blob_max_bytes=4096))
     big = parse_eml(FIXTURES / "case_01/01_submission.eml", source="folder")
 
     results = run_filter(ListSource(big, small), IntakeApiClient(filter_client))
@@ -1219,7 +1219,7 @@ def test_checklist_disk_write_error_stops_the_filter_and_stores_no_email(
 ) -> None:
     not_a_dir = tmp_path / "not-a-directory"
     not_a_dir.write_bytes(b"")
-    use_settings(api_app, api_settings(not_a_dir))
+    use_settings(api_app, blob_settings(not_a_dir))
     parsed = parse_eml(write_eml(tmp_path, "m.eml", eml()), source="folder")
 
     with pytest.raises(ApiUnavailable):

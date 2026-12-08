@@ -43,11 +43,18 @@ API_KEYS: dict[Role, str] = {
 """The key of each role in the test settings: known, distinct and at least 32 characters."""
 
 
-def api_settings(blob_dir: Path | None = None, **fields: Any) -> Settings:
+def api_settings() -> Settings:
     """Settings with the three known role keys and nothing read from `.env`.
 
-    Files go to `blob_dir` when it is given; `fields` set other settings (`blob_max_bytes`,
-    say).
+    It takes no arguments, so it can itself override `get_settings`.
+    """
+    return blob_settings(None)
+
+
+def blob_settings(blob_dir: Path | None, **fields: Any) -> Settings:
+    """`api_settings()` with files in `blob_dir` (when given) and other settings from `fields`.
+
+    To override `get_settings` with it, wrap it: `lambda: settings`.
     """
     if blob_dir is not None:
         fields["blob_dir"] = blob_dir
