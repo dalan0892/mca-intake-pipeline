@@ -171,7 +171,25 @@ def test_multipart_pieces_without_close_delimiter_keep_the_last_piece() -> None:
 
 
 def test_multipart_pieces_keep_an_empty_piece() -> None:
-    assert _multipart_pieces(b"--b\r\n--b\r\nx\r\n--b--", b"b") == [b"", b"x"]
+    assert _multipart_pieces(b"--b\r\n\r\n--b\r\nx\r\n--b--", b"b") == [b"", b"x"]
+
+
+@pytest.mark.parametrize("body", [b"--b\r\n--b\r\nx\r\n--b--", b"--b\r\n--b--\r\nx\r\n"])
+def test_multipart_pieces_of_consecutive_delimiters_are_unknown(body: bytes) -> None:
+    assert _multipart_pieces(body, b"b") is None
+
+
+def test_attached_email_after_consecutive_delimiters_is_written_out_again(
+    tmp_path: Path,
+) -> None:
+    raw = FROM + (
+        b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n--zz\r\n--zz--\r\n"
+        b"Content-Type: message/rfc822\r\n\r\nFrom: c@d.example\r\n\r\nvaluable\r\n"
+    )
+
+    (attachment,) = parse(tmp_path, raw).attachments
+
+    assert b"valuable" in attachment.content
 
 
 def test_raw_search_stops_without_a_usable_boundary() -> None:

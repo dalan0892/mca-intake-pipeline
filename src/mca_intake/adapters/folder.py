@@ -421,7 +421,7 @@ def _raw_attached_emails(part: Message, entity: bytes) -> Iterator[tuple[Message
     """Each `message/rfc822` part with its body as it stands in `entity`, the part's bytes.
 
     The raw bytes are split as the standard library parser splits them; a multipart whose
-    pieces do not match the parsed parts in number is not searched further.
+    pieces are ambiguous or do not match the parsed parts in number is not searched further.
     """
     body = _entity_body(entity)
     if _content_type(part) == _ATTACHED_EMAIL_TYPE:
@@ -432,7 +432,7 @@ def _raw_attached_emails(part: Message, entity: bytes) -> Iterator[tuple[Message
     if not isinstance(subparts, list) or boundary is None:
         return
     pieces = _multipart_pieces(body, boundary)
-    if len(pieces) != len(subparts):
+    if pieces is None or len(pieces) != len(subparts):
         return
     for sub, piece in zip(subparts, pieces, strict=True):
         if isinstance(sub, Message):
@@ -460,10 +460,12 @@ def _entity_body(entity: bytes) -> bytes:
     return b""
 
 
-def _multipart_pieces(body: bytes, boundary: bytes) -> list[bytes]:
+def _multipart_pieces(body: bytes, boundary: bytes) -> list[bytes] | None:
     """The raw parts of a multipart body: between its delimiter lines, preamble and epilogue cut.
 
-    The line break before a delimiter line belongs to the delimiter, not to the part.
+    The line break before a delimiter line belongs to the delimiter, not to the part. `None`
+    when a delimiter line directly follows another: the standard library parser does not split
+    such a body at every delimiter, so its parts cannot be matched with certainty.
     """
     delimiter = re.compile(rb"--" + re.escape(boundary) + rb"(--)?[ \t]*(?:\r\n|\n|\r)?")
     pieces: list[bytes] = []
@@ -471,6 +473,8 @@ def _multipart_pieces(body: bytes, boundary: bytes) -> list[bytes]:
     offset = 0
     for line in body.splitlines(keepends=True):
         found = delimiter.fullmatch(line)
+        if found and start == offset:
+            return None
         if found and start is not None:
             pieces.append(_without_line_end(body[start:offset]))
         if found:
