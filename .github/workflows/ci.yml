@@ -67,6 +67,37 @@ jobs:
           python "$RUNNER_TEMP/check_lane.py" --base "$BASE" --labels "$LABELS" \
             --lanes-file "$RUNNER_TEMP/lanes.toml"
 
+  spec:
+    name: Spec
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # The script comes from the base branch, so a PR cannot loosen its own check. Only when
+      # the base has no spec check yet does the PR's own copy run.
+      - name: The PR closes an open issue whose spec the owner approved (Closes #N)
+        env:
+          BASE: origin/${{ github.base_ref }}
+          PR: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if git cat-file -e "$BASE:scripts/check_spec.py"; then
+            git show "$BASE:scripts/check_spec.py" > "$RUNNER_TEMP/check_spec.py"
+          else
+            echo "::notice::the base branch has no spec check yet; using this PR's copy"
+            cp scripts/check_spec.py "$RUNNER_TEMP/check_spec.py"
+          fi
+          python "$RUNNER_TEMP/check_spec.py" --pr "$PR"
+
   secrets:
     name: Secrets
     runs-on: ubuntu-latest

@@ -1,6 +1,8 @@
+Closes #
+
 ## What
 
-<!-- What changes and why. Link the approved spec of the step. -->
+<!-- What changes and why. `Closes #N` above names the step's approved spec issue. -->
 
 ## How to test
 
@@ -10,7 +12,7 @@
 
 - [ ] Branch is `feature/<name>` or `fix/<name>`
 - [ ] PR title follows Conventional Commits (`feat: ...`, `fix: ...`)
-- [ ] The change matches the approved spec, nothing more
+- [ ] `Closes #N` names the spec issue D approved; the change matches it, nothing more
 - [ ] Every rule of the spec has a test; database behaviour is tested on PostgreSQL
 - [ ] `make check` passes locally
 - [ ] Coverage is at least 90% in total and on the changed lines

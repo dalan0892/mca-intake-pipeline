@@ -23,11 +23,13 @@ DEFAULT_LANES_FILE = Path(".github/lanes.toml")
 GUARD_FILES = (
     ".github/lanes.toml",
     "scripts/check_lane.py",
+    "scripts/check_spec.py",
     ".github/workflows/*",
     ".gitleaks.toml",
     ".gitleaks-dir.toml",
     ".gitleaksignore",
     "tests/test_check_lane.py",
+    "tests/test_check_spec.py",
     "tests/test_gitleaks_config.py",
     "tests/test_repo_hygiene.py",
 )

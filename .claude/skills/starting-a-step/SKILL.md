@@ -12,12 +12,17 @@ rules this follows are in [AGENTS.md](../../../AGENTS.md), "How a step is done" 
 
 ## 1. Check the spec
 
-Build only a step whose spec D has approved. No approved spec: stop and ask for it. A spec
-names, each in a line:
+Every change (feature, fix, refactoring, tests, docs, config) is a step, and every step has its
+spec in a GitHub issue; a small fix gets a short spec, but still an issue. Read it with
+`gh issue view [N] --comments`. Build only when the issue is open and D has approved it: a
+comment from the owner's account whose first line is `yes` or `да`, written after the last edit
+of the issue body. A change of scope needs a new approval comment after the edit. No issue or
+no approval: stop and ask for it. A spec has these sections: why, what changes, numbered rules,
+done when, questions. It names, each in a line:
 
 - what changes: files, tables, interfaces, the lane;
 - numbered rules, each to be checked by at least one acceptance test;
-- open questions (none left when D says "yes");
+- open questions (none left when D approves);
 - one phrase each on: rights (role, 401 / 403, the author taken from the key), personal data
   (only ids in logs and answers), retries and races, errors (transient and quarantine),
   limits, events and logs, what was checked against the docs of an external system.
@@ -54,8 +59,9 @@ Once the coordinator has merged `tests/[name]` into the branch, follow "How a st
 2. Report to the coordinator: the branch, the commit sha, each rule of the spec and where it is
    built, the check results. Do not push or open the PR yourself.
 3. The coordinator pushes and opens the PR into `main` with a title under 72 characters and a
-   body from [the PR template](../../../.github/pull_request_template.md): every section
-   filled, the spec linked, the test writer's "what is tested" report and the break table (see
+   body from [the PR template](../../../.github/pull_request_template.md): `Closes #N` with the
+   spec's issue on the first line (CI check `Spec` fails without it, or when the issue is closed
+   or not approved), every section filled, the test writer's "what is tested" report and the break table (see
    the `breaking-the-code` skill), only the checklist items that are true ticked.
 4. Nobody but the coordinator merges.
 
