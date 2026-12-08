@@ -1,0 +1,67 @@
+---
+name: starting-a-step
+description: Takes one step of the plan from an approved spec to a branch ready for the coordinator's pull request - checks the spec and the branch name, creates the feature or fix branch, builds, checks and commits, and lists what the PR description needs. Use when D has approved a step's spec and the work on it starts; called by hand as /starting-a-step [name] [what to build].
+disable-model-invocation: true
+argument-hint: "[name] [what to build]"
+---
+
+# Starting a step
+
+Arguments: `$ARGUMENTS`. The first word is the step name; the rest describes the work. The
+rules this follows are in [AGENTS.md](../../../AGENTS.md), "How a step is done" and "Lanes".
+
+## 1. Check the spec
+
+Build only a step whose spec D has approved. No approved spec: stop and ask for it. A spec
+names, each in a line:
+
+- what changes: files, tables, interfaces, the lane;
+- numbered rules, each to be checked by at least one acceptance test;
+- open questions (none left when D says "yes");
+- one phrase each on: rights (role, 401 / 403, the author taken from the key), personal data
+  (only ids in logs and answers), retries and races, errors (transient and quarantine),
+  limits, events and logs, what was checked against the docs of an external system.
+
+## 2. Branch
+
+1. The name must match `^[a-z0-9._-]+$`; CI refuses anything else. If not, propose a fixed
+   name and stop.
+2. Make sure the working tree is clean and fetch: `git fetch origin main`.
+3. Check whether the branch exists: `git branch -a --list '*feature/[name]'`. If it does, run
+   `gh pr list --head feature/[name] --state open`. A PR listed: stop and ask whether to pick a
+   new name or continue on that PR. None: `git switch feature/[name]` and go on.
+4. Otherwise create it: `git switch -c feature/[name] origin/main` (`fix/[name]` for a bug fix).
+
+## 3. Build
+
+Follow the `implementing-a-step` skill: the spec exactly, only your lane's files, your own unit
+tests only. The acceptance tests come from the test writer; do not look for them.
+
+## 4. Check
+
+```bash
+make db
+make check
+```
+
+Once the coordinator has merged `tests/[name]` into the branch, follow "How a step is done"
+(check) in `AGENTS.md`. Fix every failure and run again.
+
+## 5. Commit and hand over
+
+1. Small commits with Conventional Commits messages (`feat: ...`, `feat(scope): ...`,
+   `fix: ...`).
+2. Report to the coordinator: the branch, the commit sha, each rule of the spec and where it is
+   built, the check results. Do not push or open the PR yourself.
+3. The coordinator pushes and opens the PR into `main` with a title under 72 characters and a
+   body from [the PR template](../../../.github/pull_request_template.md): every section
+   filled, the spec linked, the test writer's "what is tested" report and the break table (see
+   the `breaking-the-code` skill), only the checklist items that are true ticked.
+4. Nobody but the coordinator merges.
+
+## Done when
+
+- [ ] the branch is `feature/[name]` or `fix/[name]` off `origin/main`;
+- [ ] `make check` was green before the acceptance tests arrived;
+- [ ] only files of your lane are in the diff (`git diff --stat origin/main`);
+- [ ] the coordinator has the report it needs to open the PR.
