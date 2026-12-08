@@ -9,6 +9,8 @@ that is not one `<...>` without whitespace, or is longer than 998 bytes, is left
 without a valid Message-ID is keyed by the hash of its file); a header the standard library
 cannot parse keeps its raw text (an unreadable `From` gives no sender, an unreadable `Date` the
 file time); text fields are cut to the contract's limits and lose their NUL characters.
+An image the email's HTML shows by its `Content-ID` (`cid:...`), such as a logo in a
+signature, is not an attachment unless its disposition says `attachment`.
 """
 
 import hashlib
@@ -23,6 +25,7 @@ from email.parser import BytesParser
 from email.policy import EmailPolicy
 from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import unquote
 
 from mca_intake.adapters.base import Attachment, InboundItem, SourceReject
 from mca_intake.errors import IntakeError
@@ -60,6 +63,9 @@ _NOT_BARE = re.compile(r"[<>\s\x00]")
 _BLANK_LINES = re.compile(r"\n{3,}")
 _NEWLINES = re.compile(r"\r\n?")
 _LINE_BREAKS = re.compile(r"[\r\n]")
+_CSS_CID = re.compile(r"url\(\s*(?:[\"']\s*)?cid:([^\s\"'()]+)", re.IGNORECASE)
+_CID_SCHEME = "cid:"
+_RESOURCE_ATTRIBUTES = frozenset({"src", "background", "poster"})
 _DEFAULT_TYPE = "text/plain"
 _UNKNOWN_TYPE = "application/octet-stream"
 _HTML_BREAKS = {"br", "p", "div", "li", "tr", "h1", "h2", "h3", "h4", "h5", "h6"}
@@ -400,8 +406,88 @@ def _is_attachment(part: EmailMessage) -> bool:
 
 
 def _attachments(parts: list[EmailMessage]) -> tuple[Attachment, ...]:
-    files = [part for part in parts if _is_attachment(part)][:ATTACHMENT_LIMIT]
+    cids = _referenced_cids(parts)
+    files = [part for part in parts if _is_attachment(part) and not _is_shown_image(part, cids)][
+        :ATTACHMENT_LIMIT
+    ]
     return tuple(_attachment(part, number) for number, part in enumerate(files, start=1))
+
+
+def _referenced_cids(parts: list[EmailMessage]) -> frozenset[str]:
+    """The `cid:` addresses, decoded, that the HTML parts of the email load as resources."""
+    html_parts = (
+        part for part in parts if _content_type(part) == "text/html" and not _is_attachment(part)
+    )
+    return frozenset(
+        unquote(address) for part in html_parts for address in _cid_resources(_text(part))
+    )
+
+
+class _CidCollector(HTMLParser):
+    """Collects the `cid:` addresses an HTML document loads: `src`-like attributes, CSS `url()`."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.addresses: list[str] = []
+        self._in_style = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "style":
+            self._in_style = True
+        for name, value in attrs:
+            if value is None:
+                continue
+            if name in _RESOURCE_ATTRIBUTES:
+                self._add_source(value.strip())
+            elif name == "style":
+                self.addresses.extend(_CSS_CID.findall(value))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "style":
+            self._in_style = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_style:
+            self.addresses.extend(_CSS_CID.findall(data))
+
+    def _add_source(self, value: str) -> None:
+        if value[: len(_CID_SCHEME)].lower() == _CID_SCHEME:
+            self.addresses.append(value[len(_CID_SCHEME) :])
+
+
+def _cid_resources(html: str) -> list[str]:
+    """The `cid:` addresses, HTML character references decoded, that an HTML document loads.
+
+    HTML that cannot be parsed refers to nothing, so every image of the email stays an attachment.
+    """
+    collector = _CidCollector()
+    try:
+        collector.feed(html)
+        collector.close()
+    except _PARSE_ERRORS:
+        return []
+    return collector.addresses
+
+
+def _is_shown_image(part: EmailMessage, cids: frozenset[str]) -> bool:
+    """An image the HTML shows by its `Content-ID`, not sent with an `attachment` disposition."""
+    if not _content_type(part).startswith("image/"):
+        return False
+    content_id = _content_id(part)
+    if not content_id or content_id not in cids:
+        return False
+    try:
+        return part.get_content_disposition() != "attachment"
+    except _PARSE_ERRORS:
+        return False
+
+
+def _content_id(part: Message) -> str:
+    """The `Content-ID` without its angle brackets and surrounding whitespace; empty if none."""
+    value = (_raw_header(part, "Content-ID") or "").strip()
+    if value.startswith("<") and value.endswith(">"):
+        value = value[1:-1].strip()
+    return value
 
 
 def _attachment(part: EmailMessage, number: int) -> Attachment:
