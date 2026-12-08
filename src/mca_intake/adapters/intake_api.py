@@ -5,7 +5,7 @@ Build a client with `intake_api_client(base_url, api_key)`, or pass your own `ht
 the key as `Authorization: Bearer <key>` on every call; the role of the key is the author of
 what the call records. The key is never logged and never part of an error message.
 
-Errors say what to do next: `ApiRejected` (409, 422) refuses this email for good, so the
+Errors say what to do next: `ApiRejected` (409, 413, 422) refuses this email for good, so the
 caller sets it aside; `ApiUnavailable` (network, timeout, 429, 5xx) may pass, so the caller
 stops and tries again later; any other `IntakeApiError` (400, 401, 403, 404 ...) is a fault of
 the configuration or the code. Error messages hold the method, the path and the status only,
@@ -23,9 +23,10 @@ from mca_intake.adapters.base import InboundItem
 from mca_intake.domain import DecisionKind
 from mca_intake.errors import IntakeError, PermanentError, TransientError
 
-REJECTED_STATUSES = frozenset({409, 422})
+REJECTED_STATUSES = frozenset({409, 413, 422})
 """Answers about the email itself: it is refused as it is, on every retry."""
 TOO_MANY_REQUESTS = 429
+OCTET_STREAM = "application/octet-stream"
 
 
 class IntakeApiError(IntakeError):
@@ -37,7 +38,7 @@ class ApiUnavailable(IntakeApiError, TransientError):  # noqa: N818 - names say 
 
 
 class ApiRejected(IntakeApiError, PermanentError):  # noqa: N818 - names say what happened
-    """The API refused the email itself (409 or 422); `status` is the HTTP status."""
+    """The API refused the email itself (409, 413 or 422); `status` is the HTTP status."""
 
     def __init__(self, message: str, *, status: int) -> None:
         super().__init__(message)
@@ -73,15 +74,17 @@ class Candidate:
 
 @dataclass(frozen=True, slots=True)
 class StoredEmail:
-    """What the API keeps of a stored email: its decision class, headers and attachment hashes.
+    """What the API keeps of a stored email: its decision class, headers and file hashes.
 
     `classification` is `None` while the email is undecided; `headers` are in their order and
-    `attachment_sha256s` in attachment order.
+    `attachment_sha256s` in attachment order. `raw_sha256` is the hash of the raw email, `None`
+    when the source had none.
     """
 
     classification: str | None
     headers: tuple[tuple[str, str], ...]
     attachment_sha256s: tuple[str, ...]
+    raw_sha256: str | None = None
 
 
 class _StoredAttachment(BaseModel):
@@ -94,6 +97,7 @@ class _StoredEmailAnswer(BaseModel):
     classification: str | None
     headers: list[tuple[str, str]]
     attachments: list[_StoredAttachment]
+    raw_sha256: str | None = None
 
 
 _T = TypeVar("_T")
@@ -104,8 +108,11 @@ _STORED_EMAIL = TypeAdapter(_StoredEmailAnswer)
 
 
 def inbound_payload(item: InboundItem) -> dict[str, Any]:
-    """Body of `POST /inbound` for an item: its fields as they are, attachments without bytes."""
-    return {
+    """Body of `POST /inbound` for an item: its fields as they are, files by their hash only.
+
+    `raw_sha256` is sent only for an item with a raw email.
+    """
+    payload: dict[str, Any] = {
         "source": item.source,
         "external_id": item.external_id,
         "message_id": item.message_id,
@@ -127,6 +134,9 @@ def inbound_payload(item: InboundItem) -> dict[str, Any]:
             for a in item.attachments
         ],
     }
+    if item.raw_sha256 is not None:
+        payload["raw_sha256"] = item.raw_sha256
+    return payload
 
 
 class IntakeApiClient:
@@ -150,7 +160,7 @@ class IntakeApiClient:
         return self._parse(_STORED, body, "POST /inbound")
 
     def stored_email(self, item_id: uuid.UUID) -> StoredEmail:
-        """A stored email's decision class, headers and attachment hashes (`GET /inbound/{id}`).
+        """A stored email's decision class, headers and file hashes (`GET /inbound/{id}`).
 
         Raises:
             IntakeApiError: the call failed, or the answer lacks these fields or has them in
@@ -162,7 +172,17 @@ class IntakeApiClient:
             classification=answer.classification,
             headers=tuple(answer.headers),
             attachment_sha256s=tuple(a.sha256 for a in answer.attachments),
+            raw_sha256=answer.raw_sha256,
         )
+
+    def put_blob(self, sha256: str, data: bytes) -> None:
+        """Store a file under its sha256 (`PUT /blobs/{sha256}`); a stored file is kept as is.
+
+        Raises:
+            ApiRejected: the file is too large (413) or does not have this sha256 (422).
+            ApiUnavailable: the API could not be reached or answered 429 or 5xx.
+        """
+        self._call("PUT", f"/blobs/{sha256}", content=data)
 
     def candidates(self, item_id: uuid.UUID) -> list[Candidate]:
         """Candidate cases of a stored email, strongest first (`GET /inbound/{id}/candidates`)."""
@@ -182,9 +202,14 @@ class IntakeApiClient:
             },
         )
 
-    def _call(self, method: str, path: str, json: object = None) -> object:
+    def _call(
+        self, method: str, path: str, json: object = None, content: bytes | None = None
+    ) -> object:
+        headers = self._auth_headers()
+        if content is not None:
+            headers["Content-Type"] = OCTET_STREAM
         try:
-            response = self._http.request(method, path, json=json, headers=self._auth_headers())
+            response = self._http.request(method, path, json=json, content=content, headers=headers)
         except httpx.TransportError as err:
             raise ApiUnavailable(f"{method} {path}: {type(err).__name__}") from err
         except httpx.HTTPError as err:
@@ -198,9 +223,9 @@ class IntakeApiClient:
         except ValueError as err:
             raise IntakeApiError(f"{method} {path}: response is not JSON") from err
 
-    def _auth_headers(self) -> dict[str, str] | None:
+    def _auth_headers(self) -> dict[str, str]:
         if self._api_key is None:
-            return None
+            return {}
         return {"Authorization": f"Bearer {self._api_key.get_secret_value()}"}
 
     @staticmethod

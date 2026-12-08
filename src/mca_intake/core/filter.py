@@ -1,14 +1,19 @@
 """Code filter: stores every email through the API and decides only duplicates and noise.
 
+The raw email and its attachments are uploaded to the file storage before the email is
+stored, so a stored email never names a file the storage does not have.
+
 Noise is judged by headers alone. Everything else stays undecided for the agent, with its
 candidate cases: a thread or a reference never decides by itself. An email the API already
 has with a decision is a duplicate. One it has without a decision is compared with the stored
-email: the same email (a rerun after a crash) is checked for noise like a new one, while a
-copy with other headers or attachments goes to the agent, as the headers of a copy never
+email (by the raw email's sha256 when both have one, else by headers and attachments): the
+same email (a rerun after a crash) is checked for noise like a new one, while a copy goes to
+the agent, as the headers of a copy never
 decide for the original.
 
-An email the source or the API refuses for good (`SourceReject`, `ApiRejected`) is set aside as
-`rejected` with a reason code and the run goes on; any other API error stops the run.
+An email the source or the API refuses for good (`SourceReject`, `ApiRejected` for the email or
+one of its files) is set aside as `rejected` with a reason code and the run goes on; any other
+API error stops the run.
 """
 
 import logging
@@ -46,8 +51,8 @@ class FilterResult:
     """What the filter did with one email.
 
     A `rejected` email has `inbound_item_id` `None` and `reason` a code (`malformed_email`,
-    `api_rejected_409`, `api_rejected_422`). Refused on storage, it was not stored; refused on a
-    later call, it stays stored as the API left it.
+    `api_rejected_409`, `api_rejected_413`, `api_rejected_422`). Refused on upload or storage,
+    it was not stored; refused on a later call, it stays stored as the API left it.
     """
 
     external_id: str
@@ -120,14 +125,26 @@ def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
 def same_email(item: InboundItem, stored: StoredEmail) -> bool:
     """Whether `item` is the stored email itself rather than a copy of it.
 
-    It is when the headers are equal exactly (names, values and order) and the attachment
-    sha256s are equal in the same order.
+    When both have a raw email, it is when the raw sha256s are equal. Otherwise it is when the
+    headers are equal exactly (names, values and order) and the attachment sha256s are equal in
+    the same order.
     """
+    if item.raw_sha256 is not None and stored.raw_sha256 is not None:
+        return item.raw_sha256 == stored.raw_sha256
     hashes = tuple(attachment.sha256 for attachment in item.attachments)
     return item.headers == stored.headers and hashes == stored.attachment_sha256s
 
 
+def _upload_files(item: InboundItem, api: IntakeApiClient) -> None:
+    """Upload the raw email, when there is one, and every attachment to the file storage."""
+    if item.raw_sha256 is not None:
+        api.put_blob(item.raw_sha256, item.raw)
+    for attachment in item.attachments:
+        api.put_blob(attachment.sha256, attachment.content)
+
+
 def _filter_one(item: InboundItem, api: IntakeApiClient) -> FilterResult:
+    _upload_files(item, api)
     stored = api.store(item)
     copy = False
     if stored.duplicate:
@@ -192,7 +209,7 @@ def _log(result: FilterResult) -> None:
 def run_filter(source: Source, api: IntakeApiClient) -> list[FilterResult]:
     """Store every email of the source and decide duplicates and noise, in source order.
 
-    An email the source or the API refuses (409, 422) gives a `rejected` result and the run
+    An email the source or the API refuses (409, 413, 422) gives a `rejected` result and the run
     goes on with the next one.
 
     Raises:

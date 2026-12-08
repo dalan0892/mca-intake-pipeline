@@ -9,6 +9,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from mca_intake import __version__
+from mca_intake.api.blobs import router as blobs_router
 from mca_intake.api.cases import router as cases_router
 from mca_intake.api.decisions import router as decisions_router
 from mca_intake.api.deps import request_session, rollback_request_session
@@ -19,6 +20,8 @@ from mca_intake.errors import (
     ExternalIdConflictError,
     IntakeError,
     NotFoundError,
+    PayloadTooLarge,
+    StorageUnavailable,
     ValidationFailed,
 )
 
@@ -30,6 +33,8 @@ ERROR_STATUS: dict[type[IntakeError], int] = {
     ConflictError: status.HTTP_409_CONFLICT,
     ExternalIdConflictError: status.HTTP_409_CONFLICT,
     ValidationFailed: 422,  # numeric: the named constant needs Starlette 0.48+
+    PayloadTooLarge: 413,  # numeric: the named constant is renamed in Starlette 0.48+
+    StorageUnavailable: status.HTTP_503_SERVICE_UNAVAILABLE,
 }
 
 
@@ -85,6 +90,7 @@ def create_app() -> FastAPI:
     app.include_router(inbound_router)
     app.include_router(cases_router)
     app.include_router(decisions_router)
+    app.include_router(blobs_router)
     return app
 
 

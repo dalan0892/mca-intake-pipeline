@@ -18,3 +18,4 @@ credentials.json
 token.json
 mutants/
 .hypothesis/
+data/

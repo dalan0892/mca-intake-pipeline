@@ -12,10 +12,12 @@ import socket
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
@@ -24,9 +26,11 @@ from factories import FIXTURES, ListSource, bearer, seed_case
 from mca_intake.adapters import Attachment, InboundItem, Source
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
+from mca_intake.api.deps import get_blob_store
 from mca_intake.core.filter import FilterResult, noise_reason, run_filter
 from mca_intake.db.models import Case, InboundItemRecord, Outbox
 from mca_intake.domain import Role
+from mca_intake.services.blobs import BlobStore
 
 SUBMISSION_ID = "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>"
 REQUEST_ID = "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
@@ -92,8 +96,14 @@ def source(*items: InboundItem) -> Source:
 
 
 @pytest.fixture
-def filter_client(client_as: Callable[[Role], TestClient]) -> TestClient:
-    """The test client the filter calls the API through: it sends the filter's key."""
+def filter_client(
+    api_app: FastAPI, client_as: Callable[[Role], TestClient], tmp_path: Path
+) -> TestClient:
+    """The test client the filter calls the API through: it sends the filter's key.
+
+    The files the filter uploads go to a folder of the test.
+    """
+    api_app.dependency_overrides[get_blob_store] = lambda: BlobStore(tmp_path / "blobs")
     return client_as(Role.FILTER)
 
 
@@ -519,7 +529,11 @@ class TestRunFilter:
             reason="duplicate",
             candidate_case_ids=(),
         )
+        uploads = [("PUT", f"/blobs/{case_1().raw_sha256}")] + [
+            ("PUT", f"/blobs/{a.sha256}") for a in case_1().attachments
+        ]
         assert calls(requests) == [
+            *uploads,
             ("POST", "/inbound"),
             ("GET", f"/inbound/{first.inbound_item_id}"),
         ]

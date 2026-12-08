@@ -70,6 +70,7 @@ class InboundIn(BaseModel):
 
     source: str = Field(min_length=1, max_length=50)
     external_id: HeaderValue
+    raw_sha256: str | None = Field(default=None, pattern=SHA256_PATTERN)
     message_id: MessageId | None = None
     in_reply_to: MessageId | None = None
     references: list[MessageId] = Field(default_factory=list, max_length=500)
@@ -131,6 +132,7 @@ class InboundOut(InboundSummary):
     """A stored email with everything that came with it."""
 
     external_id: str
+    raw_sha256: str | None
     in_reply_to: str | None
     references: list[str]
     body: str
@@ -162,6 +164,7 @@ def store_inbound(session: Session, email: InboundIn) -> StoreResult:
             id=item_id,
             source=email.source,
             external_id=email.external_id,
+            raw_sha256=email.raw_sha256,
             message_id=email.message_id,
             in_reply_to=email.in_reply_to,
             references=email.references,
@@ -252,6 +255,7 @@ def _full(item: InboundItemRecord, attachments: list[InboundAttachment]) -> Inbo
     return InboundOut(
         **_summary(item).model_dump(),
         external_id=item.external_id,
+        raw_sha256=item.raw_sha256,
         in_reply_to=item.in_reply_to,
         references=item.references,
         body=item.body,
