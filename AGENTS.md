@@ -46,9 +46,9 @@ that changes behaviour; a lane implements it. Agents commit, push and open PRs a
    **Docs:** a `fix/docs-[name]` branch changing only `.md` files, none of `AGENTS.md`,
    `CLAUDE.md`, `.claude/`, `.github/`, `.coderabbit/`, needs no spec and no break check.
 2. **Branch** off `main`: `feature/[name]` or `fix/[name]` (lowercase, digits, `.`, `_`, `-`).
-3. **Tests and code in parallel; the spec is the only contract.** The test writer writes
-   acceptance tests on `tests/[step]` from the spec, reading `main`'s code only for its
-   interfaces, never the step's implementation; they pass `make lint` before the merge. The
+3. **Tests and code in parallel; the spec is the only contract.** The test writer writes 1–3
+   tests per rule in the module's test file on `tests/[step]` from the spec, reading `main`'s
+   code only for its interfaces, never the step's implementation; they pass `make lint`. The
    implementer builds the spec in its lane on `feature/[step]` and never sees the tests. Only
    the coordinator links them, as "test N (rule N) fails: expected X, got Y": a bug goes to the
    implementer, a wrong reading to the test writer, an unclear spec to D. `tests/[step]` is

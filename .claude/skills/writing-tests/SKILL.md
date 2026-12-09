@@ -8,6 +8,15 @@ description: Shows how to write short, focused pytest tests in this repository -
 The rules on tests are in [AGENTS.md](../../../AGENTS.md), "Python conventions" (item 8),
 "Forbidden" (no network, no mocked PostgreSQL) and "Database".
 
+## How many tests
+
+- **One test file per module**, `tests/test_[package]_[module].py`; a step adds its tests there.
+- **One to three tests per spec rule:** boundary and typical values, not every value. Test from
+  outside the module (its public functions or the API), so a refactoring keeps the tests.
+- **A PR that removes tests proves nothing is lost:** coverage stays at least 90% and the
+  mutants killed (nightly scope) are not fewer than on `main`; the PR shows both numbers.
+  Other PRs leave the mutation run to the nightly job.
+
 ## Shape of a test
 
 - **One behaviour per test.** The name says the behaviour:

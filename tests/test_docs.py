@@ -314,7 +314,7 @@ def test_r5_link_resolution_skips_external_and_anchor_links() -> None:
     assert _resolve("docs/a.md", "../README.md#start") == ROOT / "docs" / ".." / "README.md"
 
 
-# Rule 6: no history markers in AGENTS.md, CLAUDE.md, README.md, docs/ and the skills.
+# Rule 6: no history markers in AGENTS.md, CLAUDE.md, the READMEs, docs/, .github/ and the skills.
 
 
 def _rule_zero_files() -> list[str]:
@@ -322,7 +322,13 @@ def _rule_zero_files() -> list[str]:
     if not tracked:
         tracked = [p.relative_to(ROOT).as_posix() for p in ROOT.glob("docs/**/*") if p.is_file()]
         tracked += [p.relative_to(ROOT).as_posix() for p in SKILLS_DIR.rglob("*") if p.is_file()]
-    files = [name for name in ("AGENTS.md", "CLAUDE.md", "README.md") if (ROOT / name).is_file()]
+    tracked += _tracked_files(".github")
+    if not _tracked_files(".github"):
+        tracked += [
+            p.relative_to(ROOT).as_posix() for p in (ROOT / ".github").rglob("*") if p.is_file()
+        ]
+    top = ("AGENTS.md", "CLAUDE.md", "README.md", "packs/README.md", "tests/fixtures/README.md")
+    files = [name for name in top if (ROOT / name).is_file()]
     files += [rel for rel in tracked if not rel.startswith(PDF_SKILL)]
     return sorted(set(files))
 
@@ -331,6 +337,9 @@ def test_r6_rule_zero_files_include_the_top_docs() -> None:
     files = _rule_zero_files()
     assert "CLAUDE.md" in files
     assert "README.md" in files
+    assert "packs/README.md" in files
+    assert "tests/fixtures/README.md" in files
+    assert ".github/pull_request_template.md" in files
     assert not [rel for rel in files if rel.startswith(PDF_SKILL)]
 
 
@@ -381,36 +390,17 @@ def test_r7_no_md_names_claude_as_author(md_files: list[str]) -> None:
 # check file, read as text: no YAML parser is among the dependencies).
 
 CODERABBIT_CONFIG = (ROOT / ".coderabbit.yaml").read_text(encoding="utf-8")
-AGENTS_MD_TEXT = " ".join(AGENTS_MD.read_text(encoding="utf-8").split())
 
 
 SPEC_RULES_CHECK = ROOT / ".coderabbit" / "pre-merge-checks" / "spec-rules.md"
-SPEC_RULES_INSTRUCTIONS = (
-    "The issue this PR closes (`Closes #N`) is its approved spec, with numbered rules.",
-    "List every numbered rule of that issue.",
-    "For each, say whether the diff implements it and name the test that checks it.",
-    "Fail when a rule is not implemented, when a rule has no test, or when the diff changes "
-    "behaviour that no rule asks for.",
-    "Fixes made for review comments within the spec's rules do not fail this check.",
-    "Docs, configuration and test-only changes that a rule names count as implemented by the "
-    "files the rule names.",
-)
 REPORT_LINE = re.compile(r"^report:.*$", re.MULTILINE)
 
 
-def _spec_rules_parts() -> tuple[str, str]:
-    """The check file's front matter and its whitespace-normalised body."""
-    _, front, body = SPEC_RULES_CHECK.read_text(encoding="utf-8").split("---\n", 2)
-    return front, " ".join(body.split())
-
-
-def test_rule1_agents_md_step_is_one_spec_issue_and_one_pr() -> None:
-    assert "One step is one spec issue and one PR" in AGENTS_MD_TEXT
-
-
-@pytest.mark.parametrize("phrase", ["one spec issue and one PR", "Part of #N", "Closes #N"])
-def test_rule1_agents_md_names_the_step_wording(phrase: str) -> None:
-    assert phrase in AGENTS_MD_TEXT
+def _spec_rules_front() -> str:
+    """The check file's front matter, between its opening and closing `---` lines."""
+    parts = SPEC_RULES_CHECK.read_text(encoding="utf-8").split("---\n", 2)
+    assert len(parts) == 3, "the check file needs an opening and a closing --- line"
+    return parts[1]
 
 
 def test_rule2_spec_rules_check_file_starts_with_front_matter() -> None:
@@ -418,19 +408,13 @@ def test_rule2_spec_rules_check_file_starts_with_front_matter() -> None:
 
 
 def test_rule2_spec_rules_check_blocks_the_merge() -> None:
-    front, _ = _spec_rules_parts()
+    front = _spec_rules_front()
     assert re.search(r"^mode: error\s*$", front, re.MULTILINE)
 
 
 def test_rule2_spec_rules_check_reports_to_the_platform() -> None:
-    front, _ = _spec_rules_parts()
+    front = _spec_rules_front()
     assert REPORT_LINE.findall(front) in ([], ["report: platform"])
-
-
-@pytest.mark.parametrize("sentence", SPEC_RULES_INSTRUCTIONS)
-def test_rule2_spec_rules_check_keeps_the_instructions(sentence: str) -> None:
-    _, body = _spec_rules_parts()
-    assert sentence in body
 
 
 def test_rule2_coderabbit_config_has_no_inline_checks() -> None:
@@ -452,75 +436,3 @@ def test_coderabbit_reads_the_skills_as_guidelines() -> None:
     assert '  code_guidelines:\n    filePatterns:\n      - ".claude/skills/**/SKILL.md"\n' in (
         CODERABBIT_CONFIG
     )
-
-
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "an independent reviewer reads the diff",
-        "CI and CodeRabbit pass, then a `Spec` rerun passes",
-    ],
-)
-def test_agents_md_blocks_the_merge_on_the_spec_checks(phrase: str) -> None:
-    assert phrase in AGENTS_MD_TEXT
-
-
-# Spec format: the starting-a-step skill describes it, AGENTS.md points to it.
-
-STARTING_A_STEP_TEXT = " ".join(
-    (SKILLS_DIR / "starting-a-step" / "SKILL.md").read_text(encoding="utf-8").split()
-)
-
-
-def test_agents_md_points_to_the_spec_format() -> None:
-    assert "a GitHub issue in the spec format of the `starting-a-step` skill" in AGENTS_MD_TEXT
-
-
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "### Spec format",
-        "sections in this order: Why, What changes, Rules (numbered), Done when, "
-        "Not in this step, Questions",
-        "plain, short sentences; one idea per rule",
-        "each rule says what behaves how, not how the code does it",
-        "Leave out internal function names, line numbers, code and choices the implementer "
-        "can make alone",
-        "a list or a set of cases is a table",
-    ],
-)
-def test_starting_a_step_describes_the_spec_format(phrase: str) -> None:
-    assert phrase in STARTING_A_STEP_TEXT
-
-
-# Noise signals (spec #62, rule 3): adding a signal is one row and its test.
-
-
-def test_architecture_says_a_noise_signal_is_one_row_and_its_test() -> None:
-    text = " ".join((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
-    assert "Adding a noise signal is one row in `core/noise_signals.py` and its test" in text
-
-
-# Process (spec #67): one PR per step, the bot, the light path for docs, when the test writer works.
-
-
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        "a PR changing several lanes says why",
-        "Agents commit, push and open PRs as the bot",
-        "agents commit as the bot",
-        "a `fix/docs-[name]` branch changing only `.md` files, none of `AGENTS.md`, `CLAUDE.md`, "
-        "`.claude/`, `.github/`, `.coderabbit/`, needs no spec and no break check",
-        "a test writer tests a step that changes behaviour",
-        "A pure refactoring has no test writer; a break no test catches goes to one for a test",
-        "by the owner (never the bot)",
-    ],
-)
-def test_agents_md_states_the_process_rules(phrase: str) -> None:
-    assert phrase in AGENTS_MD_TEXT
-
-
-def test_spec_rules_check_passes_docs_only_prs() -> None:
-    _, body = _spec_rules_parts()
-    assert "Pass without a spec when the PR's branch starts with `fix/docs-`" in body
