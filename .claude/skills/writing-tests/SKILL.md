@@ -32,9 +32,34 @@ The rules on tests are in [AGENTS.md](../../../AGENTS.md), "Python conventions" 
 ## Parametrize
 
 - Parametrize over the values that change the outcome, with an `id` per case.
-- Several independent dimensions: cover them **pairwise** (each pair of values once), not the
-  full cross product. Three roles by four routes is a table of the cases that matter, not
-  twelve generated tests.
+- **One or two parameters:** write the cases out by hand, one per value that takes another
+  code path, never the full cross product of two lists.
+- **Three or more independent parameters:** take the cases from `covertable` (pairwise: each
+  pair of values at least once), with constraints for combinations that cannot happen.
+- **Boundary values are always listed explicitly** (for example 31, 32 and 33 for a limit of
+  32), in a hand-written list or as values of a factor.
+- `covertable.make` is deterministic: its default sorter orders pairs by a hash of their
+  positions, so the same factors give the same rows on every run. Leave `sorter` at its
+  default (never `sorters.random`); `salt="..."` gives another fixed order when needed.
+
+```python
+from covertable import make
+from covertable.shortcuts import Constraint
+
+FACTORS = {"method": ["GET", "POST"], "status": [429, 500, 503], "body": [None, "{}", "[]"]}
+c = Constraint()
+NO_GET_BODY = c.or_(c.eq("$method", "POST"), c.eq("$body", None))  # a GET sends no body
+CASES = [
+    tuple(row[name] for name in FACTORS) for row in make(FACTORS, constraints=[NO_GET_BODY])
+]
+
+@pytest.mark.parametrize(("method", "status", "body"), CASES)
+def test_unavailable_api_raises(method: str, status: int, body: str | None) -> None: ...
+```
+
+  For `dict` factors `make` returns one `dict` per row in no fixed key order, so build the
+  tuple by factor name as above. For `list` factors it returns one `list` in factor order,
+  so without constraints `make([methods, statuses, bodies])` goes to `parametrize` as it is.
 - A rule over a whole class of inputs is a property test in `tests/properties/`.
 
 ## Database and the API
