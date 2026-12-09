@@ -157,7 +157,7 @@ class TestFlagCreated:
         self, client: TestClient, session: Session
     ) -> None:
         item_id = add_email(session)
-        response = raise_flag(client, inbound_item_id=item_id)
+        response = raise_flag(client, inbound_item_id=item_id, as_role="human")
         assert response.status_code == 201, response.text
         assert response.json()["case_id"] is None
         [stored] = all_flags(session)
@@ -167,6 +167,9 @@ class TestFlagCreated:
         assert event.case_id is None
         assert event.payload["flag_id"] == response.json()["id"]
         assert event.payload["inbound_item_id"] == item_id
+        assert event.payload["kind"] == "missing_statement"
+        assert event.payload["severity"] == "soft"
+        assert event.payload["created_by"] == "human"
 
     def test_b5_flag_raised_event_on_a_case_only(
         self, client: TestClient, session: Session
