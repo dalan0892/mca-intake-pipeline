@@ -446,3 +446,21 @@ def test_rule6_main_passes_process_file_change_with_approved_issue(
     monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
     monkeypatch.setattr(check_spec, "read_issue", lambda number: _issue((_comment(),)))
     assert check_spec.main(["--pr", "47"]) == 0
+
+
+# Rule 6 (review fix): a renamed file counts by both names; GitHub's paths are plain text.
+
+
+def test_rule6_renamed_process_file_keeps_the_full_path() -> None:
+    records = [{"filename": "docs/template.md", "previous_filename": ".github/template.md"}]
+
+    paths = check_spec.changed_paths(records)
+
+    assert paths == ["docs/template.md", ".github/template.md"]
+    assert not check_spec.is_docs_only("fix/docs-x", paths)
+
+
+def test_rule5_non_ascii_doc_name_is_docs_only() -> None:
+    paths = check_spec.changed_paths([{"filename": "docs/инструкция.md"}])
+
+    assert check_spec.is_docs_only("fix/docs-x", paths)
