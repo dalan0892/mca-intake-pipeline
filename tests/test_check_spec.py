@@ -164,6 +164,14 @@ def test_rule4_issue_data_types_are_frozen() -> None:
 # main: the exit code (rule 4), with the GitHub reads replaced
 
 
+@pytest.fixture
+def code_pr(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The PR's changes are code on a feature branch, so `main` takes the full path."""
+    changes = ("feature/x", ["src/a.py"])
+    monkeypatch.setattr(check_spec, "pr_changes", lambda pr: changes, raising=False)
+
+
+@pytest.mark.usefixtures("code_pr")
 @pytest.mark.parametrize(
     ("comments", "expected"),
     [
@@ -180,6 +188,7 @@ def test_rule4_main_exit_code_follows_the_approval(
     assert check_spec.main(["--pr", "47"]) == expected
 
 
+@pytest.mark.usefixtures("code_pr")
 def test_rule4_main_fails_without_an_owner(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GITHUB_REPOSITORY_OWNER", raising=False)
     monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
@@ -301,3 +310,139 @@ def test_rule3_prs_naming_picks_prs_linked_to_the_issue(
     issue: int, prs: list[tuple[int, str]], expected: list[int]
 ) -> None:
     assert check_spec.prs_naming(issue, prs) == expected
+
+
+# Only the owner approves: a bot's `yes` does not count (issue #67, rule 3)
+
+BOT = "mca-agent-bot"
+
+
+@pytest.mark.parametrize("text", [pytest.param("yes", id="yes"), pytest.param("да", id="da")])
+def test_rule3_bot_approval_does_not_count(text: str) -> None:
+    issue = _issue(comments=(_comment(body=text, author=BOT),))
+    assert check_spec.spec_problems(BODY, issue, OWNER) != []
+
+
+def test_rule3_owner_approval_counts_beside_bot_comment() -> None:
+    comments = (_comment(author=BOT), _comment())
+    assert check_spec.spec_problems(BODY, _issue(comments=comments), OWNER) == []
+
+
+@pytest.mark.usefixtures("code_pr")
+def test_rule3_main_fails_when_only_the_bot_approved(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
+    monkeypatch.setattr(check_spec, "read_issue", lambda n: _issue((_comment(author=BOT),)))
+    assert check_spec.main(["--pr", "47"]) == 1
+
+
+# Light path for docs (issue #67, rules 5 and 6)
+
+DOCS_FILES = ["README.md", "docs/architecture.md", "tests/fixtures/README.md"]
+
+
+@pytest.mark.parametrize(
+    ("branch", "files"),
+    [
+        pytest.param("fix/docs-x", ["README.md"], id="readme"),
+        pytest.param("fix/docs-x", ["docs/architecture.md"], id="docs-folder"),
+        pytest.param("fix/docs-x", ["tests/fixtures/README.md"], id="nested-readme"),
+        pytest.param("fix/docs-typo", DOCS_FILES, id="several-docs"),
+    ],
+)
+def test_rule5_docs_branch_with_only_md_files_is_docs_only(branch: str, files: list[str]) -> None:
+    assert check_spec.is_docs_only(branch, files) is True
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        pytest.param("feature/docs-x", id="feature-prefix"),
+        pytest.param("fix/doc-x", id="doc-singular"),
+        pytest.param("fix/docsx", id="no-dash"),
+        pytest.param("fix/x", id="plain-fix"),
+        pytest.param("docs-x", id="no-type"),
+    ],
+)
+def test_rule5_other_branches_are_not_docs_only(branch: str) -> None:
+    assert check_spec.is_docs_only(branch, ["README.md"]) is False
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param([], id="no-files"),
+        pytest.param([*DOCS_FILES, "src/mca_intake/config.py"], id="py-among-md"),
+        pytest.param(["README.md", "pyproject.toml"], id="toml-among-md"),
+        pytest.param(["README.mdx"], id="mdx"),
+        pytest.param(["x.md.py"], id="md-then-py"),
+    ],
+)
+def test_rule5_files_other_than_md_are_not_docs_only(files: list[str]) -> None:
+    assert check_spec.is_docs_only("fix/docs-x", files) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("AGENTS.md", id="agents"),
+        pytest.param("CLAUDE.md", id="claude"),
+        pytest.param(".claude/skills/x/SKILL.md", id="claude-folder"),
+        pytest.param(".github/pull_request_template.md", id="github-folder"),
+        pytest.param(".coderabbit/pre-merge-checks/spec-rules.md", id="coderabbit-folder"),
+    ],
+)
+def test_rule6_process_files_are_not_docs_only(path: str) -> None:
+    assert check_spec.is_docs_only("fix/docs-x", ["README.md", path]) is False
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("docs/AGENTS.md", id="nested-agents"),
+        pytest.param("packs/CLAUDE.md", id="nested-claude"),
+    ],
+)
+def test_rule6_nested_file_named_like_a_process_file_is_a_doc(path: str) -> None:
+    assert check_spec.is_docs_only("fix/docs-x", [path]) is True
+
+
+def _must_not_be_read(_: int) -> Any:
+    raise AssertionError("a docs-only PR is passed without reading its body or issue")
+
+
+def test_rule5_main_passes_docs_only_pr_without_reading_body_or_issue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    monkeypatch.setattr(check_spec, "pr_changes", lambda pr: ("fix/docs-x", ["README.md"]))
+    monkeypatch.setattr(check_spec, "pr_body", _must_not_be_read)
+    monkeypatch.setattr(check_spec, "read_issue", _must_not_be_read)
+    assert check_spec.main(["--pr", "47"]) == 0
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param(["AGENTS.md"], id="agents-only"),
+        pytest.param(["README.md", "AGENTS.md"], id="readme-and-agents"),
+    ],
+)
+def test_rule6_main_fails_docs_branch_changing_agents_md_without_issue(
+    monkeypatch: pytest.MonkeyPatch, files: list[str]
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    monkeypatch.setattr(check_spec, "pr_changes", lambda pr: ("fix/docs-x", files))
+    monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Fixes a typo.")
+    monkeypatch.setattr(check_spec, "read_issue", lambda number: None)
+    assert check_spec.main(["--pr", "47"]) == 1
+
+
+def test_rule6_main_passes_process_file_change_with_approved_issue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GITHUB_REPOSITORY_OWNER", OWNER)
+    monkeypatch.setattr(check_spec, "pr_changes", lambda pr: ("fix/docs-x", ["AGENTS.md"]))
+    monkeypatch.setattr(check_spec, "pr_body", lambda pr: "Closes #46")
+    monkeypatch.setattr(check_spec, "read_issue", lambda number: _issue((_comment(),)))
+    assert check_spec.main(["--pr", "47"]) == 0
