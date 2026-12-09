@@ -105,3 +105,87 @@ def test_rule4_no_helper_name_is_defined_in_two_test_files() -> None:
 )
 def test_rule2_writing_tests_skill_states_the_pairwise_rule(phrase: str) -> None:
     assert phrase in _skill_text()
+
+
+# A test is named after a spec rule by its prefix: `test_rule3_...` and `test_r3_...` (rule 3),
+# a lettered rule id such as `test_n1_...` or `test_n4a_...` (rule N1, N4a), or a method of a
+# `TestRule3...` class. The id is "3" for a numbered rule and the lowercase id for a lettered one.
+RULE_TEST_NAME = re.compile(r"test_(?:rule|r)(\d+[a-z]?)_|test_([a-z]\d+[a-z]?)_")
+RULE_CLASS_NAME = re.compile(r"TestRule(\d+)")
+# The rule ids each test file under `tests/` names on `main`; a test file may not drop one.
+RULE_IDS_BY_FILE: dict[str, tuple[str, ...]] = {
+    "acceptance/test_attached_emails_acceptance.py": ("7", "8", "9"),
+    "acceptance/test_auth_acceptance.py": (
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "13"
+    ),
+    "acceptance/test_blob_storage_acceptance.py": ("7", "8", "9", "10", "11", "12", "13"),
+    "acceptance/test_case_detail_acceptance.py": (
+        "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"
+    ),
+    "acceptance/test_decisions_acceptance.py": (
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11",
+        "d1", "f1", "f2", "f3", "f4", "l1", "l2", "l3", "l4", "l5",
+        "n1", "n2", "n3", "n4", "n5", "s1", "z1", "z2", "z3",
+    ),
+    "acceptance/test_domain_acceptance.py": ("1", "2", "3", "4", "5", "7", "8"),
+    "acceptance/test_flags_acceptance.py": ("b1", "b2", "b3", "b4", "b5", "b6"),
+    "acceptance/test_inbound_blob_check_acceptance.py": ("10", "11", "12", "13"),
+    "acceptance/test_noise_signals_acceptance.py": ("1", "2", "3", "4", "5", "6"),
+    "acceptance/test_quarantine_acceptance.py": (
+        "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13"
+    ),
+    "acceptance/test_rerun_noise_acceptance.py": ("1", "2", "3", "4"),
+    "acceptance/test_services_acceptance.py": ("1", "2", "3", "4", "5", "6", "7", "8", "9"),
+    "acceptance/test_signature_images_acceptance.py": ("5", "6"),
+    "test_check_spec.py": ("1", "2", "3", "4"),
+    "test_core_filter.py": (
+        "a1", "f1", "f2", "f3", "f4", "f5", "n1", "n2", "n3", "n4", "n5", "n6",
+        "p1", "p2", "z1", "z2", "z3",
+    ),
+    "test_docs.py": ("1", "2", "3", "4", "5", "6", "7"),
+    "test_filter_cases.py": ("k1", "k2", "k3", "k4", "k5", "p1", "p2", "p3"),
+    "test_filter_delivery_reports.py": ("n4", "n4a", "n4b", "n4c"),
+    "test_test_suite.py": ("1", "2", "4"),
+}  # fmt: skip
+
+
+def _rule_id(test_name: str, class_rule: str | None) -> str | None:
+    match = RULE_TEST_NAME.match(test_name)
+    if match:
+        return match.group(1) or match.group(2)
+    return class_rule if test_name.startswith("test_") else None
+
+
+def _rule_ids_in(path: Path) -> set[str]:
+    ids: set[str | None] = set()
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            ids.add(_rule_id(node.name, None))
+        elif isinstance(node, ast.ClassDef):
+            class_match = RULE_CLASS_NAME.match(node.name)
+            class_rule = class_match.group(1) if class_match else None
+            for item in node.body:
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
+                    ids.add(_rule_id(item.name, class_rule))
+    return {rule_id for rule_id in ids if rule_id is not None}
+
+
+def _rule_ids_lost() -> list[str]:
+    problems: list[str] = []
+    for name, expected in sorted(RULE_IDS_BY_FILE.items()):
+        path = TESTS / name
+        if not path.is_file():
+            problems.append(f"tests/{name}: file is missing; a file with rule tests must stay")
+            continue
+        lost = sorted(set(expected) - _rule_ids_in(path))
+        if lost:
+            problems.append(f"tests/{name}: no test is named after rule(s) {lost}")
+    return problems
+
+
+def test_rule4_rule_id_mapping_is_not_empty() -> None:
+    assert len(RULE_IDS_BY_FILE) > 0
+
+
+def test_rule4_every_rule_keeps_a_test_named_after_it() -> None:
+    assert _rule_ids_lost() == []
