@@ -185,12 +185,9 @@ def test_service_layer_belongs_to_the_api_and_refactor_lanes(
     assert check_lane.lane_problems([path], lanes, ["core"]) != []
 
 
+@pytest.mark.parametrize("path", [".coderabbit.yaml", ".coderabbit/pre-merge-checks/spec-rules.md"])
 def test_coderabbit_config_belongs_to_the_shared_lane_only(
-    lanes: dict[str, tuple[str, ...]],
+    lanes: dict[str, tuple[str, ...]], path: str
 ) -> None:
-    owners = [
-        name
-        for name, patterns in lanes.items()
-        if check_lane.is_owned(".coderabbit.yaml", patterns)
-    ]
+    owners = [name for name, patterns in lanes.items() if check_lane.is_owned(path, patterns)]
     assert owners == ["shared"]
