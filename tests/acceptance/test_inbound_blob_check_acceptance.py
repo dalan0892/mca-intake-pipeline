@@ -118,10 +118,16 @@ def lock() -> Iterator[Callable[[Path], None]]:
 
 
 @pytest.mark.parametrize("role", [Role.FILTER, Role.HUMAN])
-def test_rule10_raw_sha256_without_its_file_is_422_and_writes_nothing(
-    clients: dict[Role, TestClient], session: Session, role: Role
+def test_rule10_raw_sha256_without_its_file_is_422_writes_nothing_and_leaks_nothing(
+    clients: dict[Role, TestClient],
+    session: Session,
+    blob_dir: Path,
+    tmp_path: Path,
+    role: Role,
 ) -> None:
-    sent = body(raw_sha256=sha256(RAW))
+    sha = sha256(RAW)
+    sent = body(raw_sha256=sha)
+    assert list(blob_dir.iterdir()) == []
     before = counts(session)
 
     response = clients[role].post("/inbound", json=sent)
@@ -134,18 +140,14 @@ def test_rule10_raw_sha256_without_its_file_is_422_and_writes_nothing(
         .where(InboundItemRecord.message_id == sent["message_id"])
     )
     assert stored == 0
-
-
-def test_rule10_raw_missing_in_an_empty_store_is_422(
-    filter_client: TestClient, session: Session, blob_dir: Path
-) -> None:
-    assert list(blob_dir.iterdir()) == []
-    before = counts(session)
-
-    response = filter_client.post("/inbound", json=body(raw_sha256=sha256(RAW)))
-
-    assert response.status_code == 422, response.text
-    assert counts(session) == before
+    assert_no_leak(
+        response,
+        str(blob_dir),
+        str(tmp_path),
+        blob_dir.name + "/",
+        f"{sha[:2]}/{sha[2:4]}",
+        "Statements attached",
+    )
 
 
 def test_rule10_stored_attachment_file_does_not_stand_in_for_the_raw_email(
@@ -160,24 +162,6 @@ def test_rule10_stored_attachment_file_does_not_stand_in_for_the_raw_email(
     assert response.status_code == 422, response.text
     assert counts(session) == before
     assert other != sha256(RAW)
-
-
-def test_rule10_error_detail_names_neither_the_blob_folder_nor_the_content(
-    filter_client: TestClient, blob_dir: Path, tmp_path: Path
-) -> None:
-    sha = sha256(RAW)
-
-    response = filter_client.post("/inbound", json=body(raw_sha256=sha))
-
-    assert response.status_code == 422, response.text
-    assert_no_leak(
-        response,
-        str(blob_dir),
-        str(tmp_path),
-        blob_dir.name + "/",
-        f"{sha[:2]}/{sha[2:4]}",
-        "Statements attached",
-    )
 
 
 def test_rule10_nothing_is_written_even_when_later_retried_with_the_file(
@@ -229,24 +213,14 @@ def test_rule11_raw_uploaded_through_put_blobs_is_201_and_stored(
 
 
 @pytest.mark.parametrize("role", [Role.FILTER, Role.HUMAN])
-def test_rule11_raw_placed_in_the_store_is_201(
+def test_rule11_raw_placed_in_the_store_is_201_and_attachment_files_are_not_checked(
     clients: dict[Role, TestClient], session: Session, blob_dir: Path, role: Role
 ) -> None:
     sha = place(blob_dir, RAW)
-
-    response = clients[role].post("/inbound", json=body(raw_sha256=sha))
-
+    files = [attachment(f"{n}.pdf", sha256(b"never stored %d" % n)) for n in range(3)]
+    response = clients[role].post("/inbound", json=body(raw_sha256=sha, attachments=files))
     assert response.status_code == 201, response.text
     assert row_state(session, response.json()["id"])["columns"]["raw_sha256"] == sha
-
-
-def test_rule11_attachment_files_are_not_checked(filter_client: TestClient, blob_dir: Path) -> None:
-    sha = place(blob_dir, RAW)
-    files = [attachment(f"{n}.pdf", sha256(b"never stored %d" % n)) for n in range(3)]
-
-    response = filter_client.post("/inbound", json=body(raw_sha256=sha, attachments=files))
-
-    assert response.status_code == 201, response.text
 
 
 def test_rule11_repeat_with_the_file_stored_is_200_duplicate_as_before(
