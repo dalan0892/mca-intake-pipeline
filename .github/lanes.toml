@@ -82,6 +82,7 @@ paths = [
     ".gitattributes",
     ".gitignore",
     ".coderabbit.yaml",
+    ".coderabbit/**",
     ".gitleaks.toml",
     ".gitleaks-dir.toml",
     ".gitleaksignore",
