@@ -226,6 +226,10 @@ An email with attachments is never noise, and neither is a delivery report of ou
 (`report-type=disposition-notification`) is not a delivery report. Header names, types,
 parameters, the `X-Apple-Action` value and the subject prefix are compared ignoring case.
 
+The noise signals are one table in `core/noise_signals.py`, one named row per signal; the first
+row that matches a header gives its label. Adding a noise signal is one row in
+`core/noise_signals.py` and its test.
+
 A thread or References match only gives a candidate case for the agent, because a broker
 can send a new company into an old thread.
 
