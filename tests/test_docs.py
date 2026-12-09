@@ -377,42 +377,75 @@ def test_r7_no_md_names_claude_as_author(md_files: list[str]) -> None:
     assert not hits, "authorship lines in md files:\n" + "\n".join(hits)
 
 
-# CodeRabbit reviews every PR against the spec issue it closes (`.coderabbit.yaml`, read as
-# text: no YAML parser is among the dependencies, and each rule is one fixed block).
+# CodeRabbit reviews every PR against its spec issue (`.coderabbit.yaml` and the `Spec rules`
+# check file, read as text: no YAML parser is among the dependencies).
 
 CODERABBIT_CONFIG = (ROOT / ".coderabbit.yaml").read_text(encoding="utf-8")
 AGENTS_MD_TEXT = " ".join(AGENTS_MD.read_text(encoding="utf-8").split())
 
 
-CODERABBIT_SPEC_BLOCK = """reviews:
-  assess_linked_issues: true
-  pre_merge_checks:
-    issue_assessment:
-      mode: error
-    custom_checks:
-      - name: Spec rules
-        mode: error
-        uses_linked_issues: true
-"""
-CODERABBIT_FAILS_WHEN = (
+SPEC_RULES_CHECK = ROOT / ".coderabbit" / "pre-merge-checks" / "spec-rules.md"
+SPEC_RULES_INSTRUCTIONS = (
+    "The issue this PR closes (`Closes #N`) is its approved spec, with numbered rules.",
+    "List every numbered rule of that issue.",
+    "For each, say whether the diff implements it and name the test that checks it.",
     "Fail when a rule is not implemented, when a rule has no test, or when the diff changes "
-    "behaviour that no rule asks for."
+    "behaviour that no rule asks for.",
+    "Fixes made for review comments within the spec's rules do not fail this check.",
+    "Docs, configuration and test-only changes that a rule names count as implemented by the "
+    "files the rule names.",
 )
+REPORT_LINE = re.compile(r"^report:.*$", re.MULTILINE)
 
 
-def test_coderabbit_config_assesses_the_linked_spec_and_fails_on_a_miss() -> None:
-    assert CODERABBIT_SPEC_BLOCK in CODERABBIT_CONFIG
+def _spec_rules_parts() -> tuple[str, str]:
+    """The check file's front matter and its whitespace-normalised body."""
+    _, front, body = SPEC_RULES_CHECK.read_text(encoding="utf-8").split("---\n", 2)
+    return front, " ".join(body.split())
 
 
-def test_spec_rules_check_fails_on_a_missing_untested_or_extra_rule() -> None:
-    assert CODERABBIT_FAILS_WHEN in " ".join(CODERABBIT_CONFIG.split())
+def test_rule1_agents_md_step_is_one_spec_issue_and_one_or_more_prs() -> None:
+    assert "One step is one PR" not in AGENTS_MD_TEXT
+
+
+@pytest.mark.parametrize("phrase", ["one spec issue", "one or more PRs", "Part of #N", "Closes #N"])
+def test_rule1_agents_md_names_the_step_wording(phrase: str) -> None:
+    assert phrase in AGENTS_MD_TEXT
+
+
+def test_rule2_spec_rules_check_file_starts_with_front_matter() -> None:
+    assert SPEC_RULES_CHECK.read_text(encoding="utf-8").startswith("---\n")
+
+
+def test_rule2_spec_rules_check_blocks_the_merge() -> None:
+    front, _ = _spec_rules_parts()
+    assert re.search(r"^mode: error\s*$", front, re.MULTILINE)
+
+
+def test_rule2_spec_rules_check_reports_to_the_platform() -> None:
+    front, _ = _spec_rules_parts()
+    assert REPORT_LINE.findall(front) in ([], ["report: platform"])
+
+
+@pytest.mark.parametrize("sentence", SPEC_RULES_INSTRUCTIONS)
+def test_rule2_spec_rules_check_keeps_the_instructions(sentence: str) -> None:
+    _, body = _spec_rules_parts()
+    assert sentence in body
+
+
+def test_rule2_coderabbit_config_has_no_inline_checks() -> None:
+    assert "custom_checks" not in CODERABBIT_CONFIG
 
 
 @pytest.mark.parametrize(
-    "phrase", ["List every numbered rule", "name the test", "review comments within the spec"]
+    "block",
+    [
+        "reviews:\n  assess_linked_issues: true\n",
+        "    issue_assessment:\n      mode: error\n",
+    ],
 )
-def test_spec_rules_check_instructions_name_rules_and_tests(phrase: str) -> None:
-    assert phrase in " ".join(CODERABBIT_CONFIG.split())
+def test_rule2_coderabbit_config_assesses_the_linked_issue(block: str) -> None:
+    assert block in CODERABBIT_CONFIG
 
 
 def test_coderabbit_reads_the_skills_as_guidelines() -> None:

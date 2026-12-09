@@ -38,9 +38,9 @@ and work logs are kept by the owner outside the repository.
 
 ## How a step is done
 
-**One step is one PR.** The owner (D) sets goals and approves every spec; the coordinator
-assigns steps, checks, opens the PR, merges and brings D only finished work; a test writer
-writes the acceptance tests; a lane implements the step.
+**One step is one spec issue and one or more PRs** (`Part of #N`, the last `Closes #N`). The owner
+(D) sets goals and approves every spec; the coordinator assigns steps, checks, opens the PRs, merges
+and brings D only finished work; a test writer writes acceptance tests; a lane implements the step.
 
 1. **Spec.** Before any change (a small fix too), a GitHub issue: why, what changes, numbered
    rules, done when, questions. D's comment `yes`/`да` makes it a contract: build exactly that;
