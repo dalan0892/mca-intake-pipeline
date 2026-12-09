@@ -465,6 +465,34 @@ def test_agents_md_blocks_the_merge_on_the_spec_checks(phrase: str) -> None:
     assert phrase in AGENTS_MD_TEXT
 
 
+# Spec format: the starting-a-step skill describes it, AGENTS.md points to it.
+
+STARTING_A_STEP_TEXT = " ".join(
+    (SKILLS_DIR / "starting-a-step" / "SKILL.md").read_text(encoding="utf-8").split()
+)
+
+
+def test_agents_md_points_to_the_spec_format() -> None:
+    assert "a GitHub issue in the spec format of the `starting-a-step` skill" in AGENTS_MD_TEXT
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "### Spec format",
+        "sections in this order: Why, What changes, Rules (numbered), Done when, "
+        "Not in this step, Questions",
+        "plain, short sentences; one idea per rule",
+        "each rule says what behaves how, not how the code does it",
+        "Leave out internal function names, line numbers, code and choices the implementer "
+        "can make alone",
+        "a list or a set of cases is a table",
+    ],
+)
+def test_starting_a_step_describes_the_spec_format(phrase: str) -> None:
+    assert phrase in STARTING_A_STEP_TEXT
+
+
 # Noise signals (spec #62, rule 3): adding a signal is one row and its test.
 
 
