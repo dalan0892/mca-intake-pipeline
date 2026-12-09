@@ -463,3 +463,11 @@ def test_coderabbit_reads_the_skills_as_guidelines() -> None:
 )
 def test_agents_md_blocks_the_merge_on_the_spec_checks(phrase: str) -> None:
     assert phrase in AGENTS_MD_TEXT
+
+
+# Noise signals (spec #62, rule 3): adding a signal is one row and its test.
+
+
+def test_architecture_says_a_noise_signal_is_one_row_and_its_test() -> None:
+    text = " ".join((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
+    assert "Adding a noise signal is one row in `core/noise_signals.py` and its test" in text

@@ -7,7 +7,7 @@ order, each with its `name` and `kind` (`auto_reply` or `bulk`, a mailing).
 rule 2: `noise_reason(item, has_candidate)` lives in that module and decides as the filter
 does: attachments and delivery reports are never noise, an auto-reply always is, a mailing only
 without a candidate case; the reason is the same word for word.
-rule 3: `docs/architecture.md` says adding a signal is one row and its test.
+rule 3: in `tests/test_docs.py` (it reads the docs, which the mutation run does not copy).
 
 The new module is imported inside a fixture, so each test fails on its own while it is missing.
 """
@@ -21,7 +21,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from factories import API_KEYS, ROOT, ListSource, mock_api
+from factories import API_KEYS, ListSource, mock_api
 from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.core.filter import REASON_LIMIT, run_filter
 from mca_intake.domain import Role
@@ -286,12 +286,3 @@ def test_rule2_noise_reason_agrees_with_the_filter(
 
     assert _run_filter(item, has_candidate=has_candidate) == (outcome, reason)
     assert noise_module.noise_reason(item, has_candidate=has_candidate) == reason
-
-
-# --- rule 3: adding a signal is one row and its test -----------------------------------------
-
-
-def test_rule3_architecture_says_a_signal_is_one_row_and_its_test() -> None:
-    text = " ".join((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
-
-    assert "Adding a noise signal is one row in `core/noise_signals.py` and its test" in text
