@@ -11,7 +11,8 @@ has a test that notices when the rule is gone. It is the coordinator's step in
 
 ## Steps
 
-1. **Start green.** On `feature/[step]` with the acceptance tests merged:
+1. **Start green.** On `feature/[step]` with the acceptance tests merged (a pure refactoring has
+   none: run the existing tests of the code it changes):
 
    ```bash
    make db
@@ -31,6 +32,7 @@ has a test that notices when the rule is gone. It is the coordinator's step in
 4. **Judge.** Every break must fail at least one test. A break that fails nothing means the
    rule is not tested: send it to the test writer as "rule N: breaking [what] fails no test",
    without the code. A break that fails only tests of another rule is worth a note too.
+   On a pure refactoring the test writer is called only for such breaks.
 5. **Repeat** after new tests arrive, for the breaks that failed nothing.
 
 ## The table for the PR

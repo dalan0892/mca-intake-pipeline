@@ -11,6 +11,10 @@ with `gh`; the edit time is the issue's GraphQL `lastEditedAt`, which changes on
 or title is edited, not when a comment is added. Exit code 0 when the spec is approved, 1
 otherwise, with one line per problem.
 
+A docs-only PR needs no spec: its branch starts with `fix/docs-` and it changes only `.md`
+files, none of them a process file (`AGENTS.md`, `CLAUDE.md`, or anything under `.claude/`,
+`.github/`, `.coderabbit/`).
+
 `--rerun-for-issue N` reruns the `Spec` job of the latest `ci.yml` run of every open PR that names
 issue N, so the owner's comment on the issue updates the check without a manual step. Exit code 0
 when every rerun started, 1 otherwise.
@@ -35,6 +39,10 @@ NOT_FOUND = "NOT_FOUND"
 CI_WORKFLOW = "ci.yml"
 SPEC_JOB = "Spec"
 PR_LIST_LIMIT = "1000"
+DOCS_BRANCH_PREFIX = "fix/docs-"
+DOCS_SUFFIX = ".md"
+PROCESS_FILES = frozenset({"AGENTS.md", "CLAUDE.md"})
+PROCESS_FOLDERS = (".claude/", ".github/", ".coderabbit/")
 ISSUE_QUERY = """
 query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -103,6 +111,23 @@ def is_approval(comment: Comment, owner: str, edited_at: datetime | None) -> boo
     return first.strip().lower().rstrip(".!") in APPROVALS
 
 
+def is_docs_only(branch: str, files: Sequence[str]) -> bool:
+    """Whether a PR takes the light path for docs: a `fix/docs-` branch changing only `.md` files.
+
+    A process file (`AGENTS.md`, `CLAUDE.md`, anything under `.claude/`, `.github/`,
+    `.coderabbit/`) keeps the PR on the full path.
+    """
+    if not branch.startswith(DOCS_BRANCH_PREFIX) or not files:
+        return False
+    return all(_is_plain_doc(path) for path in files)
+
+
+def _is_plain_doc(path: str) -> bool:
+    if not path.endswith(DOCS_SUFFIX) or path in PROCESS_FILES:
+        return False
+    return not path.startswith(PROCESS_FOLDERS)
+
+
 def spec_problems(body: str, issue: Issue | None, owner: str) -> list[str]:
     """Everything wrong with a PR's link to its approved spec; empty when it is fine."""
     number = linked_issue(body)
@@ -135,6 +160,16 @@ def pr_body(pr: int) -> str:
     """The body of a pull request of the current repository."""
     body = _gh_json(["pr", "view", str(pr), "--json", "body"]).get("body")
     return body if isinstance(body, str) else ""
+
+
+def pr_changes(pr: int) -> tuple[str, list[str]]:
+    """The head branch of a pull request and the paths of the files it changes."""
+    branch = _gh_json(["pr", "view", str(pr), "--json", "headRefName"]).get("headRefName")
+    out = subprocess.run(
+        ["gh", "pr", "diff", str(pr), "--name-only"], check=True, capture_output=True, text=True
+    ).stdout
+    files = [line for line in out.splitlines() if line]
+    return (branch if isinstance(branch, str) else ""), files
 
 
 def open_prs() -> list[tuple[int, str, str]]:
@@ -238,6 +273,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.rerun_for_issue is not None:
         return rerun_for_issue(args.rerun_for_issue)
 
+    branch, files = pr_changes(args.pr)
+    if is_docs_only(branch, files):
+        sys.stdout.write(f"{branch} changes only docs: no spec needed\n")
+        return 0
     owner = os.environ.get(OWNER_ENV, "")
     if not owner:
         sys.stderr.write(f"::error::{OWNER_ENV} is not set\n")
