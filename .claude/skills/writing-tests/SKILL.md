@@ -24,9 +24,12 @@ The rules on tests are in [AGENTS.md](../../../AGENTS.md), "Python conventions" 
 - Inputs come from `tests/factories.py`: `email(...)`, `post_email(client, ...)`,
   `seed_case(session, ...)`, `seed_email(...)`, `seed_flag(...)`, `bearer(role)`,
   `new_message_id()`, `ListSource`. Override only the fields the test is about.
-- A helper two test files need goes into `tests/factories.py` (test writer's lane); a helper
-  for one file stays a short function in that file.
-- Factories build inputs only; they hold no assertions about behaviour.
+- A helper two test files need goes into `tests/factories.py` (test writer's lane), a fixture
+  two test files need into `tests/conftest.py`; a helper for one file stays a short function
+  in that file. No function name (other than `test_*`) is defined at module level in two files
+  under `tests/`: a helper of one file that differs from a shared one gets its own name.
+- Factories build inputs only; they hold no assertions about behaviour, apart from the shared
+  check `assert_invalid`.
 - Exam emails are read from `tests/fixtures/` (`FIXTURES` in the factories).
 
 ## Parametrize
