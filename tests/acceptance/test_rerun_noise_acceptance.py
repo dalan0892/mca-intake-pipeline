@@ -11,7 +11,6 @@ need no database.
 """
 
 import dataclasses
-import hashlib
 import json
 import uuid
 from collections.abc import Callable
@@ -26,7 +25,7 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from factories import API_KEYS, FIXTURES, ListSource, seed_case
+from factories import API_KEYS, FIXTURES, ListSource, seed_case, sha256
 from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import (
@@ -52,11 +51,7 @@ PDF = Attachment("bank.pdf", "application/pdf", b"%PDF-1 statement")
 CSV = Attachment("ledger.csv", "text/csv", b"a,b\n1,2\n")
 
 
-def sha(attachment: Attachment) -> str:
-    return hashlib.sha256(attachment.content).hexdigest()
-
-
-def email(
+def rerun_email(
     *headers: tuple[str, str],
     message_id: str | None = None,
     references: tuple[str, ...] = (),
@@ -79,7 +74,7 @@ def email(
     )
 
 
-def stored(item: InboundItem, classification: str | None = None, **changes: Any) -> StoredEmail:
+def stored_of(item: InboundItem, classification: str | None = None, **changes: Any) -> StoredEmail:
     """What the API keeps of `item`, with `changes` applied."""
     values: dict[str, Any] = {
         "classification": classification,
@@ -96,7 +91,10 @@ def stored(item: InboundItem, classification: str | None = None, **changes: Any)
 
 def test_rule1_stored_email_is_a_frozen_dataclass_with_the_contract_fields() -> None:
     value = StoredEmail(
-        classification=None, headers=HEADERS, attachment_sha256s=(sha(PDF),), raw_sha256=None
+        classification=None,
+        headers=HEADERS,
+        attachment_sha256s=(sha256(PDF.content),),
+        raw_sha256=None,
     )
 
     assert dataclasses.is_dataclass(StoredEmail)
@@ -111,28 +109,28 @@ def test_rule1_stored_email_is_a_frozen_dataclass_with_the_contract_fields() -> 
 
 
 def test_rule1_email_with_its_own_headers_and_attachments_is_the_same() -> None:
-    item = email(*HEADERS, attachments=(PDF, CSV))
+    item = rerun_email(*HEADERS, attachments=(PDF, CSV))
 
-    assert same_email(item, stored(item)) is True
+    assert same_email(item, stored_of(item)) is True
 
 
 def test_rule1_email_without_headers_or_attachments_matches_an_empty_stored_email() -> None:
-    item = email()
+    item = rerun_email()
 
-    assert same_email(item, stored(item, headers=(), attachment_sha256s=())) is True
+    assert same_email(item, stored_of(item, headers=(), attachment_sha256s=())) is True
 
 
 @pytest.mark.parametrize("classification", [None, "noise", "new_application", "reply"])
 def test_rule1_classification_of_the_stored_email_does_not_change_sameness(
     classification: str | None,
 ) -> None:
-    item = email(*HEADERS, attachments=(PDF,))
+    item = rerun_email(*HEADERS, attachments=(PDF,))
 
-    assert same_email(item, stored(item, classification)) is True
+    assert same_email(item, stored_of(item, classification)) is True
 
 
 def test_rule1_fields_outside_headers_and_attachment_hashes_do_not_change_sameness() -> None:
-    item = email(*HEADERS, attachments=(PDF,))
+    item = rerun_email(*HEADERS, attachments=(PDF,))
     other = replace(
         item,
         external_id="sha256:" + "c" * 64,
@@ -142,7 +140,7 @@ def test_rule1_fields_outside_headers_and_attachment_hashes_do_not_change_samene
         attachments=(Attachment("renamed.bin", "application/octet-stream", PDF.content),),
     )
 
-    assert same_email(other, stored(item)) is True
+    assert same_email(other, stored_of(item)) is True
 
 
 OTHER_HEADERS: dict[str, tuple[tuple[str, str], ...]] = {
@@ -161,32 +159,32 @@ OTHER_HEADERS: dict[str, tuple[tuple[str, str], ...]] = {
 def test_rule1_other_headers_are_not_the_same_email(
     headers: tuple[tuple[str, str], ...],
 ) -> None:
-    item = email(*HEADERS, attachments=(PDF,))
+    item = rerun_email(*HEADERS, attachments=(PDF,))
 
-    assert same_email(item, stored(item, headers=headers)) is False
-    assert same_email(replace(item, headers=headers), stored(item)) is False
+    assert same_email(item, stored_of(item, headers=headers)) is False
+    assert same_email(replace(item, headers=headers), stored_of(item)) is False
 
 
 OTHER_FILES: dict[str, tuple[str, ...]] = {
-    "order_differs": (sha(CSV), sha(PDF)),
-    "one_more_file": (sha(PDF), sha(CSV), sha(CSV)),
-    "one_file_less": (sha(PDF),),
-    "other_file": (sha(PDF), "0" * 64),
+    "order_differs": (sha256(CSV.content), sha256(PDF.content)),
+    "one_more_file": (sha256(PDF.content), sha256(CSV.content), sha256(CSV.content)),
+    "one_file_less": (sha256(PDF.content),),
+    "other_file": (sha256(PDF.content), "0" * 64),
     "no_files": (),
 }
 
 
 @pytest.mark.parametrize("hashes", OTHER_FILES.values(), ids=OTHER_FILES.keys())
 def test_rule1_other_attachment_hashes_are_not_the_same_email(hashes: tuple[str, ...]) -> None:
-    item = email(*HEADERS, attachments=(PDF, CSV))
+    item = rerun_email(*HEADERS, attachments=(PDF, CSV))
 
-    assert same_email(item, stored(item, attachment_sha256s=hashes)) is False
+    assert same_email(item, stored_of(item, attachment_sha256s=hashes)) is False
 
 
 def test_rule1_stored_hashes_without_attachments_on_the_email_are_not_the_same() -> None:
-    item = email(*HEADERS)
+    item = rerun_email(*HEADERS)
 
-    assert same_email(item, stored(item, attachment_sha256s=(sha(PDF),))) is False
+    assert same_email(item, stored_of(item, attachment_sha256s=(sha256(PDF.content),))) is False
 
 
 # --- stored_email: parsing of GET /inbound/{id} ---------------------------------------------
@@ -354,7 +352,7 @@ class FakeApi:
 
 
 def test_rule2_fake_same_undecided_auto_reply_is_noise_with_one_decision() -> None:
-    item = email(*AUTO_REPLY)
+    item = rerun_email(*AUTO_REPLY)
     fake = FakeApi(item)
 
     result = fake.run(item)
@@ -368,7 +366,7 @@ def test_rule2_fake_same_undecided_auto_reply_is_noise_with_one_decision() -> No
 
 
 def test_rule2_fake_same_undecided_auto_reply_records_the_candidate_case() -> None:
-    item = email(*AUTO_REPLY, references=(CASE_THREAD,))
+    item = rerun_email(*AUTO_REPLY, references=(CASE_THREAD,))
     fake = FakeApi(item)
     fake.candidates = [CASE, uuid.uuid4()]
 
@@ -380,7 +378,7 @@ def test_rule2_fake_same_undecided_auto_reply_records_the_candidate_case() -> No
 
 
 def test_rule2_fake_same_undecided_email_without_noise_signs_goes_to_the_agent() -> None:
-    item = email(("Subject", "Application"))
+    item = rerun_email(("Subject", "Application"))
     fake = FakeApi(item)
     fake.candidates = [CASE]
 
@@ -391,7 +389,7 @@ def test_rule2_fake_same_undecided_email_without_noise_signs_goes_to_the_agent()
 
 
 def test_rule2_fake_same_undecided_auto_reply_with_a_file_is_not_noise() -> None:
-    item = email(*AUTO_REPLY, attachments=(PDF,))
+    item = rerun_email(*AUTO_REPLY, attachments=(PDF,))
     fake = FakeApi(item)
 
     assert fake.run(item).outcome == "agent"
@@ -410,7 +408,7 @@ def test_rule2_fake_same_undecided_auto_reply_with_a_file_is_not_noise() -> None
 def test_rule3_fake_copy_with_other_headers_goes_to_the_agent(
     copy_of: Callable[[InboundItem], InboundItem],
 ) -> None:
-    fake = FakeApi(email(*AUTO_REPLY))
+    fake = FakeApi(rerun_email(*AUTO_REPLY))
 
     result = fake.run(copy_of(fake.kept))
 
@@ -419,7 +417,7 @@ def test_rule3_fake_copy_with_other_headers_goes_to_the_agent(
 
 
 def test_rule3_fake_copy_with_added_auto_reply_signs_goes_to_the_agent() -> None:
-    fake = FakeApi(email(("Subject", "Application")))
+    fake = FakeApi(rerun_email(("Subject", "Application")))
 
     result = fake.run(replace(fake.kept, headers=(*fake.kept.headers, *AUTO_REPLY)))
 
@@ -428,7 +426,7 @@ def test_rule3_fake_copy_with_added_auto_reply_signs_goes_to_the_agent() -> None
 
 
 def test_rule3_fake_copy_without_the_stored_files_goes_to_the_agent() -> None:
-    fake = FakeApi(email(*AUTO_REPLY, attachments=(PDF,)))
+    fake = FakeApi(rerun_email(*AUTO_REPLY, attachments=(PDF,)))
 
     result = fake.run(replace(fake.kept, attachments=()))
 
@@ -440,7 +438,7 @@ def test_rule3_fake_copy_without_the_stored_files_goes_to_the_agent() -> None:
 def test_rule4_fake_decided_duplicate_makes_no_candidates_or_decision_call(
     classification: str,
 ) -> None:
-    item = email(*AUTO_REPLY)
+    item = rerun_email(*AUTO_REPLY)
     fake = FakeApi(item, classification=classification)
 
     result = fake.run(item)
@@ -456,24 +454,7 @@ def test_rule4_fake_decided_duplicate_makes_no_candidates_or_decision_call(
 # --- rules 2-4 on the real API --------------------------------------------------------------
 
 
-@pytest.fixture
-def filter_client(client_as: Callable[[Role], TestClient]) -> TestClient:
-    return client_as(Role.FILTER)
-
-
-@pytest.fixture
-def requests(filter_client: TestClient) -> list[httpx.Request]:
-    sent: list[httpx.Request] = []
-    filter_client.event_hooks = {"request": [sent.append], "response": []}
-    return sent
-
-
-@pytest.fixture
-def api(filter_client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
-    return IntakeApiClient(filter_client)
-
-
-def decision_calls(requests: list[httpx.Request]) -> list[httpx.Request]:
+def decision_requests(requests: list[httpx.Request]) -> list[httpx.Request]:
     return [r for r in requests if r.url.path.endswith("/decision")]
 
 
@@ -489,7 +470,7 @@ def record(session: Session, item_id: uuid.UUID | None) -> InboundItemRecord:
     return found
 
 
-def crash_after_store(api: IntakeApiClient, item: InboundItem) -> uuid.UUID:
+def crash_after_raw_store(api: IntakeApiClient, item: InboundItem) -> uuid.UUID:
     """The filter stored `item` and stopped before it recorded anything for it.
 
     As the filter does, the raw email's file is uploaded before the email is stored.
@@ -505,15 +486,15 @@ def crash_after_store(api: IntakeApiClient, item: InboundItem) -> uuid.UUID:
 def test_stored_email_reads_back_what_the_api_stored(
     api: IntakeApiClient, client: TestClient
 ) -> None:
-    item = email(*HEADERS, ("X-Autoreply", "yes"), attachments=(CSV, PDF))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(*HEADERS, ("X-Autoreply", "yes"), attachments=(CSV, PDF))
+    item_id = crash_after_raw_store(api, item)
 
     got = api.stored_email(item_id)
 
     assert got == StoredEmail(
         classification=None,
         headers=item.headers,
-        attachment_sha256s=(sha(CSV), sha(PDF)),
+        attachment_sha256s=(sha256(CSV.content), sha256(PDF.content)),
         raw_sha256=None,
     )
     assert same_email(item, got) is True
@@ -524,7 +505,7 @@ def test_stored_email_reads_back_what_the_api_stored(
 def test_stored_email_shows_the_classification_once_decided(
     api: IntakeApiClient,
 ) -> None:
-    item = email(*AUTO_REPLY)
+    item = rerun_email(*AUTO_REPLY)
     (first,) = run_filter(ListSource(item), api)
     assert first.inbound_item_id is not None
 
@@ -535,15 +516,15 @@ def test_stored_email_shows_the_classification_once_decided(
 def test_rule2_auto_reply_stored_before_a_crash_is_noise_on_rerun_with_one_decision(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    item = email(("Subject", "Away"), ("Auto-Submitted", "auto-replied"))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(("Subject", "Away"), ("Auto-Submitted", "auto-replied"))
+    item_id = crash_after_raw_store(api, item)
     requests.clear()
 
     (result,) = run_filter(ListSource(item), api)
 
     assert (result.outcome, result.inbound_item_id) == ("noise", item_id)
     assert result.reason == "Auto-Submitted: auto-replied"
-    assert len(decision_calls(requests)) == 1
+    assert len(decision_requests(requests)) == 1
     assert noise_events(session) == 1
     stored_row = record(session, item_id)
     assert (stored_row.decision, stored_row.classification) == ("noise", "noise")
@@ -553,8 +534,8 @@ def test_rule2_auto_reply_stored_before_a_crash_is_noise_on_rerun_with_one_decis
 def test_rule2_rerun_after_the_noise_rerun_is_a_duplicate_and_records_nothing_more(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    item = email(*AUTO_REPLY)
-    crash_after_store(api, item)
+    item = rerun_email(*AUTO_REPLY)
+    crash_after_raw_store(api, item)
     (noise,) = run_filter(ListSource(item), api)
     requests.clear()
 
@@ -562,7 +543,7 @@ def test_rule2_rerun_after_the_noise_rerun_is_a_duplicate_and_records_nothing_mo
 
     assert noise.outcome == "noise"
     assert (again.outcome, again.inbound_item_id) == ("duplicate", noise.inbound_item_id)
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert noise_events(session) == 1
 
 
@@ -571,13 +552,13 @@ def test_rule2_exam_case_8_auto_reply_stored_before_a_crash_is_noise_on_rerun(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
     item = parse_eml(FIXTURES / "case_08/01_auto_reply.eml", source="folder")
-    item_id = crash_after_store(api, item)
+    item_id = crash_after_raw_store(api, item)
     requests.clear()
 
     (result,) = run_filter(ListSource(item), api)
 
     assert (result.outcome, result.inbound_item_id) == ("noise", item_id)
-    assert len(decision_calls(requests)) == 1
+    assert len(decision_requests(requests)) == 1
     assert record(session, item_id).classification == "noise"
 
 
@@ -586,15 +567,15 @@ def test_rule2_auto_reply_in_a_case_thread_records_noise_with_the_candidate_case
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
     case_id = seed_case(session, thread_key=CASE_THREAD)
-    item = email(*AUTO_REPLY, references=(CASE_THREAD,))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(*AUTO_REPLY, references=(CASE_THREAD,))
+    item_id = crash_after_raw_store(api, item)
     requests.clear()
 
     (result,) = run_filter(ListSource(item), api)
 
     assert (result.outcome, result.candidate_case_ids) == ("noise", (case_id,))
-    assert len(decision_calls(requests)) == 1
-    assert json.loads(decision_calls(requests)[0].content)["case_id"] == str(case_id)
+    assert len(decision_requests(requests)) == 1
+    assert json.loads(decision_requests(requests)[0].content)["case_id"] == str(case_id)
     stored_row = record(session, item_id)
     assert (stored_row.classification, stored_row.case_id) == ("noise", case_id)
 
@@ -603,8 +584,8 @@ def test_rule2_auto_reply_in_a_case_thread_records_noise_with_the_candidate_case
 def test_rule2_mailing_without_a_case_stored_before_a_crash_is_noise_on_rerun(
     api: IntakeApiClient, session: Session
 ) -> None:
-    item = email(("List-Id", "<news.x.example>"), ("Precedence", "bulk"))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(("List-Id", "<news.x.example>"), ("Precedence", "bulk"))
+    item_id = crash_after_raw_store(api, item)
 
     (result,) = run_filter(ListSource(item), api)
 
@@ -617,14 +598,14 @@ def test_rule2_mailing_in_a_case_thread_stored_before_a_crash_goes_to_the_agent(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
     case_id = seed_case(session, thread_key=CASE_THREAD)
-    item = email(("Precedence", "bulk"), references=(CASE_THREAD,))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(("Precedence", "bulk"), references=(CASE_THREAD,))
+    item_id = crash_after_raw_store(api, item)
     requests.clear()
 
     (result,) = run_filter(ListSource(item), api)
 
     assert (result.outcome, result.candidate_case_ids) == ("agent", (case_id,))
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert record(session, item_id).classification is None
 
 
@@ -632,7 +613,7 @@ def test_rule2_mailing_in_a_case_thread_stored_before_a_crash_goes_to_the_agent(
 def test_rule2_same_email_without_noise_signs_goes_to_the_agent_again(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    item = email(("Subject", "Application for Marbleton Deli"), attachments=(PDF,))
+    item = rerun_email(("Subject", "Application for Marbleton Deli"), attachments=(PDF,))
     (first,) = run_filter(ListSource(item), api)
     requests.clear()
 
@@ -640,7 +621,7 @@ def test_rule2_same_email_without_noise_signs_goes_to_the_agent_again(
 
     assert first.outcome == "agent"
     assert (again.outcome, again.inbound_item_id) == ("agent", first.inbound_item_id)
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert record(session, first.inbound_item_id).classification is None
 
 
@@ -648,14 +629,14 @@ def test_rule2_same_email_without_noise_signs_goes_to_the_agent_again(
 def test_rule2_auto_reply_with_a_file_stored_before_a_crash_goes_to_the_agent(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    item = email(*AUTO_REPLY, attachments=(PDF,))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(*AUTO_REPLY, attachments=(PDF,))
+    item_id = crash_after_raw_store(api, item)
     requests.clear()
 
     (result,) = run_filter(ListSource(item), api)
 
     assert result.outcome == "agent"
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert record(session, item_id).classification is None
 
 
@@ -678,14 +659,14 @@ def test_rule3_copy_with_other_headers_of_an_auto_reply_stored_before_a_crash_go
     requests: list[httpx.Request],
     copy_of: Callable[[InboundItem], InboundItem],
 ) -> None:
-    original = email(("Auto-Submitted", "auto-replied"), ("Subject", "Away"))
-    item_id = crash_after_store(api, original)
+    original = rerun_email(("Auto-Submitted", "auto-replied"), ("Subject", "Away"))
+    item_id = crash_after_raw_store(api, original)
     requests.clear()
 
     (result,) = run_filter(ListSource(copy_of(original)), api)
 
     assert (result.outcome, result.inbound_item_id, result.reason) == ("agent", item_id, "")
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert noise_events(session) == 0
     assert record(session, item_id).classification is None
 
@@ -694,15 +675,15 @@ def test_rule3_copy_with_other_headers_of_an_auto_reply_stored_before_a_crash_go
 def test_rule3_copy_with_the_same_key_and_added_auto_reply_signs_goes_to_the_agent(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    original = email(("Subject", "Application"))
-    item_id = crash_after_store(api, original)
+    original = rerun_email(("Subject", "Application"))
+    item_id = crash_after_raw_store(api, original)
     requests.clear()
 
     copy = replace(original, headers=(*original.headers, ("Auto-Submitted", "auto-replied")))
     (result,) = run_filter(ListSource(copy), api)
 
     assert (result.outcome, result.inbound_item_id) == ("agent", item_id)
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert record(session, item_id).classification is None
 
 
@@ -710,14 +691,14 @@ def test_rule3_copy_with_the_same_key_and_added_auto_reply_signs_goes_to_the_age
 def test_rule3_copy_without_the_files_of_an_auto_reply_stored_before_a_crash_goes_to_the_agent(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    original = email(*AUTO_REPLY, attachments=(PDF,))
-    item_id = crash_after_store(api, original)
+    original = rerun_email(*AUTO_REPLY, attachments=(PDF,))
+    item_id = crash_after_raw_store(api, original)
     requests.clear()
 
     (result,) = run_filter(ListSource(replace(original, attachments=())), api)
 
     assert (result.outcome, result.inbound_item_id) == ("agent", item_id)
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert record(session, item_id).classification is None
 
 
@@ -733,14 +714,14 @@ def test_rule3_copy_with_other_files_goes_to_the_agent(
     requests: list[httpx.Request],
     files: tuple[Attachment, ...],
 ) -> None:
-    original = email(*AUTO_REPLY, attachments=(PDF, CSV))
-    item_id = crash_after_store(api, original)
+    original = rerun_email(*AUTO_REPLY, attachments=(PDF, CSV))
+    item_id = crash_after_raw_store(api, original)
     requests.clear()
 
     (result,) = run_filter(ListSource(replace(original, attachments=files)), api)
 
     assert (result.outcome, result.inbound_item_id) == ("agent", item_id)
-    assert decision_calls(requests) == []
+    assert decision_requests(requests) == []
     assert record(session, item_id).classification is None
 
 
@@ -748,7 +729,7 @@ def test_rule3_copy_with_other_files_goes_to_the_agent(
 def test_rule4_rerun_of_a_noise_email_is_a_duplicate_with_no_candidates_or_decision_call(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    item = email(*AUTO_REPLY)
+    item = rerun_email(*AUTO_REPLY)
     (first,) = run_filter(ListSource(item), api)
     requests.clear()
 
@@ -771,7 +752,7 @@ def test_rule4_rerun_of_a_noise_email_is_a_duplicate_with_no_candidates_or_decis
 def test_rule4_copy_with_other_headers_of_a_decided_email_is_a_duplicate(
     api: IntakeApiClient, session: Session, requests: list[httpx.Request]
 ) -> None:
-    item = email(*AUTO_REPLY)
+    item = rerun_email(*AUTO_REPLY)
     (first,) = run_filter(ListSource(item), api)
     requests.clear()
 
@@ -787,8 +768,8 @@ def test_rule4_email_decided_by_someone_else_is_a_duplicate_even_if_it_is_noise(
     api: IntakeApiClient, client: TestClient, session: Session, requests: list[httpx.Request]
 ) -> None:
     case_id = seed_case(session, thread_key=CASE_THREAD)
-    item = email(*AUTO_REPLY, references=(CASE_THREAD,))
-    item_id = crash_after_store(api, item)
+    item = rerun_email(*AUTO_REPLY, references=(CASE_THREAD,))
+    item_id = crash_after_raw_store(api, item)
     decided = client.post(
         f"/inbound/{item_id}/decision",
         json={

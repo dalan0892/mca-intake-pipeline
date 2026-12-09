@@ -74,7 +74,7 @@ def _fitting_decision(draw: st.DrawFn, case_ids: tuple[str, ...]) -> dict[str, A
 
 
 @st.composite
-def decision_body(draw: st.DrawFn, case_ids: tuple[str, ...] = ()) -> tuple[Role, dict[str, Any]]:
+def decision_bodies(draw: st.DrawFn, case_ids: tuple[str, ...] = ()) -> tuple[Role, dict[str, Any]]:
     """The role whose key sends a decision, and its body: mostly one that fits its kind,
     sometimes with one field broken. An author named in the body is a broken field.
     """
@@ -104,7 +104,7 @@ def decision_body(draw: st.DrawFn, case_ids: tuple[str, ...] = ()) -> tuple[Role
     return role, body
 
 
-@given(decision_body())
+@given(decision_bodies())
 def test_an_accepted_decision_fits_the_database_checks(drawn: tuple[Role, dict[str, Any]]) -> None:
     _, body = drawn
     try:
@@ -120,7 +120,7 @@ def test_an_accepted_decision_fits_the_database_checks(drawn: tuple[Role, dict[s
         assert decision.classification is not None
 
 
-def counts(session: Session) -> tuple[int, ...]:
+def row_counts(session: Session) -> tuple[int, ...]:
     tables = (Case, CaseFlag, Event)
     return tuple(session.scalar(select(func.count()).select_from(t)) or 0 for t in tables)
 
@@ -147,7 +147,7 @@ CLOSED_CASE = "00000000-0000-4000-8000-000000000002"
 
 @pytest.mark.db
 @settings(max_examples=80)
-@given(decision_body(case_ids=(OPEN_CASE, CLOSED_CASE)))
+@given(decision_bodies(case_ids=(OPEN_CASE, CLOSED_CASE)))
 def test_a_decision_never_gives_a_server_error_and_a_refusal_writes_nothing(
     migrated_engine: Engine, drawn: tuple[Role, dict[str, Any]]
 ) -> None:
@@ -157,21 +157,21 @@ def test_a_decision_never_gives_a_server_error_and_a_refusal_writes_nothing(
         session.add(Case(id=uuid.UUID(CLOSED_CASE), source="folder", status="closed"))
         item_id = stored_email(session)
         session.commit()  # a refused request rolls its session back: keep the seed apart
-        before = counts(session)
+        before = row_counts(session)
         response = client.post(f"/inbound/{item_id}/decision", json=body)
         event(f"status {response.status_code}")
         assert response.status_code in (200, 201, 404, 409, 422), response.text
         if response.status_code >= 400:
-            assert counts(session) == before
+            assert row_counts(session) == before
             stored = session.get(InboundItemRecord, item_id)
             assert stored is not None
             assert stored.decision is None
             return
-        after = counts(session)
+        after = row_counts(session)
         repeat = client.post(f"/inbound/{item_id}/decision", json=body)
         assert repeat.status_code == 200, repeat.text
         assert repeat.json()["duplicate"] is True
-        assert counts(session) == after
+        assert row_counts(session) == after
 
 
 @st.composite
@@ -225,18 +225,18 @@ def test_a_flag_never_gives_a_server_error_and_a_refusal_writes_nothing(
         session.add(Case(id=uuid.UUID(CLOSED_CASE), source="folder", status="closed"))
         stored_email(session, uuid.UUID(ITEM))
         session.commit()  # a refused request rolls its session back: keep the seed apart
-        before = counts(session)
+        before = row_counts(session)
         response = client.post("/flags", json=body)
         event(f"status {response.status_code}")
         assert response.status_code in (200, 201, 404, 422), response.text
         if response.status_code >= 400:
-            assert counts(session) == before
+            assert row_counts(session) == before
             return
-        after = counts(session)
+        after = row_counts(session)
         repeat = client.post("/flags", json=body)
         assert repeat.status_code == 200, repeat.text
         assert repeat.json()["duplicate"] is True
-        assert counts(session) == after
+        assert row_counts(session) == after
 
 
 NUL_BODIES = {

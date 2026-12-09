@@ -17,7 +17,7 @@ BOUNDARY = "b1"
 INNER = "b2"
 
 
-def image_part(
+def inline_image(
     *,
     content_id: str | None = "<image001.png@01DB0000.ABCD>",
     disposition: str = 'inline; filename="image001.png"',
@@ -38,7 +38,7 @@ def html_part(html: str, *, extra: str = "") -> str:
     return "\r\n".join([*headers, "", html, ""])
 
 
-def pdf_part() -> str:
+def pdf_attachment() -> str:
     return "\r\n".join(
         [
             "Content-Type: application/pdf",
@@ -51,7 +51,7 @@ def pdf_part() -> str:
     )
 
 
-def multipart(subtype: str, boundary: str, parts: list[str]) -> str:
+def multipart_body(subtype: str, boundary: str, parts: list[str]) -> str:
     body = "".join(f"--{boundary}\r\n{part}\r\n" for part in parts)
     return f"Content-Type: multipart/{subtype}; boundary={boundary}\r\n\r\n{body}--{boundary}--\r\n"
 
@@ -71,10 +71,10 @@ def email_bytes(root: str) -> bytes:
 
 
 def related(html: str, image: str, *, extra: str = "") -> str:
-    return multipart("related", BOUNDARY, [html_part(html, extra=extra), image])
+    return multipart_body("related", BOUNDARY, [html_part(html, extra=extra), image])
 
 
-def read(tmp_path: Path, root: str) -> InboundItem:
+def read_root(tmp_path: Path, root: str) -> InboundItem:
     path = tmp_path / "a.eml"
     path.write_bytes(email_bytes(root))
     return parse_eml(path, source="folder")
@@ -88,7 +88,7 @@ LOGO_HTML = '<p>Away</p><img src="cid:image001.png@01DB0000.ABCD">'
 
 
 def test_logo_referenced_from_html_is_not_attachment(tmp_path: Path) -> None:
-    item = read(tmp_path, related(LOGO_HTML, image_part()))
+    item = read_root(tmp_path, related(LOGO_HTML, inline_image()))
 
     assert item.attachments == ()
     assert "image/png" in item.part_types
@@ -98,29 +98,29 @@ def test_logo_referenced_from_html_is_not_attachment(tmp_path: Path) -> None:
 def test_percent_encoded_reference_matches_content_id(tmp_path: Path) -> None:
     html = '<img src="cid:image%30%30%31.png%4001DB0000.ABCD">'
 
-    assert read(tmp_path, related(html, image_part())).attachments == ()
+    assert read_root(tmp_path, related(html, inline_image())).attachments == ()
 
 
 def test_reference_without_quotes_or_in_css_matches(tmp_path: Path) -> None:
     unquoted = "<img src=cid:image001.png@01DB0000.ABCD>"
     css = '<div style="background:url(cid:image001.png@01DB0000.ABCD)">x</div>'
 
-    assert read(tmp_path, related(unquoted, image_part())).attachments == ()
-    assert read(tmp_path, related(css, image_part())).attachments == ()
+    assert read_root(tmp_path, related(unquoted, inline_image())).attachments == ()
+    assert read_root(tmp_path, related(css, inline_image())).attachments == ()
 
 
 def test_character_reference_in_reference_is_decoded(tmp_path: Path) -> None:
     html = '<img src="cid:image001.png&#64;01DB0000.ABCD">'
 
-    assert read(tmp_path, related(html, image_part())).attachments == ()
+    assert read_root(tmp_path, related(html, inline_image())).attachments == ()
 
 
 def test_reference_in_style_element_and_background_matches(tmp_path: Path) -> None:
     style = "<style>td { background: url('cid:image001.png@01DB0000.ABCD') }</style><td>x</td>"
     background = '<table><td background="cid:image001.png@01DB0000.ABCD">x</td></table>'
 
-    assert read(tmp_path, related(style, image_part())).attachments == ()
-    assert read(tmp_path, related(background, image_part())).attachments == ()
+    assert read_root(tmp_path, related(style, inline_image())).attachments == ()
+    assert read_root(tmp_path, related(background, inline_image())).attachments == ()
 
 
 def test_cid_text_outside_resource_locations_does_not_count(tmp_path: Path) -> None:
@@ -129,13 +129,13 @@ def test_cid_text_outside_resource_locations_does_not_count(tmp_path: Path) -> N
     link = '<a href="cid:image001.png@01DB0000.ABCD">logo</a>'
 
     for html in (prose, comment, link):
-        assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+        assert names(read_root(tmp_path, related(html, inline_image()))) == ["image001.png"]
 
 
 def test_unparsable_html_keeps_image(tmp_path: Path) -> None:
     html = '<img src="cid:image001.png@01DB0000.ABCD"><p>&#' + "1" * 5000 + ";</p>"
 
-    assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(html, inline_image()))) == ["image001.png"]
 
 
 def test_css_matcher_is_linear_on_long_whitespace() -> None:
@@ -147,75 +147,77 @@ def test_css_matcher_is_linear_on_long_whitespace() -> None:
 
 
 def test_content_id_without_brackets_and_with_spaces_matches(tmp_path: Path) -> None:
-    bare = image_part(content_id="image001.png@01DB0000.ABCD")
-    spaced = image_part(content_id="  < image001.png@01DB0000.ABCD >  ")
+    bare = inline_image(content_id="image001.png@01DB0000.ABCD")
+    spaced = inline_image(content_id="  < image001.png@01DB0000.ABCD >  ")
 
-    assert read(tmp_path, related(LOGO_HTML, bare)).attachments == ()
-    assert read(tmp_path, related(LOGO_HTML, spaced)).attachments == ()
+    assert read_root(tmp_path, related(LOGO_HTML, bare)).attachments == ()
+    assert read_root(tmp_path, related(LOGO_HTML, spaced)).attachments == ()
 
 
 def test_attachment_disposition_keeps_referenced_image(tmp_path: Path) -> None:
-    image = image_part(disposition='attachment; filename="image001.png"')
+    image = inline_image(disposition='attachment; filename="image001.png"')
 
-    assert names(read(tmp_path, related(LOGO_HTML, image))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(LOGO_HTML, image))) == ["image001.png"]
 
 
 def test_unreferenced_content_id_keeps_image(tmp_path: Path) -> None:
     html = '<img src="cid:other@01DB0000.ABCD">'
 
-    assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(html, inline_image()))) == ["image001.png"]
 
 
 def test_reference_is_case_sensitive(tmp_path: Path) -> None:
     html = '<img src="cid:IMAGE001.png@01DB0000.ABCD">'
 
-    assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(html, inline_image()))) == ["image001.png"]
 
 
 def test_reference_must_be_whole_content_id(tmp_path: Path) -> None:
     html = '<img src="cid:image001.png@01DB0000.ABCDE"><img src="cid:image001.png">'
 
-    assert names(read(tmp_path, related(html, image_part()))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(html, inline_image()))) == ["image001.png"]
 
 
 def test_image_without_content_id_keeps_its_file(tmp_path: Path) -> None:
-    image = image_part(content_id=None)
+    image = inline_image(content_id=None)
 
-    assert names(read(tmp_path, related(LOGO_HTML, image))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(LOGO_HTML, image))) == ["image001.png"]
 
 
 def test_empty_content_id_is_not_referenced(tmp_path: Path) -> None:
     html = '<img src="cid:">'
 
-    assert names(read(tmp_path, related(html, image_part(content_id="<>")))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(html, inline_image(content_id="<>")))) == [
+        "image001.png"
+    ]
 
 
 def test_referenced_part_that_is_not_an_image_stays(tmp_path: Path) -> None:
-    part = image_part(content_type='application/octet-stream; name="image001.png"')
+    part = inline_image(content_type='application/octet-stream; name="image001.png"')
 
-    assert names(read(tmp_path, related(LOGO_HTML, part))) == ["image001.png"]
+    assert names(read_root(tmp_path, related(LOGO_HTML, part))) == ["image001.png"]
 
 
 def test_reference_in_plain_text_does_not_count(tmp_path: Path) -> None:
     text = "Content-Type: text/plain\r\n\r\nsee cid:image001.png@01DB0000.ABCD\r\n"
-    root = multipart("mixed", BOUNDARY, [text, image_part()])
+    root = multipart_body("mixed", BOUNDARY, [text, inline_image()])
 
-    assert names(read(tmp_path, root)) == ["image001.png"]
+    assert names(read_root(tmp_path, root)) == ["image001.png"]
 
 
 def test_reference_in_attached_html_does_not_count(tmp_path: Path) -> None:
     attached = html_part(LOGO_HTML, extra='Content-Disposition: attachment; filename="page.html"')
-    root = multipart("mixed", BOUNDARY, [attached, image_part()])
+    root = multipart_body("mixed", BOUNDARY, [attached, inline_image()])
 
-    assert names(read(tmp_path, root)) == ["page.html", "image001.png"]
+    assert names(read_root(tmp_path, root)) == ["page.html", "image001.png"]
 
 
 def test_pdf_beside_logo_stays_and_is_numbered_first(tmp_path: Path) -> None:
-    nameless_pdf = pdf_part().replace('; filename="statement.pdf"', "")
-    inner = related(LOGO_HTML, image_part())
-    root = multipart("mixed", INNER, [inner, nameless_pdf, pdf_part()])
+    nameless_pdf = pdf_attachment().replace('; filename="statement.pdf"', "")
+    inner = related(LOGO_HTML, inline_image())
+    root = multipart_body("mixed", INNER, [inner, nameless_pdf, pdf_attachment()])
 
-    item = read(tmp_path, root)
+    item = read_root(tmp_path, root)
 
     assert names(item) == ["attachment-1.pdf", "statement.pdf"]
     assert item.attachments[1].content == PDF
@@ -223,17 +225,17 @@ def test_pdf_beside_logo_stays_and_is_numbered_first(tmp_path: Path) -> None:
 
 def test_html_from_alternative_part_references_logo(tmp_path: Path) -> None:
     text = "Content-Type: text/plain\r\n\r\nAway\r\n"
-    alternative = multipart("alternative", INNER, [text, html_part(LOGO_HTML)])
-    root = multipart("related", BOUNDARY, [alternative, image_part()])
+    alternative = multipart_body("alternative", INNER, [text, html_part(LOGO_HTML)])
+    root = multipart_body("related", BOUNDARY, [alternative, inline_image()])
 
-    item = read(tmp_path, root)
+    item = read_root(tmp_path, root)
 
     assert item.attachments == ()
     assert item.body.strip() == "Away"
 
 
 def test_unreadable_disposition_keeps_image(monkeypatch: pytest.MonkeyPatch) -> None:
-    part = BytesParser(policy=policy.default).parsebytes(image_part().encode())
+    part = BytesParser(policy=policy.default).parsebytes(inline_image().encode())
     assert isinstance(part, EmailMessage)
     cids = frozenset({"image001.png@01DB0000.ABCD"})
     assert _is_shown_image(part, cids)
@@ -256,7 +258,7 @@ def test_undecodable_html_and_odd_content_id_do_not_crash(tmp_path: Path) -> Non
             "",
         ]
     )
-    image = image_part(content_id="<\x00weird id>")
-    root = multipart("related", BOUNDARY, [html, image])
+    image = inline_image(content_id="<\x00weird id>")
+    root = multipart_body("related", BOUNDARY, [html, image])
 
-    assert names(read(tmp_path, root)) == ["image001.png"]
+    assert names(read_root(tmp_path, root)) == ["image001.png"]

@@ -11,7 +11,6 @@ cannot give on demand (5xx, 429, 422 on an upload) come from the fake API or fro
 front of the real one.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -34,7 +33,20 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from factories import API_KEYS, FIXTURES, ListSource, bearer, blob_settings, seed_email
+from factories import (
+    API_KEYS,
+    FIXTURES,
+    ListSource,
+    bearer,
+    blob_path,
+    blob_settings,
+    counts,
+    exam_folder,
+    network_error,
+    seed_email,
+    sha256,
+    timeout,
+)
 from factories import email as inbound_body
 from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.adapters.folder import FolderSource, parse_eml
@@ -50,7 +62,7 @@ from mca_intake.api.app import create_app
 from mca_intake.api.inbound import InboundIn
 from mca_intake.config import Settings, get_settings
 from mca_intake.core.filter import run_filter, same_email
-from mca_intake.db.models import Event, InboundAttachment, InboundItemRecord
+from mca_intake.db.models import Event, InboundAttachment
 from mca_intake.domain import Role
 from mca_intake.errors import PermanentError
 
@@ -62,21 +74,12 @@ SECRET = "SECRET-CONTENT-MARKER-7f3a"
 FILE = f"%PDF-1.7 bank statement {SECRET} balance 1,234.56".encode()
 
 
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def blob_path(root: Path, sha: str) -> Path:
-    """Where the contract stores a file: `ab/cd/<sha256>` under the blob directory."""
-    return root / sha[:2] / sha[2:4] / sha
-
-
 def files_in(root: Path) -> list[Path]:
     """Every file under `root`, temporary files included."""
     return sorted(p for p in root.rglob("*") if p.is_file()) if root.exists() else []
 
 
-def snapshot(root: Path) -> dict[Path, tuple[int, int, bytes]]:
+def file_snapshot(root: Path) -> dict[Path, tuple[int, int, bytes]]:
     """Each file's inode, modification time and bytes: a rewrite changes at least one."""
     return {p: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in files_in(root)}
 
@@ -98,18 +101,20 @@ def use_settings(app: FastAPI, settings: Settings) -> None:
     app.dependency_overrides[get_settings] = lambda: settings
 
 
-def as_role(app: FastAPI, role: Role | None) -> TestClient:
+def role_client(app: FastAPI, role: Role | None) -> TestClient:
     headers = bearer(role) if role is not None else {}
     return TestClient(app, headers=headers, raise_server_exceptions=False)
 
 
 def put(app: FastAPI, sha: str, data: bytes, role: Role | None = Role.FILTER) -> httpx.Response:
-    response: httpx.Response = as_role(app, role).put(f"/blobs/{sha}", content=data, headers=OCTET)
+    response: httpx.Response = role_client(app, role).put(
+        f"/blobs/{sha}", content=data, headers=OCTET
+    )
     return response
 
 
 def get(app: FastAPI, sha: str, role: Role | None) -> httpx.Response:
-    response: httpx.Response = as_role(app, role).get(f"/blobs/{sha}")
+    response: httpx.Response = role_client(app, role).get(f"/blobs/{sha}")
     return response
 
 
@@ -147,12 +152,12 @@ def test_rule7_repeat_upload_is_200_and_writes_nothing(blob_app: FastAPI, blob_d
     assert put(blob_app, sha, FILE).status_code == 201
     stored = blob_path(blob_dir, sha)
     os.utime(stored, (1_000_000_000, 1_000_000_000))
-    before = snapshot(blob_dir)
+    before = file_snapshot(blob_dir)
 
     again = put(blob_app, sha, FILE)
 
     assert again.status_code == 200, again.text
-    assert snapshot(blob_dir) == before
+    assert file_snapshot(blob_dir) == before
 
 
 def test_rule7_sha256_of_other_bytes_in_the_path_is_422_and_writes_nothing(
@@ -169,12 +174,12 @@ def test_rule7_sha256_of_other_bytes_in_the_path_is_422_and_writes_nothing(
 def test_rule7_mismatch_never_replaces_a_stored_file(blob_app: FastAPI, blob_dir: Path) -> None:
     sha = sha256(FILE)
     assert put(blob_app, sha, FILE).status_code == 201
-    before = snapshot(blob_dir)
+    before = file_snapshot(blob_dir)
 
     response = put(blob_app, sha, b"forged bytes under a stored hash")
 
     assert response.status_code == 422, response.text
-    assert snapshot(blob_dir) == before
+    assert file_snapshot(blob_dir) == before
 
 
 BAD_PATHS = {
@@ -377,14 +382,6 @@ def test_rule7_put_blob_sends_the_bytes_with_the_filter_key(status: int) -> None
     assert request.headers["Authorization"] == f"Bearer {API_KEYS[Role.FILTER]}"
 
 
-def _network_error(request: httpx.Request) -> httpx.Response:
-    raise httpx.ConnectError("connection refused", request=request)
-
-
-def _timeout(request: httpx.Request) -> httpx.Response:
-    raise httpx.ReadTimeout("timed out", request=request)
-
-
 def _status(code: int) -> Callable[[httpx.Request], httpx.Response]:
     return lambda request: httpx.Response(code, json={"detail": f"refused {SECRET}"})
 
@@ -396,8 +393,8 @@ TRANSIENT: dict[str, Callable[[httpx.Request], httpx.Response]] = {
     "504": _status(504),
     "507": _status(507),
     "429": _status(429),
-    "network_error": _network_error,
-    "timeout": _timeout,
+    "network_error": network_error,
+    "timeout": timeout,
 }
 
 
@@ -473,7 +470,7 @@ def write_eml(folder: Path, name: str, raw: bytes) -> Path:
     return path
 
 
-def item(
+def blob_item(
     *headers: tuple[str, str],
     raw: bytes = b"",
     attachments: tuple[Attachment, ...] = (),
@@ -536,11 +533,11 @@ def test_rule9_raw_is_a_field_left_out_of_the_repr() -> None:
     raw_field = next(f for f in fields(InboundItem) if f.name == "raw")
 
     assert raw_field.repr is False
-    assert SECRET not in repr(item(raw=FILE))
+    assert SECRET not in repr(blob_item(raw=FILE))
 
 
 def test_rule9_raw_sha256_is_the_lowercase_hex_sha256_of_raw() -> None:
-    value = item(raw=FILE).raw_sha256
+    value = blob_item(raw=FILE).raw_sha256
 
     assert value == sha256(FILE)
     assert value is not None
@@ -548,7 +545,7 @@ def test_rule9_raw_sha256_is_the_lowercase_hex_sha256_of_raw() -> None:
 
 
 def test_rule9_payload_carries_raw_sha256_of_a_mail_item_and_never_the_bytes() -> None:
-    payload = inbound_payload(item(raw=FILE))
+    payload = inbound_payload(blob_item(raw=FILE))
 
     assert payload["raw_sha256"] == sha256(FILE)
     assert "raw" not in payload
@@ -556,7 +553,7 @@ def test_rule9_payload_carries_raw_sha256_of_a_mail_item_and_never_the_bytes() -
 
 
 def test_rule9_payload_has_no_raw_sha256_for_an_item_without_raw() -> None:
-    payload = inbound_payload(item())
+    payload = inbound_payload(blob_item())
 
     assert "raw_sha256" not in payload
 
@@ -617,19 +614,19 @@ def kept(of: InboundItem, raw_sha256: str | None) -> StoredEmail:
 
 def test_rule13_both_hashes_equal_is_the_same_email() -> None:
     raw = eml()
-    incoming = item(*HEADERS, raw=raw, attachments=(PDF,))
+    incoming = blob_item(*HEADERS, raw=raw, attachments=(PDF,))
 
     assert same_email(incoming, kept(incoming, sha256(raw))) is True
 
 
 def test_rule13_forged_copy_with_same_headers_and_files_but_other_bytes_is_not_the_same() -> None:
-    incoming = item(*HEADERS, raw=b"forged body", attachments=(PDF,))
+    incoming = blob_item(*HEADERS, raw=b"forged body", attachments=(PDF,))
 
     assert same_email(incoming, kept(incoming, sha256(b"original body"))) is False
 
 
 def test_rule13_incoming_without_raw_falls_back_to_headers_and_files() -> None:
-    incoming = item(*HEADERS, attachments=(PDF,))
+    incoming = blob_item(*HEADERS, attachments=(PDF,))
 
     assert same_email(incoming, kept(incoming, sha256(b"original body"))) is True
     other = replace(incoming, headers=HEADERS[:1])
@@ -637,14 +634,14 @@ def test_rule13_incoming_without_raw_falls_back_to_headers_and_files() -> None:
 
 
 def test_rule13_stored_without_hash_falls_back_to_headers_and_files() -> None:
-    incoming = item(*HEADERS, raw=b"any bytes", attachments=(PDF,))
+    incoming = blob_item(*HEADERS, raw=b"any bytes", attachments=(PDF,))
 
     assert same_email(incoming, kept(incoming, None)) is True
     assert same_email(replace(incoming, attachments=()), kept(incoming, None)) is False
 
 
 def test_rule13_neither_side_with_raw_is_the_rule_of_headers_and_files() -> None:
-    incoming = item(*HEADERS, attachments=(PDF,))
+    incoming = blob_item(*HEADERS, attachments=(PDF,))
 
     assert same_email(incoming, kept(incoming, None)) is True
     assert same_email(replace(incoming, headers=()), kept(incoming, None)) is False
@@ -693,7 +690,9 @@ def mail(message_id: str, *files: bytes) -> InboundItem:
     """An email with its raw bytes and the given attachments."""
     attachments = tuple(Attachment(f"f{n}.pdf", "application/pdf", c) for n, c in enumerate(files))
     raw = f"Message-ID: {message_id}\r\n\r\n{SECRET} {len(files)}".encode()
-    return item(("Subject", "Application"), raw=raw, attachments=attachments, message_id=message_id)
+    return blob_item(
+        ("Subject", "Application"), raw=raw, attachments=attachments, message_id=message_id
+    )
 
 
 def test_rule10_raw_email_and_every_attachment_are_uploaded_before_post_inbound() -> None:
@@ -728,7 +727,7 @@ def test_rule10_each_email_uploads_its_own_files_before_its_post() -> None:
 def test_rule10_item_without_raw_or_attachments_uploads_nothing() -> None:
     fake = FakeApi()
 
-    (result,) = run_filter(ListSource(item(message_id="<form@blob.example>")), fake.client())
+    (result,) = run_filter(ListSource(blob_item(message_id="<form@blob.example>")), fake.client())
 
     assert result.outcome == "agent"
     assert fake.puts() == []
@@ -845,7 +844,7 @@ def test_checklist_concurrent_uploads_of_one_file_all_succeed_with_one_file_on_d
     statuses: list[int] = []
 
     def upload() -> None:
-        client = as_role(blob_app, Role.FILTER)
+        client = role_client(blob_app, Role.FILTER)
         start.wait()
         statuses.append(client.put(f"/blobs/{sha}", content=data, headers=OCTET).status_code)
 
@@ -886,7 +885,7 @@ def test_checklist_disk_write_error_is_transient_for_the_client(
     blob_app: FastAPI, tmp_path: Path
 ) -> None:
     broken_store(blob_app, tmp_path)
-    client = IntakeApiClient(as_role(blob_app, Role.FILTER))
+    client = IntakeApiClient(role_client(blob_app, Role.FILTER))
 
     with pytest.raises(ApiUnavailable):
         client.put_blob(sha256(FILE), FILE)
@@ -932,23 +931,6 @@ def test_rule12_downloads_log_no_content(
 # --- database: the filter on the real API ---------------------------------------------------
 
 
-@pytest.fixture
-def filter_client(api_app: FastAPI) -> TestClient:
-    return TestClient(api_app, headers=bearer(Role.FILTER), raise_server_exceptions=False)
-
-
-@pytest.fixture
-def requests(filter_client: TestClient) -> list[httpx.Request]:
-    sent: list[httpx.Request] = []
-    filter_client.event_hooks = {"request": [sent.append], "response": []}
-    return sent
-
-
-@pytest.fixture
-def api(filter_client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
-    return IntakeApiClient(filter_client)
-
-
 def through(
     target: TestClient, answer: Callable[[httpx.Request], httpx.Response | None]
 ) -> IntakeApiClient:
@@ -967,14 +949,6 @@ def through(
         return httpx.Response(real.status_code, content=real.content, headers=real.headers)
 
     return blob_client(handler)
-
-
-def counts(session: Session) -> dict[str, int]:
-    tables = {"items": InboundItemRecord, "attachments": InboundAttachment, "events": Event}
-    return {
-        name: session.scalar(select(func.count()).select_from(table)) or 0
-        for name, table in tables.items()
-    }
 
 
 def raw_hash_of(session: Session, item_id: uuid.UUID | None) -> str | None:
@@ -997,14 +971,6 @@ def assert_every_reference_on_disk(session: Session, root: Path) -> None:
     for sha in referenced_hashes(session):
         assert blob_path(root, sha).is_file(), sha
         assert sha256(blob_path(root, sha).read_bytes()) == sha
-
-
-def exam_folder(tmp_path: Path) -> Path:
-    folder = tmp_path / "inbox"
-    for name in ("case_01/01_submission.eml", "case_02/01_reply_with_statement.eml"):
-        write_eml(folder, name.replace("/", "_"), (FIXTURES / name).read_bytes())
-    write_eml(folder, "case_08.eml", (FIXTURES / "case_08/01_auto_reply.eml").read_bytes())
-    return folder
 
 
 @pytest.mark.db
@@ -1060,7 +1026,7 @@ def test_rule10_every_post_inbound_comes_after_the_uploads_of_its_files(
 def test_rule9_item_without_raw_is_stored_with_a_null_raw_sha256(
     api: IntakeApiClient, session: Session, client: TestClient
 ) -> None:
-    (result,) = run_filter(ListSource(item(message_id="<form@blob.example>")), api)
+    (result,) = run_filter(ListSource(blob_item(message_id="<form@blob.example>")), api)
 
     assert raw_hash_of(session, result.inbound_item_id) is None
     assert client.get(f"/inbound/{result.inbound_item_id}").json()["raw_sha256"] is None
@@ -1153,16 +1119,16 @@ def test_rule11_transient_upload_failure_mid_run_then_rerun_finishes_without_dup
 
     with pytest.raises(ApiUnavailable):
         run_filter(FolderSource(folder), api)
-    assert counts(session)["items"] == 1
+    assert counts(session)["inbound_items"] == 1
     failing["on"] = False
     results = run_filter(FolderSource(folder), api)
-    after = (counts(session), snapshot(blob_dir))
+    after = (counts(session), file_snapshot(blob_dir))
     again = run_filter(FolderSource(folder), api)
 
     assert [r.outcome for r in results] == ["agent", "agent", "agent"]
     assert [r.outcome for r in again] == ["agent", "agent", "agent"]
-    assert counts(session)["items"] == 3
-    assert (counts(session), snapshot(blob_dir)) == after
+    assert counts(session)["inbound_items"] == 3
+    assert (counts(session), file_snapshot(blob_dir)) == after
     assert_every_reference_on_disk(session, blob_dir)
     for raw in raws:
         assert blob_path(blob_dir, sha256(raw)).read_bytes() == raw
@@ -1176,7 +1142,7 @@ def test_rule11_file_over_the_limit_quarantines_with_413_and_the_run_goes_on(
     blob_dir: Path,
     tmp_path: Path,
 ) -> None:
-    small = item(message_id="<small@blob.example>")
+    small = blob_item(message_id="<small@blob.example>")
     use_settings(api_app, blob_settings(blob_dir, blob_max_bytes=4096))
     big = parse_eml(FIXTURES / "case_01/01_submission.eml", source="folder")
 
@@ -1186,7 +1152,7 @@ def test_rule11_file_over_the_limit_quarantines_with_413_and_the_run_goes_on(
         ("rejected", "api_rejected_413"),
         ("agent", ""),
     ]
-    assert counts(session)["items"] == 1
+    assert counts(session)["inbound_items"] == 1
     assert_every_reference_on_disk(session, blob_dir)
 
 
@@ -1207,7 +1173,7 @@ def test_rule11_422_on_an_upload_quarantines_the_email_and_writes_no_row(
         ("rejected", "api_rejected_422"),
         ("agent", ""),
     ]
-    assert counts(session)["items"] == 1
+    assert counts(session)["inbound_items"] == 1
 
 
 @pytest.mark.db
@@ -1222,7 +1188,7 @@ def test_checklist_disk_write_error_stops_the_filter_and_stores_no_email(
     with pytest.raises(ApiUnavailable):
         run_filter(ListSource(parsed), IntakeApiClient(filter_client))
 
-    assert counts(session)["items"] == 0
+    assert counts(session)["inbound_items"] == 0
 
 
 @pytest.mark.db

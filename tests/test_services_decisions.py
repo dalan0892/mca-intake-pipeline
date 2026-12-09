@@ -19,7 +19,7 @@ from mca_intake.services.decisions import (
 )
 
 
-def events_of(session: Session, item_id: uuid.UUID) -> list[Event]:
+def item_events(session: Session, item_id: uuid.UUID) -> list[Event]:
     return list(
         session.scalars(
             select(Event)

@@ -19,7 +19,14 @@ from sqlalchemy import Engine, delete, func, select, text
 from sqlalchemy.orm import Session
 
 import factories
-from factories import api_settings, attachment, bearer, seed_case, seed_document
+from factories import (
+    api_settings,
+    assert_invalid,
+    attachment,
+    bearer,
+    company_case,
+    seed_document,
+)
 from mca_intake.api.app import create_app
 from mca_intake.config import get_settings
 from mca_intake.db.models import (
@@ -46,7 +53,7 @@ DECISION_EVENTS = ("case_linked", "case_created", "noise_received", "flag_raised
 # --- helpers -------------------------------------------------------------------------------
 
 
-def post_email(client: TestClient, **overrides: Any) -> str:
+def post_thread_email(client: TestClient, **overrides: Any) -> str:
     """A submission in THREAD with two PDFs, stored through the API; returns its id."""
     body: dict[str, Any] = {
         "thread_key": THREAD,
@@ -56,20 +63,6 @@ def post_email(client: TestClient, **overrides: Any) -> str:
     }
     body.update(overrides)
     return factories.post_email(client, **body)
-
-
-def add_case(
-    session: Session,
-    *,
-    status: str = "in_progress",
-    thread_key: str | None = None,
-    source: str = "folder",
-    company: str = "Marbleton Deli Corp",
-) -> str:
-    case_id = seed_case(
-        session, status=status, thread_key=thread_key, source=source, company_name=company
-    )
-    return str(case_id)
 
 
 AS_ROLE = "as_role"
@@ -116,7 +109,7 @@ def flag(**extra: Any) -> dict[str, Any]:
     return body
 
 
-def item(session: Session, item_id: str) -> InboundItemRecord:
+def item_record(session: Session, item_id: str) -> InboundItemRecord:
     session.expire_all()
     record = session.get(InboundItemRecord, uuid.UUID(item_id))
     assert record is not None
@@ -188,40 +181,35 @@ def assert_error(response: Response, status: int, detail: str) -> None:
     assert response.json() == {"detail": detail}
 
 
-def assert_invalid(response: Response) -> None:
-    assert response.status_code == 422, response.text
-    assert isinstance(response.json()["detail"], list)
-
-
 # --- input: rules R1-R6 and the request fields ---------------------------------------------
 
 
 class TestInputRules:
     def test_r1_link_without_case_id_is_422(self, client: TestClient, session: Session) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         before = snapshot(session)
         assert_invalid(decide(client, item_id, kind="link", as_role="human"))
         assert_invalid(decide(client, item_id, kind="link", as_role="human", case_id=None))
         assert snapshot(session) == before
 
     def test_r2_new_case_without_company_is_422(self, client: TestClient) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         assert_invalid(decide(client, item_id, kind="new_case", as_role="human"))
         assert_invalid(decide(client, item_id, kind="new_case", as_role="human", company=None))
 
     def test_r2_new_case_with_case_id_is_422(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         assert_invalid(decide(client, item_id, **new_case(case_id=case_id)))
 
     def test_r3_flag_without_flag_kind_is_422(self, client: TestClient) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         body = flag()
         del body["flag_kind"]
         assert_invalid(decide(client, item_id, **body))
 
     def test_r3_flag_without_classification_is_422(self, client: TestClient) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         body = flag()
         del body["classification"]
         assert_invalid(decide(client, item_id, **body))
@@ -230,9 +218,9 @@ class TestInputRules:
     def test_r4_previous_case_id_outside_new_case_is_422(
         self, client: TestClient, session: Session, kind: str
     ) -> None:
-        case_id = add_case(session)
-        previous = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        previous = company_case(session)
+        item_id = post_thread_email(client)
         body = {"link": link(case_id), "noise": noise(), "flag": flag()}[kind]
         assert_invalid(decide(client, item_id, **body, previous_case_id=previous))
 
@@ -243,8 +231,8 @@ class TestInputRules:
     def test_r4_flag_fields_outside_flag_are_422(
         self, client: TestClient, session: Session, kind: str, field: tuple[str, str]
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         body = {"link": link(case_id), "new_case": new_case(), "noise": noise()}[kind]
         assert_invalid(decide(client, item_id, **body, **{field[0]: field[1]}))
 
@@ -253,8 +241,8 @@ class TestInputRules:
     def test_r5_agent_link_or_new_case_needs_confidence_at_least_0_8(
         self, client: TestClient, session: Session, kind: str, confidence: float | None
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         body = link(case_id) if kind == "link" else new_case()
         body[AS_ROLE] = "agent"
         if confidence is not None:
@@ -268,20 +256,20 @@ class TestInputRules:
     def test_r5_agent_link_with_confidence_0_8_is_accepted(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **link(case_id, as_role="agent", confidence=0.8))
         assert response.status_code == 201, response.text
 
     def test_r5_agent_new_case_with_confidence_0_8_is_accepted(self, client: TestClient) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **new_case(as_role="agent", confidence=0.8))
         assert response.status_code == 201, response.text
 
     def test_r5_agent_noise_and_flag_need_no_confidence(self, client: TestClient) -> None:
         """The threshold applies only to `link` and `new_case`."""
-        noise_item = post_email(client)
-        flag_item = post_email(client)
+        noise_item = post_thread_email(client)
+        flag_item = post_thread_email(client)
         assert decide(client, noise_item, **noise(as_role="agent")).status_code == 201
         assert decide(client, flag_item, **flag(confidence=0.3)).status_code == 201
 
@@ -290,15 +278,15 @@ class TestInputRules:
     def test_r5_threshold_does_not_apply_to_human_or_filter(
         self, client: TestClient, session: Session, decided_by: str
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **link(case_id, as_role=decided_by))
         assert response.status_code == 201, response.text
 
     def test_r6_item_id_that_is_not_a_uuid_is_422(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         headers, body = keyed(link(case_id))
         assert_invalid(client.post("/inbound/not-a-uuid/decision", json=body, headers=headers))
 
@@ -317,13 +305,13 @@ class TestInputRules:
     def test_request_field_out_of_contract_is_422(
         self, client: TestClient, session: Session, change: dict[str, Any]
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         assert_invalid(decide(client, item_id, **{**link(case_id), **change}))
 
     @pytest.mark.parametrize("company", ["", "x" * 256])
     def test_company_length_out_of_contract_is_422(self, client: TestClient, company: str) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         assert_invalid(decide(client, item_id, **new_case(company=company)))
 
     @pytest.mark.parametrize(
@@ -338,7 +326,7 @@ class TestInputRules:
     def test_flag_field_out_of_contract_is_422(
         self, client: TestClient, change: dict[str, Any]
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         if "previous_case_id" in change:
             assert_invalid(decide(client, item_id, **new_case(**change)))
         else:
@@ -347,9 +335,9 @@ class TestInputRules:
     def test_reason_of_2000_characters_and_confidence_bounds_are_accepted(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        first = post_email(client)
-        second = post_email(client)
+        case_id = company_case(session)
+        first = post_thread_email(client)
+        second = post_thread_email(client)
         response = decide(client, first, **link(case_id, reason="x" * 2000, confidence=1))
         assert response.status_code == 201, response.text
         assert decide(client, second, **noise(confidence=0)).status_code == 201
@@ -364,7 +352,7 @@ class TestInputRules:
 
 class TestCheckOrder:
     def test_r7_unknown_email_is_404(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         before = snapshot(session)
         assert_error(
             decide(client, str(uuid.uuid4()), **link(case_id)), 404, "inbound item not found"
@@ -379,7 +367,7 @@ class TestCheckOrder:
     def test_r8_unknown_case_id_is_404(
         self, client: TestClient, session: Session, kind: str
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         missing = str(uuid.uuid4())
         body = {"link": link(missing), "noise": noise(case_id=missing), "flag": flag()}[kind]
         if kind == "flag":
@@ -389,7 +377,7 @@ class TestCheckOrder:
         assert snapshot(session) == before
 
     def test_r8_unknown_previous_case_id_is_404(self, client: TestClient, session: Session) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         before = snapshot(session)
         response = decide(client, item_id, **new_case(previous_case_id=str(uuid.uuid4())))
         assert_error(response, 404, "case not found")
@@ -398,8 +386,8 @@ class TestCheckOrder:
     def test_r9_same_link_again_is_200_duplicate_and_changes_nothing(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, status="awaiting_client")
-        item_id = post_email(client)
+        case_id = company_case(session, status="awaiting_client")
+        item_id = post_thread_email(client)
         first = decide(client, item_id, **link(case_id))
         assert first.status_code == 201
         before = snapshot(session)
@@ -416,7 +404,7 @@ class TestCheckOrder:
         self, client: TestClient, session: Session
     ) -> None:
         """For `new_case` the same kind is the same decision, whatever the company."""
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         first = decide(client, item_id, **new_case())
         assert first.status_code == 201
         before = snapshot(session)
@@ -430,8 +418,8 @@ class TestCheckOrder:
     def test_r9_same_noise_again_is_200_duplicate(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         first = decide(client, item_id, **noise(case_id=case_id))
         before = snapshot(session)
         second = decide(client, item_id, **noise(case_id=case_id))
@@ -442,7 +430,7 @@ class TestCheckOrder:
     def test_r9_same_flag_again_is_200_duplicate_with_the_same_flag(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         first = decide(client, item_id, **flag())
         assert first.status_code == 201
         before = snapshot(session)
@@ -455,9 +443,9 @@ class TestCheckOrder:
     def test_r9_another_decision_is_409(
         self, client: TestClient, session: Session, other: str
     ) -> None:
-        case_id = add_case(session)
-        other_case = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        other_case = company_case(session)
+        item_id = post_thread_email(client)
         assert decide(client, item_id, **link(case_id)).status_code == 201
         before = snapshot(session)
         body = {
@@ -474,17 +462,17 @@ class TestCheckOrder:
     def test_r9_noise_with_another_case_is_another_decision(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         assert decide(client, item_id, **noise()).status_code == 201
         response = decide(client, item_id, **noise(case_id=case_id))
         assert_error(response, 409, "inbound item already has another decision")
 
     def test_r9_is_checked_before_r10(self, client: TestClient, session: Session) -> None:
         """A decided email is 409 "another decision" even when the new case is closed."""
-        open_case = add_case(session)
-        closed = add_case(session, status="closed")
-        item_id = post_email(client)
+        open_case = company_case(session)
+        closed = company_case(session, status="closed")
+        item_id = post_thread_email(client)
         assert decide(client, item_id, **link(open_case)).status_code == 201
         response = decide(client, item_id, **link(closed))
         assert_error(response, 409, "inbound item already has another decision")
@@ -493,8 +481,8 @@ class TestCheckOrder:
     def test_r10_link_into_a_closed_case_is_409(
         self, client: TestClient, session: Session, status: str
     ) -> None:
-        case_id = add_case(session, status=status)
-        item_id = post_email(client)
+        case_id = company_case(session, status=status)
+        item_id = post_thread_email(client)
         before = snapshot(session)
         assert_error(decide(client, item_id, **link(case_id)), 409, "case is closed")
         assert snapshot(session) == before
@@ -503,17 +491,17 @@ class TestCheckOrder:
     def test_r10_noise_and_flag_with_a_closed_case_are_allowed(
         self, client: TestClient, session: Session, status: str
     ) -> None:
-        case_id = add_case(session, status=status)
-        noise_item = post_email(client)
-        flag_item = post_email(client)
+        case_id = company_case(session, status=status)
+        noise_item = post_thread_email(client)
+        flag_item = post_thread_email(client)
         assert decide(client, noise_item, **noise(case_id=case_id)).status_code == 201
         assert decide(client, flag_item, **flag(case_id=case_id)).status_code == 201
 
     def test_r10_new_case_with_a_closed_previous_case_is_allowed(
         self, client: TestClient, session: Session
     ) -> None:
-        previous = add_case(session, status="closed")
-        item_id = post_email(client)
+        previous = company_case(session, status="closed")
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **new_case(previous_case_id=previous))
         assert response.status_code == 201, response.text
 
@@ -523,8 +511,8 @@ class TestCheckOrder:
 
 class TestLink:
     def test_response_of_link(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **link(case_id))
         assert response.status_code == 201
         assert response.json() == {
@@ -537,50 +525,50 @@ class TestLink:
         }
 
     def test_l1_email_joins_the_case_as_a_reply(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         decide(client, item_id, **link(case_id))
-        record = item(session, item_id)
+        record = item_record(session, item_id)
         assert str(record.case_id) == case_id
         assert record.classification == "reply"
 
     def test_l2_thread_of_the_email_is_added_to_the_case(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, thread_key="<older@x>")
-        item_id = post_email(client, thread_key=THREAD)
+        case_id = company_case(session, thread_key="<older@x>")
+        item_id = post_thread_email(client, thread_key=THREAD)
         decide(client, item_id, **link(case_id))
         assert sorted(threads(session, case_id)) == [("folder", THREAD), ("folder", "<older@x>")]
 
     def test_l2_thread_already_in_the_case_is_not_added_again(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, thread_key=THREAD)
-        item_id = post_email(client, thread_key=THREAD)
+        case_id = company_case(session, thread_key=THREAD)
+        item_id = post_thread_email(client, thread_key=THREAD)
         assert decide(client, item_id, **link(case_id)).status_code == 201
         assert threads(session, case_id) == [("folder", THREAD)]
 
     def test_l2_same_thread_key_from_another_source_is_another_thread(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, thread_key=THREAD, source="gmail")
-        item_id = post_email(client, source="folder", thread_key=THREAD)
+        case_id = company_case(session, thread_key=THREAD, source="gmail")
+        item_id = post_thread_email(client, source="folder", thread_key=THREAD)
         decide(client, item_id, **link(case_id))
         assert sorted(threads(session, case_id)) == [("folder", THREAD), ("gmail", THREAD)]
 
     def test_l2_email_without_thread_key_adds_no_thread(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client, thread_key=None)
+        case_id = company_case(session)
+        item_id = post_thread_email(client, thread_key=None)
         assert decide(client, item_id, **link(case_id)).status_code == 201
         assert threads(session, case_id) == []
 
     def test_l3_d1_attachments_become_documents_of_the_case(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         decide(client, item_id, **link(case_id))
         docs = documents(session, case_id)
         assert sorted(
@@ -602,9 +590,9 @@ class TestLink:
     def test_d1_file_already_in_the_case_is_not_added_again(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         seed_document(session, case_id, sha256=SHA_A, filename="App_first.pdf")
-        item_id = post_email(
+        item_id = post_thread_email(
             client, attachments=[attachment("App_again.pdf", SHA_A), attachment("Nov.pdf", SHA_C)]
         )
         response = decide(client, item_id, **link(case_id))
@@ -618,8 +606,8 @@ class TestLink:
         self, client: TestClient, session: Session
     ) -> None:
         """Attachments are taken in order, so the first of two equal files is kept."""
-        case_id = add_case(session)
-        item_id = post_email(
+        case_id = company_case(session)
+        item_id = post_thread_email(
             client, attachments=[attachment("first.pdf", SHA_A), attachment("second.pdf", SHA_A)]
         )
         response = decide(client, item_id, **link(case_id))
@@ -631,26 +619,26 @@ class TestLink:
     def test_d1_same_file_in_another_case_is_a_document_there_too(
         self, client: TestClient, session: Session
     ) -> None:
-        first_case = add_case(session)
-        second_case = add_case(session)
+        first_case = company_case(session)
+        second_case = company_case(session)
         seed_document(session, first_case, sha256=SHA_A, filename="old.pdf")
-        item_id = post_email(client, attachments=[attachment("App.pdf", SHA_A)])
+        item_id = post_thread_email(client, attachments=[attachment("App.pdf", SHA_A)])
         decide(client, item_id, **link(second_case))
         assert [d.sha256 for d in documents(session, second_case)] == [SHA_A]
 
     def test_d1_email_without_attachments_adds_no_documents(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client, attachments=[])
+        case_id = company_case(session)
+        item_id = post_thread_email(client, attachments=[])
         assert decide(client, item_id, **link(case_id)).status_code == 201
         assert documents(session, case_id) == []
 
     def test_l4_awaiting_client_case_goes_back_to_in_progress(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, status="awaiting_client")
-        item_id = post_email(client)
+        case_id = company_case(session, status="awaiting_client")
+        item_id = post_thread_email(client)
         decide(client, item_id, **link(case_id))
         assert case(session, case_id).status == "in_progress"
 
@@ -658,14 +646,14 @@ class TestLink:
     def test_l4_other_open_statuses_do_not_change(
         self, client: TestClient, session: Session, status: str
     ) -> None:
-        case_id = add_case(session, status=status)
-        item_id = post_email(client)
+        case_id = company_case(session, status=status)
+        item_id = post_thread_email(client)
         assert decide(client, item_id, **link(case_id)).status_code == 201
         assert case(session, case_id).status == status
 
     def test_l5_case_linked_event(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         decide(
             client,
             item_id,
@@ -685,7 +673,7 @@ class TestLink:
 
 class TestNewCase:
     def test_response_of_new_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **new_case())
         assert response.status_code == 201
         body = response.json()
@@ -702,7 +690,7 @@ class TestNewCase:
     def test_n1_new_case_takes_its_fields_from_the_email(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client, source="gmail", sender="anna@broker.example")
+        item_id = post_thread_email(client, source="gmail", sender="anna@broker.example")
         company = "  marbleton DELI corp.  "
         created = decide(client, item_id, **new_case(company=company)).json()["case_id"]
         record = case(session, created)
@@ -715,14 +703,14 @@ class TestNewCase:
     def test_n2_thread_of_the_email_belongs_to_the_new_case(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client, thread_key=THREAD)
+        item_id = post_thread_email(client, thread_key=THREAD)
         created = decide(client, item_id, **new_case()).json()["case_id"]
         assert threads(session, created) == [("folder", THREAD)]
 
     def test_n2_email_without_thread_key_gives_no_thread(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client, thread_key=None)
+        item_id = post_thread_email(client, thread_key=None)
         created = decide(client, item_id, **new_case()).json()["case_id"]
         assert threads(session, created) == []
         assert case(session, created).thread_key is None
@@ -731,8 +719,8 @@ class TestNewCase:
         self, client: TestClient, session: Session
     ) -> None:
         """A broker sends a new company into an old thread: both cases keep the thread."""
-        old = add_case(session, thread_key=THREAD)
-        item_id = post_email(client, thread_key=THREAD)
+        old = company_case(session, thread_key=THREAD)
+        item_id = post_thread_email(client, thread_key=THREAD)
         created = decide(client, item_id, **new_case(previous_case_id=old)).json()["case_id"]
         assert threads(session, created) == [("folder", THREAD)]
         assert threads(session, old) == [("folder", THREAD)]
@@ -740,7 +728,7 @@ class TestNewCase:
     def test_n3_attachments_become_documents_of_the_new_case(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         created = decide(client, item_id, **new_case()).json()["case_id"]
         assert sorted(
             (d.filename, d.sha256, str(d.inbound_item_id)) for d in documents(session, created)
@@ -749,9 +737,9 @@ class TestNewCase:
     def test_n3_files_of_the_previous_case_are_still_documents_of_the_new_one(
         self, client: TestClient, session: Session
     ) -> None:
-        old = add_case(session)
+        old = company_case(session)
         seed_document(session, old, sha256=SHA_A, filename="old.pdf")
-        item_id = post_email(client, attachments=[attachment("App.pdf", SHA_A)])
+        item_id = post_thread_email(client, attachments=[attachment("App.pdf", SHA_A)])
         created = decide(client, item_id, **new_case(previous_case_id=old)).json()["case_id"]
         assert [d.sha256 for d in documents(session, created)] == [SHA_A]
         assert len(documents(session, old)) == 1
@@ -759,17 +747,17 @@ class TestNewCase:
     def test_n4_email_joins_the_new_case_as_a_new_application(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         created = decide(client, item_id, **new_case()).json()["case_id"]
-        record = item(session, item_id)
+        record = item_record(session, item_id)
         assert str(record.case_id) == created
         assert record.classification == "new_application"
 
     def test_n5_case_created_event_with_previous_case(
         self, client: TestClient, session: Session
     ) -> None:
-        old = add_case(session)
-        item_id = post_email(client)
+        old = company_case(session)
+        item_id = post_thread_email(client)
         created = decide(
             client,
             item_id,
@@ -787,7 +775,7 @@ class TestNewCase:
     def test_n5_case_created_event_without_previous_case(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         decide(client, item_id, **new_case())
         [event] = decision_events(session)
         assert "previous_case_id" in event.payload
@@ -801,7 +789,7 @@ class TestNewCase:
 
 class TestNoise:
     def test_response_of_noise_without_case(self, client: TestClient) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **noise())
         assert response.status_code == 201
         assert response.json() == {
@@ -816,34 +804,34 @@ class TestNoise:
     def test_z1_noise_with_a_case_is_attached_to_it(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **noise(case_id=case_id))
         assert response.json()["case_id"] == case_id
-        record = item(session, item_id)
+        record = item_record(session, item_id)
         assert record.classification == "noise"
         assert str(record.case_id) == case_id
 
     def test_z1_noise_without_a_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         decide(client, item_id, **noise())
-        record = item(session, item_id)
+        record = item_record(session, item_id)
         assert record.classification == "noise"
         assert record.case_id is None
 
     def test_z2_noise_changes_no_status_thread_or_document(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, status="awaiting_client", thread_key="<older@x>")
-        item_id = post_email(client, thread_key=THREAD)
+        case_id = company_case(session, status="awaiting_client", thread_key="<older@x>")
+        item_id = post_thread_email(client, thread_key=THREAD)
         assert decide(client, item_id, **noise(case_id=case_id)).status_code == 201
         assert case(session, case_id).status == "awaiting_client"
         assert threads(session, case_id) == [("folder", "<older@x>")]
         assert documents(session, case_id) == []
 
     def test_z3_noise_received_event(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         decide(client, item_id, **noise(case_id=case_id, reason="Auto-Submitted header"))
         [event] = decision_events(session)
         assert event.type == "noise_received"
@@ -856,7 +844,7 @@ class TestNoise:
     def test_z3_noise_received_event_without_case(
         self, client: TestClient, session: Session
     ) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         decide(client, item_id, **noise())
         [event] = decision_events(session)
         assert event.type == "noise_received"
@@ -868,8 +856,8 @@ class TestNoise:
 
 class TestFlagDecision:
     def test_response_of_flag(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         response = decide(client, item_id, **flag(case_id=case_id))
         assert response.status_code == 201
         body = response.json()
@@ -887,18 +875,18 @@ class TestFlagDecision:
     def test_f1_email_stays_out_of_any_case(
         self, client: TestClient, session: Session, classification: str
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         decide(client, item_id, **flag(case_id=case_id, classification=classification))
-        record = item(session, item_id)
+        record = item_record(session, item_id)
         assert record.case_id is None
         assert record.classification == classification
 
     def test_f2_hard_flag_with_the_decision_fields(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         decide(
             client,
             item_id,
@@ -914,7 +902,7 @@ class TestFlagDecision:
         assert created.resolved_at is None
 
     def test_f2_flag_without_a_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         decide(client, item_id, **flag())
         [created] = flags(session)
         assert created.case_id is None
@@ -924,8 +912,8 @@ class TestFlagDecision:
         self, client: TestClient, session: Session
     ) -> None:
         """F2, F4: a flag decision hardens an open flag of the same kind and reports it once."""
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         existing = client.post(
             "/flags",
             json={
@@ -962,8 +950,8 @@ class TestFlagDecision:
         self, client: TestClient, session: Session
     ) -> None:
         """F4, R9: the repeat of a decision that hardened a found flag is a duplicate."""
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         client.post(
             "/flags",
             json={
@@ -987,16 +975,16 @@ class TestFlagDecision:
     def test_f3_flag_changes_no_status_thread_or_document(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, status="awaiting_client", thread_key="<older@x>")
-        item_id = post_email(client, thread_key=THREAD)
+        case_id = company_case(session, status="awaiting_client", thread_key="<older@x>")
+        item_id = post_thread_email(client, thread_key=THREAD)
         assert decide(client, item_id, **flag(case_id=case_id)).status_code == 201
         assert case(session, case_id).status == "awaiting_client"
         assert threads(session, case_id) == [("folder", "<older@x>")]
         assert documents(session, case_id) == []
 
     def test_f4_flag_raised_event(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = post_email(client)
+        case_id = company_case(session)
+        item_id = post_thread_email(client)
         body = decide(
             client, item_id, **flag(case_id=case_id, confidence=0.55, reason="unsure")
         ).json()
@@ -1011,7 +999,7 @@ class TestFlagDecision:
         assert event.payload["reason"] == "unsure"
 
     def test_f4_flag_raised_event_without_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_email(client)
+        item_id = post_thread_email(client)
         decide(client, item_id, **flag())
         [event] = decision_events(session)
         assert event.type == "flag_raised"
@@ -1025,8 +1013,8 @@ class TestWholeCall:
     def test_one_decision_writes_exactly_one_decision_event(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        items = [post_email(client) for _ in range(4)]
+        case_id = company_case(session)
+        items = [post_thread_email(client) for _ in range(4)]
         decide(client, items[0], **link(case_id))
         decide(client, items[1], **new_case())
         decide(client, items[2], **noise())
@@ -1039,8 +1027,8 @@ class TestWholeCall:
         self, client: TestClient, session: Session, caplog: pytest.LogCaptureFixture
     ) -> None:
         secret = "REASON-TEXT-MUST-NOT-BE-LOGGED-7f3a"
-        case_id = add_case(session)
-        items = [post_email(client) for _ in range(3)]
+        case_id = company_case(session)
+        items = [post_thread_email(client) for _ in range(3)]
         with caplog.at_level(logging.DEBUG):
             assert decide(client, items[0], **link(case_id, reason=secret)).status_code == 201
             assert decide(client, items[1], **flag(reason=secret)).status_code == 201
@@ -1053,8 +1041,8 @@ class TestWholeCall:
     ) -> None:
         content_type = "application/pdf; " + "x" * (255 - len("application/pdf; "))
         assert len(content_type) == 255
-        case_id = add_case(session)
-        item_id = post_email(client, attachments=[attachment("a.pdf", SHA_A, content_type)])
+        case_id = company_case(session)
+        item_id = post_thread_email(client, attachments=[attachment("a.pdf", SHA_A, content_type)])
         response = decide(client, item_id, **link(case_id))
         assert response.status_code == 201, response.text
         [doc] = documents(session, case_id)

@@ -21,13 +21,13 @@ folder.
 """
 
 import base64
-import hashlib
 import json
 from pathlib import Path
 
 import pytest
 from covertable import make
 
+from factories import parse, sha256
 from mca_intake.adapters.base import InboundItem
 from mca_intake.adapters.folder import FolderSource, parse_eml
 
@@ -244,16 +244,6 @@ def bounce_email(eol: bytes, entity: bytes) -> bytes:
     return top + entity
 
 
-def parse(tmp_path: Path, raw: bytes, name: str = "email.eml") -> InboundItem:
-    path = tmp_path / name
-    path.write_bytes(raw)
-    return parse_eml(path, source="folder")
-
-
-def sha(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
 def expected_attachment_rows(case: str) -> list[tuple[int, str, str, str]]:
     expected = json.loads((FIXTURES / case / "expected.json").read_text(encoding="utf-8"))
     rows = expected["db"]["inbound_attachments"]["added"]
@@ -265,7 +255,7 @@ def fixture_item(case: str) -> InboundItem:
     return parse_eml(path, source="folder")
 
 
-def rows(item: InboundItem) -> list[tuple[int, str, str, str]]:
+def attachment_rows(item: InboundItem) -> list[tuple[int, str, str, str]]:
     return [
         (position, a.filename, a.content_type, a.sha256)
         for position, a in enumerate(item.attachments)
@@ -287,7 +277,7 @@ def test_r7_attached_email_content_is_the_exact_body_bytes_of_its_part(
 
     assert attachment.content_type == "message/rfc822"
     assert attachment.content == inner
-    assert attachment.sha256 == sha(inner)
+    assert attachment.sha256 == sha256(inner)
     assert attachment.size == len(inner)
 
 
@@ -330,7 +320,7 @@ def test_r7_attached_email_without_a_final_line_break_ends_where_its_body_ends(
     (attachment,) = parse(tmp_path, forward_email(CRLF, forward_part(CRLF, inner))).attachments
 
     assert attachment.content == inner
-    assert attachment.sha256 == sha(inner)
+    assert attachment.sha256 == sha256(inner)
 
 
 def test_r7_attached_email_with_casing_of_its_part_headers_is_kept_exactly(
@@ -361,7 +351,7 @@ def test_r7_each_of_several_attached_emails_keeps_its_own_bytes(tmp_path: Path) 
     attachments = parse(tmp_path, raw).attachments
 
     assert [a.content for a in attachments] == [first, second]
-    assert [a.sha256 for a in attachments] == [sha(first), sha(second)]
+    assert [a.sha256 for a in attachments] == [sha256(first), sha256(second)]
 
 
 def test_r7_folder_source_gives_the_same_bytes(tmp_path: Path) -> None:
@@ -377,7 +367,7 @@ def test_r7_folder_source_gives_the_same_bytes(tmp_path: Path) -> None:
 def test_r7_fixture_filter_05_gives_the_sha256_of_its_expected_json() -> None:
     item = fixture_item("05")
 
-    assert rows(item) == expected_attachment_rows("05")
+    assert attachment_rows(item) == expected_attachment_rows("05")
     (attachment,) = item.attachments
     raw = next((FIXTURES / "05").glob("*.eml")).read_bytes()
     assert raw.count(attachment.content) == 1
@@ -482,7 +472,7 @@ def test_r8_fixture_bounces_have_no_attachments(case: str) -> None:
 
 
 def test_r8_fixture_filter_18_gives_the_attachment_rows_of_its_expected_json() -> None:
-    assert rows(fixture_item("18")) == expected_attachment_rows("18")
+    assert attachment_rows(fixture_item("18")) == expected_attachment_rows("18")
 
 
 # --- rule 9: what does not change ------------------------------------------------------------
@@ -649,7 +639,7 @@ FIXTURE_BODY_SHA256 = {
 def test_r9_body_of_the_fixtures_is_unchanged(case: str) -> None:
     body = fixture_item(case).body
 
-    assert sha(body.encode("utf-8")) == FIXTURE_BODY_SHA256[case]
+    assert sha256(body.encode("utf-8")) == FIXTURE_BODY_SHA256[case]
 
 
 def test_r9_signature_image_shown_by_cid_is_still_not_an_attachment(tmp_path: Path) -> None:

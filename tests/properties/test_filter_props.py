@@ -5,7 +5,6 @@ against the real API on the test database, each example in its own rolled-back t
 """
 
 import random
-import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -15,13 +14,14 @@ from pathlib import Path
 import pytest
 from hypothesis import event, example, given, settings
 from hypothesis import strategies as st
-from sqlalchemy import Engine, func, select
+from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from factories import counts, decisions
 from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import REASON_LIMIT, noise_reason, run_filter
-from mca_intake.db.models import Case, CaseFlag, CaseThread, Event, InboundItemRecord
+from mca_intake.db.models import Case, CaseThread
 from mca_intake.domain import Role
 from properties.api import api_on_rollback
 from properties.emails import SIGNAL_HEADERS
@@ -73,7 +73,7 @@ def headers(draw: st.DrawFn) -> list[tuple[str, str]]:
 ATTACHMENT = Attachment("statement.pdf", "application/pdf", b"%PDF-1.7")
 
 
-def item(
+def header_item(
     top: list[tuple[str, str]],
     *,
     attachments: tuple[Attachment, ...] = (),
@@ -95,18 +95,22 @@ def item(
 
 @given(headers(), st.booleans())
 def test_email_with_an_attachment_is_never_noise(top: list[tuple[str, str]], cand: bool) -> None:
-    assert noise_reason(item(top, attachments=(ATTACHMENT,)), has_candidate=cand) is None
+    assert noise_reason(header_item(top, attachments=(ATTACHMENT,)), has_candidate=cand) is None
 
 
 @given(headers(), st.booleans(), st.sampled_from(["top", "nested", "header"]))
 def test_delivery_report_is_never_noise(top: list[tuple[str, str]], cand: bool, shape: str) -> None:
     if shape == "header":
-        report = item([*top, ("Content-Type", REPORT_TYPE)], part_types=("multipart/report",))
+        report = header_item(
+            [*top, ("Content-Type", REPORT_TYPE)], part_types=("multipart/report",)
+        )
     elif shape == "top":
-        report = item(top, part_types=("multipart/report", "text/plain", "message/delivery-status"))
+        report = header_item(
+            top, part_types=("multipart/report", "text/plain", "message/delivery-status")
+        )
     else:
         parts = ("multipart/mixed", "multipart/related", "message/delivery-status")
-        report = item(top, part_types=parts)
+        report = header_item(top, part_types=parts)
     assert noise_reason(report, has_candidate=cand) is None
 
 
@@ -114,13 +118,13 @@ def test_delivery_report_is_never_noise(top: list[tuple[str, str]], cand: bool, 
 def test_reason_fits_the_api_limit(top: list[tuple[str, str]], cand: bool) -> None:
     long_top = [(name, value * 200) for name, value in top]
     for candidate in (top, long_top):
-        reason = noise_reason(item(candidate), has_candidate=cand)
+        reason = noise_reason(header_item(candidate), has_candidate=cand)
         assert reason is None or 0 < len(reason) <= REASON_LIMIT
 
 
 @given(headers(), st.booleans())
 def test_noise_needs_a_sign_header(top: list[tuple[str, str]], cand: bool) -> None:
-    reason = noise_reason(item(top), has_candidate=cand)
+    reason = noise_reason(header_item(top), has_candidate=cand)
     signs = [h for h in top if h[0].lower() in SIGNAL_NAMES]
     if reason is not None:
         assert any(reason.startswith(f"{name}: ") for name, _ in signs)
@@ -139,15 +143,15 @@ def test_plain_headers_and_their_order_do_not_change_the_decision(
     mixed = list(signs)
     for header in plain:
         mixed.insert(rnd.randint(0, len(mixed)), header)
-    assert noise_reason(item(mixed), has_candidate=cand) == noise_reason(
-        item(top), has_candidate=cand
+    assert noise_reason(header_item(mixed), has_candidate=cand) == noise_reason(
+        header_item(top), has_candidate=cand
     )
 
 
 @given(headers())
 def test_a_candidate_case_only_takes_noise_away(top: list[tuple[str, str]]) -> None:
-    with_case = noise_reason(item(top), has_candidate=True)
-    without_case = noise_reason(item(top), has_candidate=False)
+    with_case = noise_reason(header_item(top), has_candidate=True)
+    without_case = noise_reason(header_item(top), has_candidate=False)
     if with_case is not None:
         assert without_case == with_case
 
@@ -157,8 +161,8 @@ def test_header_name_case_does_not_change_whether_it_is_noise(
     top: list[tuple[str, str]], cand: bool, case: Callable[[str], str]
 ) -> None:
     recased = [(case(name), value) for name, value in top]
-    original = noise_reason(item(top), has_candidate=cand)
-    assert (noise_reason(item(recased), has_candidate=cand) is None) == (original is None)
+    original = noise_reason(header_item(top), has_candidate=cand)
+    assert (noise_reason(header_item(recased), has_candidate=cand) is None) == (original is None)
 
 
 # --- re-run on the real API ----------------------------------------------------------------
@@ -167,7 +171,7 @@ THREAD_OF_CASE = "<thread-0@x.example>"
 
 
 @st.composite
-def stored_email(draw: st.DrawFn) -> InboundItem:
+def stored_emails(draw: st.DrawFn) -> InboundItem:
     """A contract-valid email from a small pool of ids, so copies and shared threads occur."""
     number = draw(st.integers(0, 5))
     own_id = f"<m{number}@x.example>"
@@ -202,26 +206,6 @@ class ListSource:
         return iter(self._items)
 
 
-def counts(session: Session) -> dict[str, int]:
-    tables = {"items": InboundItemRecord, "cases": Case, "flags": CaseFlag, "events": Event}
-    return {
-        name: session.scalar(select(func.count()).select_from(table)) or 0
-        for name, table in tables.items()
-    }
-
-
-def decisions(session: Session) -> dict[str, tuple[str | None, str | None, uuid.UUID | None]]:
-    rows = session.execute(
-        select(
-            InboundItemRecord.external_id,
-            InboundItemRecord.decision,
-            InboundItemRecord.classification,
-            InboundItemRecord.case_id,
-        )
-    )
-    return {external_id: (kind, label, case_id) for external_id, kind, label, case_id in rows}
-
-
 @contextmanager
 def filter_api(
     engine: Engine, blob_dir: Path, *, with_case: bool
@@ -242,7 +226,7 @@ def filter_api(
 
 @pytest.mark.db
 @settings(max_examples=40)
-@given(st.lists(stored_email(), min_size=1, max_size=6), st.booleans())
+@given(st.lists(stored_emails(), min_size=1, max_size=6), st.booleans())
 def test_rerun_of_the_filter_creates_nothing_and_changes_no_decision(
     migrated_engine: Engine, session_blob_dir: Path, emails: list[InboundItem], with_case: bool
 ) -> None:
@@ -261,10 +245,10 @@ def test_rerun_of_the_filter_creates_nothing_and_changes_no_decision(
 
 @pytest.mark.db
 @settings(max_examples=25)
-@given(stored_email(), signal_header(), st.booleans())
+@given(stored_emails(), signal_header(), st.booleans())
 @example(
     replace(
-        item([]),
+        header_item([]),
         external_id="<m0@x.example>",
         message_id="<m0@x.example>",
         thread_key="<m0@x.example>",

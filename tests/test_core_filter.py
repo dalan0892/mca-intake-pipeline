@@ -10,37 +10,28 @@ import json
 import logging
 import socket
 import uuid
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from factories import FIXTURES, ListSource, bearer, seed_case
+from factories import FIXTURES, ListSource, bearer, fixture_email, mock_api, seed_case, stored
 from mca_intake.adapters import Attachment, InboundItem, Source
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
-from mca_intake.api.deps import get_blob_store
 from mca_intake.core.filter import FilterResult, noise_reason, run_filter
 from mca_intake.db.models import Case, InboundItemRecord, Outbox
 from mca_intake.domain import Role
-from mca_intake.services.blobs import BlobStore
 
 SUBMISSION_ID = "<CAJ7kd9Xq3vR2mN8pL4tY6wB1sZ0eH5fG2cK9uD3aQ7xV1nM4rT@mail.gmail.com>"
 REQUEST_ID = "<CAKw2Rp8sJ5nB3xQ9vL1mT6yH4dF7gZ0cE2uA8kN5rW3pX9jS6Q@mail.gmail.com>"
 CASE_8_REASON = "Auto-Submitted: auto-replied; Precedence: bulk; X-Autoreply: yes"
 T0 = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 PDF = b"%PDF-1.7 synthetic statement"
-
-
-def fixture_email(name: str) -> InboundItem:
-    return parse_eml(FIXTURES / name, source="folder")
 
 
 def case_1() -> InboundItem:
@@ -63,7 +54,7 @@ def case_18() -> InboundItem:
     return fixture_email("case_18/01_submission_underwriting_copy.eml")
 
 
-def email(
+def filter_email(
     *headers: tuple[str, str],
     attachments: tuple[Attachment, ...] = (),
     subject: str = "Hello",
@@ -95,31 +86,6 @@ def source(*items: InboundItem) -> Source:
     return ListSource(*items)
 
 
-@pytest.fixture
-def filter_client(
-    api_app: FastAPI, client_as: Callable[[Role], TestClient], tmp_path: Path
-) -> TestClient:
-    """The test client the filter calls the API through: it sends the filter's key.
-
-    The files the filter uploads go to a folder of the test.
-    """
-    api_app.dependency_overrides[get_blob_store] = lambda: BlobStore(tmp_path / "blobs")
-    return client_as(Role.FILTER)
-
-
-@pytest.fixture
-def requests(filter_client: TestClient) -> list[httpx.Request]:
-    """Every request the filter sends through its test client, in order."""
-    sent: list[httpx.Request] = []
-    filter_client.event_hooks = {"request": [sent.append], "response": []}
-    return sent
-
-
-@pytest.fixture
-def api(filter_client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
-    return IntakeApiClient(filter_client)
-
-
 def body_of(request: httpx.Request) -> Any:
     return json.loads(request.content)
 
@@ -133,7 +99,7 @@ def decision_calls(requests: list[httpx.Request], item_id: uuid.UUID) -> list[An
     return [body_of(r) for r in requests if r.method == "POST" and r.url.path == path]
 
 
-def add_case(
+def filter_case(
     session: Session,
     *,
     thread_key: str | None = SUBMISSION_ID,
@@ -167,13 +133,6 @@ def set_decision(session: Session, item_id: uuid.UUID, classification: str) -> N
     session.flush()
 
 
-def stored(client: TestClient, item_id: uuid.UUID) -> dict[str, Any]:
-    response = client.get(f"/inbound/{item_id}")
-    assert response.status_code == 200
-    result: dict[str, Any] = response.json()
-    return result
-
-
 def new_ids(client: TestClient) -> list[str]:
     response = client.get("/inbound/new")
     assert response.status_code == 200
@@ -205,7 +164,7 @@ def rows_with_message_id(session: Session, message_id: str) -> int:
     ],
 )
 def test_n1_auto_reply_header_is_noise(header: tuple[str, str]) -> None:
-    reason = noise_reason(email(header), has_candidate=False)
+    reason = noise_reason(filter_email(header), has_candidate=False)
 
     assert reason == f"{header[0]}: {header[1]}"
 
@@ -222,7 +181,7 @@ def test_n1_auto_reply_header_is_noise(header: tuple[str, str]) -> None:
     ],
 )
 def test_n1_header_that_is_not_an_auto_reply_sign_is_not_noise(header: tuple[str, str]) -> None:
-    assert noise_reason(email(header), has_candidate=False) is None
+    assert noise_reason(filter_email(header), has_candidate=False) is None
 
 
 @pytest.mark.parametrize(
@@ -239,11 +198,11 @@ def test_n1_header_that_is_not_an_auto_reply_sign_is_not_noise(header: tuple[str
 def test_n1_header_names_and_values_ignore_case_and_outer_spaces(
     header: tuple[str, str],
 ) -> None:
-    assert noise_reason(email(header), has_candidate=False) is not None
+    assert noise_reason(filter_email(header), has_candidate=False) is not None
 
 
 def test_n1_auto_reply_is_noise_also_with_a_candidate_case() -> None:
-    reason = noise_reason(email(("Auto-Submitted", "auto-replied")), has_candidate=True)
+    reason = noise_reason(filter_email(("Auto-Submitted", "auto-replied")), has_candidate=True)
 
     assert reason == "Auto-Submitted: auto-replied"
 
@@ -264,7 +223,7 @@ def test_n1_auto_reply_is_noise_also_with_a_candidate_case() -> None:
     ],
 )
 def test_n2_mailing_list_header_without_candidate_is_noise(header: tuple[str, str]) -> None:
-    reason = noise_reason(email(header), has_candidate=False)
+    reason = noise_reason(filter_email(header), has_candidate=False)
 
     assert reason == f"{header[0]}: {header[1]}"
 
@@ -278,7 +237,7 @@ def test_n2_mailing_list_header_without_candidate_is_noise(header: tuple[str, st
     ],
 )
 def test_n2_mailing_list_header_with_candidate_is_not_noise(header: tuple[str, str]) -> None:
-    assert noise_reason(email(header), has_candidate=True) is None
+    assert noise_reason(filter_email(header), has_candidate=True) is None
 
 
 # --- N3: an email with attachments is never noise ---------------------------------------
@@ -297,7 +256,7 @@ def test_n3_email_with_attachments_is_never_noise(
     headers: tuple[tuple[str, str], ...], has_candidate: bool
 ) -> None:
     statement = Attachment(filename="statement.pdf", content_type="application/pdf", content=PDF)
-    item = email(*headers, attachments=(statement,))
+    item = filter_email(*headers, attachments=(statement,))
 
     assert noise_reason(item, has_candidate=has_candidate) is None
 
@@ -314,7 +273,7 @@ def test_n3_email_with_attachments_is_never_noise(
     ],
 )
 def test_n4_bounce_of_our_email_is_not_noise(content_type: str) -> None:
-    bounce = email(
+    bounce = filter_email(
         ("Auto-Submitted", "auto-replied"),
         ("Content-Type", content_type),
         subject="Undelivered Mail Returned to Sender",
@@ -326,7 +285,7 @@ def test_n4_bounce_of_our_email_is_not_noise(content_type: str) -> None:
 
 
 def test_n4_report_that_is_not_a_delivery_status_stays_noise() -> None:
-    read_receipt = email(
+    read_receipt = filter_email(
         ("Auto-Submitted", "auto-replied"),
         ("Content-Type", 'multipart/report; report-type=disposition-notification; boundary="b"'),
     )
@@ -355,7 +314,7 @@ def test_n4_report_that_is_not_a_delivery_status_stays_noise() -> None:
 def test_n5_noise_is_auto_reply_or_list_without_candidate(
     headers: tuple[tuple[str, str], ...], has_candidate: bool, is_noise: bool
 ) -> None:
-    reason = noise_reason(email(*headers), has_candidate=has_candidate)
+    reason = noise_reason(filter_email(*headers), has_candidate=has_candidate)
 
     assert (reason is not None) is is_noise
 
@@ -386,11 +345,13 @@ def test_n5_real_submissions_and_replies_are_not_noise(name: str) -> None:
     ],
 )
 def test_n6_subject_or_body_without_headers_is_not_noise(subject: str, body: str) -> None:
-    assert noise_reason(email(subject=subject, body=body), has_candidate=False) is None
+    assert noise_reason(filter_email(subject=subject, body=body), has_candidate=False) is None
 
 
 def test_n6_noise_headers_with_an_ordinary_subject_are_noise() -> None:
-    item = email(("X-Autoreply", "yes"), subject="Re: New Submission", body="Statement below")
+    item = filter_email(
+        ("X-Autoreply", "yes"), subject="Re: New Submission", body="Statement below"
+    )
 
     assert noise_reason(item, has_candidate=False) == "X-Autoreply: yes"
 
@@ -399,7 +360,7 @@ def test_n6_noise_headers_with_an_ordinary_subject_are_noise() -> None:
 
 
 def test_z2_reason_lists_signs_in_header_order_with_names_and_values_as_written() -> None:
-    item = email(
+    item = filter_email(
         ("From", "bot@x.example"),
         ("x-autoreply", "YES"),
         ("Subject", "Away"),
@@ -413,7 +374,7 @@ def test_z2_reason_lists_signs_in_header_order_with_names_and_values_as_written(
 
 
 def test_z2_reason_leaves_out_headers_that_are_not_signs() -> None:
-    item = email(
+    item = filter_email(
         ("Auto-Submitted", "no"),
         ("Precedence", "first-class"),
         ("X-Autorespond", "on"),
@@ -639,7 +600,7 @@ class TestRunFilter:
         session: Session,
         requests: list[httpx.Request],
     ) -> None:
-        case_id = add_case(session, outbox_id=REQUEST_ID)
+        case_id = filter_case(session, outbox_id=REQUEST_ID)
 
         [result] = run_filter(source(case_8()), api)
 
@@ -654,9 +615,9 @@ class TestRunFilter:
     def test_z1_noise_goes_into_the_first_of_several_candidates(
         self, api: IntakeApiClient, session: Session, requests: list[httpx.Request]
     ) -> None:
-        older = add_case(session, age_days=5)
-        newer = add_case(session, age_days=1, company="Queens Auto Repair LLC")
-        noise = email(("X-Autoreply", "yes"), references=(SUBMISSION_ID,))
+        older = filter_case(session, age_days=5)
+        newer = filter_case(session, age_days=1, company="Queens Auto Repair LLC")
+        noise = filter_email(("X-Autoreply", "yes"), references=(SUBMISSION_ID,))
 
         [result] = run_filter(source(noise), api)
 
@@ -668,7 +629,7 @@ class TestRunFilter:
     def test_z3_noise_result_carries_reason_and_all_candidates(
         self, api: IntakeApiClient, session: Session
     ) -> None:
-        case_id = add_case(session, outbox_id=REQUEST_ID)
+        case_id = filter_case(session, outbox_id=REQUEST_ID)
 
         [result] = run_filter(source(case_8()), api)
 
@@ -694,7 +655,7 @@ class TestRunFilter:
         session: Session,
         requests: list[httpx.Request],
     ) -> None:
-        case_id = add_case(session, outbox_id=REQUEST_ID)
+        case_id = filter_case(session, outbox_id=REQUEST_ID)
 
         [result] = run_filter(source(case_2()), api)
 
@@ -710,7 +671,7 @@ class TestRunFilter:
     def test_a1_new_company_in_an_old_thread_is_left_to_the_agent(
         self, api: IntakeApiClient, session: Session, requests: list[httpx.Request]
     ) -> None:
-        case_id = add_case(session, outbox_id=REQUEST_ID)
+        case_id = filter_case(session, outbox_id=REQUEST_ID)
 
         [result] = run_filter(source(case_10()), api)
 
@@ -721,9 +682,9 @@ class TestRunFilter:
     def test_a1_candidates_keep_the_api_order(
         self, api: IntakeApiClient, client: TestClient, session: Session
     ) -> None:
-        older = add_case(session, age_days=5)
-        newer = add_case(session, age_days=1, company="Queens Auto Repair LLC")
-        closed = add_case(session, age_days=0, status="closed", company="Old Deal Inc")
+        older = filter_case(session, age_days=5)
+        newer = filter_case(session, age_days=1, company="Queens Auto Repair LLC")
+        closed = filter_case(session, age_days=0, status="closed", company="Old Deal Inc")
 
         [result] = run_filter(source(case_2()), api)
 
@@ -734,8 +695,8 @@ class TestRunFilter:
     def test_a1_n5_mailing_list_in_a_case_thread_goes_to_the_agent(
         self, api: IntakeApiClient, session: Session, requests: list[httpx.Request]
     ) -> None:
-        case_id = add_case(session)
-        newsletter = email(
+        case_id = filter_case(session)
+        newsletter = filter_email(
             ("List-Unsubscribe", "<mailto:u@x.example>"), references=(SUBMISSION_ID,)
         )
 
@@ -748,7 +709,7 @@ class TestRunFilter:
     def test_a1_n5_mailing_list_without_a_case_is_noise(
         self, api: IntakeApiClient, requests: list[httpx.Request]
     ) -> None:
-        newsletter = email(("List-Id", "<news.vendor.example>"), ("Precedence", "bulk"))
+        newsletter = filter_email(("List-Id", "<news.vendor.example>"), ("Precedence", "bulk"))
 
         [result] = run_filter(source(newsletter), api)
 
@@ -760,9 +721,9 @@ class TestRunFilter:
     def test_a1_n3_robot_statement_with_auto_headers_goes_to_the_agent(
         self, api: IntakeApiClient, session: Session, requests: list[httpx.Request]
     ) -> None:
-        add_case(session)
+        filter_case(session)
         statement = Attachment(filename="stmt.pdf", content_type="application/pdf", content=PDF)
-        robot = email(
+        robot = filter_email(
             ("Auto-Submitted", "auto-generated"),
             ("Precedence", "bulk"),
             attachments=(statement,),
@@ -777,7 +738,7 @@ class TestRunFilter:
     def test_a1_n6_out_of_office_subject_alone_goes_to_the_agent(
         self, api: IntakeApiClient
     ) -> None:
-        away = email(subject="Out of office", body="I am away until Monday.")
+        away = filter_email(subject="Out of office", body="I am away until Monday.")
 
         [result] = run_filter(source(away), api)
 
@@ -789,7 +750,7 @@ class TestRunFilter:
     ) -> None:
         [first] = run_filter(source(case_1()), api)
         assert (first.outcome, first.candidate_case_ids) == ("agent", ())
-        case_id = add_case(session, outbox_id=REQUEST_ID)
+        case_id = filter_case(session, outbox_id=REQUEST_ID)
         session.execute(
             update(InboundItemRecord)
             .where(InboundItemRecord.id == first.inbound_item_id)
@@ -848,7 +809,7 @@ class TestRunFilter:
         caplog: pytest.LogCaptureFixture,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        add_case(session, outbox_id=REQUEST_ID)
+        filter_case(session, outbox_id=REQUEST_ID)
         caplog.set_level(logging.DEBUG)
 
         run_filter(source(case_1(), case_8(), case_2()), api)
@@ -876,12 +837,6 @@ class TestRunFilter:
 # --- F3 without a database: 409/422 reject one email, any other non-2xx stops the run ----
 
 
-def mock_api(handler: Any) -> IntakeApiClient:
-    return IntakeApiClient(
-        httpx.Client(transport=httpx.MockTransport(handler), base_url="http://api.test")
-    )
-
-
 def test_f3_error_on_a_later_call_for_an_email_stops_the_run() -> None:
     first_id = uuid.uuid4()
     stored_ids: list[str] = []
@@ -894,7 +849,7 @@ def test_f3_error_on_a_later_call_for_an_email_stops_the_run() -> None:
             return httpx.Response(500, json={"detail": "database error"})
         raise AssertionError(f"unexpected call {request.method} {request.url.path}")
 
-    items = [email(message_id="<one@x.example>"), email(message_id="<two@x.example>")]
+    items = [filter_email(message_id="<one@x.example>"), filter_email(message_id="<two@x.example>")]
 
     with pytest.raises(IntakeApiError) as raised:
         run_filter(source(*items), mock_api(handler))
@@ -919,7 +874,7 @@ def test_f3_409_or_422_on_store_rejects_only_that_email(status: int) -> None:
             return httpx.Response(200, json=[])
         raise AssertionError(f"unexpected call {request.method} {request.url.path}")
 
-    items = [email(message_id="<one@x.example>"), email(message_id="<two@x.example>")]
+    items = [filter_email(message_id="<one@x.example>"), filter_email(message_id="<two@x.example>")]
 
     results = run_filter(source(*items), mock_api(handler))
 

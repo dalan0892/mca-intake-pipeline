@@ -1,28 +1,17 @@
 """The lane check: a PR changes only files of the lanes it is labelled with."""
 
-import importlib.util
 import subprocess
-import sys
 from pathlib import Path
-from types import ModuleType
 
 import pytest
+
+from factories import load_script
 
 ROOT = Path(__file__).resolve().parent.parent
 LANES_FILE = ROOT / ".github" / "lanes.toml"
 
 
-def _load_script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("check_lane", ROOT / "scripts" / "check_lane.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["check_lane"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-check_lane = _load_script()
+check_lane = load_script("check_lane")
 
 
 @pytest.fixture(scope="module")

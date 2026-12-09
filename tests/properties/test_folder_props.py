@@ -10,14 +10,13 @@ from pathlib import Path
 
 from hypothesis import given
 
+from factories import fits_contract
 from mca_intake.adapters.base import InboundItem
 from mca_intake.adapters.folder import MalformedEmailError, parse_eml
-from mca_intake.adapters.intake_api import inbound_payload
-from mca_intake.api.inbound import InboundIn
 from properties.emails import eml_bytes, well_formed_eml
 
 
-def parse(raw: bytes) -> InboundItem:
+def parse_raw(raw: bytes) -> InboundItem:
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "m.eml"
         path.write_bytes(raw)
@@ -37,11 +36,6 @@ def parse_or_none(raw: bytes) -> InboundItem | None:
         path = Path(folder) / "m.eml"
         path.write_bytes(raw)
         return parse_path_or_none(path)
-
-
-def fits_contract(item: InboundItem) -> None:
-    """Raise `ValidationError` when `POST /inbound` would answer 422."""
-    InboundIn.model_validate(inbound_payload(item))
 
 
 @given(eml_bytes())
@@ -81,7 +75,7 @@ def test_parse_eml_ids_and_thread_key_are_consistent(raw: bytes) -> None:
 
 @given(well_formed_eml())
 def test_well_formed_email_fits_the_intake_contract(raw: bytes) -> None:
-    fits_contract(parse(raw))
+    fits_contract(parse_raw(raw))
 
 
 @given(eml_bytes())

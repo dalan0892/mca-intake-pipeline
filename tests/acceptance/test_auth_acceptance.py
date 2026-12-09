@@ -28,20 +28,16 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 import factories
-from factories import API_KEYS, FIXTURES, ListSource, bearer, seed_case, seed_email
+from factories import API_KEYS, FIXTURES, ListSource, bearer, counts, seed_case, seed_email
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
 from mca_intake.config import Settings, get_settings
 from mca_intake.core.filter import run_filter
 from mca_intake.db.models import (
-    Case,
     CaseFlag,
     CaseThread,
-    Document,
     Event,
-    InboundAttachment,
     InboundItemRecord,
-    Outbox,
 )
 from mca_intake.db.session import get_engine
 from mca_intake.domain import Role
@@ -138,25 +134,6 @@ def send(
     path = call.path.format(item=ids.item, case=ids.case)
     body = call.body(ids) if call.body is not None else None
     return client.request(call.method, path, json=body, headers=headers)
-
-
-def counts(session: Session) -> dict[str, int]:
-    """Rows of every table a call may write; equal before and after means nothing was written."""
-    session.expire_all()
-    tables = (
-        InboundItemRecord,
-        InboundAttachment,
-        Case,
-        CaseThread,
-        CaseFlag,
-        Document,
-        Event,
-        Outbox,
-    )
-    return {
-        t.__tablename__: session.execute(select(func.count()).select_from(t)).scalar_one()
-        for t in tables
-    }
 
 
 def decision_of(session: Session, item_id: str) -> str | None:

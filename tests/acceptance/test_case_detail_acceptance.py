@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 import factories
-from factories import attachment, bearer, seed_case, seed_document, seed_flag
+from factories import add_case, attachment, bearer, seed_document, seed_flag
 from mca_intake.db.models import (
     Case,
     CaseFlag,
@@ -69,7 +69,7 @@ FLAG_KEYS = {"id", "inbound_item_id", "kind", "severity", "reason", "created_by"
 # --- helpers -------------------------------------------------------------------------------
 
 
-def post_email(client: TestClient, **overrides: Any) -> str:
+def post_card_email(client: TestClient, **overrides: Any) -> str:
     """An email of THREAD whose body and headers must not reach the card; returns its id."""
     body: dict[str, Any] = {
         "thread_key": THREAD,
@@ -83,7 +83,7 @@ def post_email(client: TestClient, **overrides: Any) -> str:
     return factories.post_email(client, **body)
 
 
-def decide(client: TestClient, item_id: str, *, as_role: Role, **body: Any) -> dict[str, Any]:
+def decide_ok(client: TestClient, item_id: str, *, as_role: Role, **body: Any) -> dict[str, Any]:
     """A decision sent with the key of `as_role`, its author."""
     response = client.post(f"/inbound/{item_id}/decision", json=body, headers=bearer(as_role))
     assert response.status_code == 201, response.text
@@ -93,21 +93,17 @@ def decide(client: TestClient, item_id: str, *, as_role: Role, **body: Any) -> d
 
 def open_case(client: TestClient, **email: Any) -> tuple[str, str]:
     """A case made by a `new_case` decision; returns the case id and the email id."""
-    item_id = post_email(client, **email)
-    result = decide(
+    item_id = post_card_email(client, **email)
+    result = decide_ok(
         client, item_id, kind="new_case", as_role=Role.HUMAN, company="Marbleton Deli Corp"
     )
     return result["case_id"], item_id
 
 
-def link(client: TestClient, case_id: str, **email: Any) -> str:
-    item_id = post_email(client, **email)
-    decide(client, item_id, kind="link", as_role=Role.HUMAN, case_id=case_id)
+def linked_email(client: TestClient, case_id: str, **email: Any) -> str:
+    item_id = post_card_email(client, **email)
+    decide_ok(client, item_id, kind="link", as_role=Role.HUMAN, case_id=case_id)
     return item_id
-
-
-def add_case(session: Session, status: str = "in_progress", **fields: Any) -> str:
-    return str(seed_case(session, status=status, **fields))
 
 
 def add_flag(session: Session, case_id: str | None, **fields: Any) -> str:
@@ -134,7 +130,7 @@ def ts(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def snapshot(session: Session) -> dict[str, Any]:
+def case_snapshot(session: Session) -> dict[str, Any]:
     session.expire_all()
     counts = {
         model.__tablename__: session.execute(select(func.count()).select_from(model)).scalar_one()
@@ -256,7 +252,7 @@ class TestCaseFields:
 class TestThreads:
     def test_c4_threads_of_the_case(self, client: TestClient) -> None:
         case_id, _ = open_case(client)
-        link(client, case_id, thread_key="<follow-up@x>", source="gmail")
+        linked_email(client, case_id, thread_key="<follow-up@x>", source="gmail")
         threads = get_case(client, case_id)["threads"]
         assert all(set(t) == {"source", "thread_key"} for t in threads)
         assert sorted((t["source"], t["thread_key"]) for t in threads) == [
@@ -338,8 +334,8 @@ class TestEmails:
 
     def test_c5_emails_are_ordered_by_received_at(self, client: TestClient) -> None:
         case_id, first = open_case(client, received_at="2026-12-01T14:05:00Z")
-        late = link(client, case_id, received_at="2026-12-04T13:47:00Z")
-        middle = link(client, case_id, received_at="2026-12-02T10:00:00Z")
+        late = linked_email(client, case_id, received_at="2026-12-04T13:47:00Z")
+        middle = linked_email(client, case_id, received_at="2026-12-02T10:00:00Z")
         emails = get_case(client, case_id)["emails"]
         assert [e["id"] for e in emails] == [first, middle, late]
         assert [e["classification"] for e in emails] == ["new_application", "reply", "reply"]
@@ -368,8 +364,8 @@ class TestEmails:
 
     def test_c5_flagged_email_is_not_in_the_case(self, client: TestClient) -> None:
         case_id, first = open_case(client)
-        flagged = post_email(client)
-        decide(
+        flagged = post_card_email(client)
+        decide_ok(
             client,
             flagged,
             kind="flag",
@@ -384,10 +380,10 @@ class TestEmails:
         self, client: TestClient
     ) -> None:
         case_id, first = open_case(client, received_at="2026-12-01T14:05:00Z")
-        loose = post_email(client, received_at="2026-12-02T09:00:00Z")
-        decide(client, loose, kind="noise", as_role=Role.FILTER)
-        attached = post_email(client, received_at="2026-12-03T09:00:00Z")
-        decide(client, attached, kind="noise", as_role=Role.FILTER, case_id=case_id)
+        loose = post_card_email(client, received_at="2026-12-02T09:00:00Z")
+        decide_ok(client, loose, kind="noise", as_role=Role.FILTER)
+        attached = post_card_email(client, received_at="2026-12-03T09:00:00Z")
+        decide_ok(client, attached, kind="noise", as_role=Role.FILTER, case_id=case_id)
         emails = get_case(client, case_id)["emails"]
         assert [(e["id"], e["classification"]) for e in emails] == [
             (first, "new_application"),
@@ -399,7 +395,7 @@ class TestEmails:
     ) -> None:
         case_id, first = open_case(client)
         other_id, _ = open_case(client)
-        link(client, other_id)
+        linked_email(client, other_id)
         assert [e["id"] for e in get_case(client, case_id)["emails"]] == [first]
 
 
@@ -444,7 +440,7 @@ class TestDocuments:
                 attachment("Oct.pdf", OCT_SHA),
             ],
         )
-        reply = link(client, case_id, attachments=[attachment("Nov.pdf", NOV_SHA)])
+        reply = linked_email(client, case_id, attachments=[attachment("Nov.pdf", NOV_SHA)])
         documents = get_case(client, case_id)["documents"]
         assert sorted((d["sha256"], d["inbound_item_id"]) for d in documents) == [
             (APP_SHA, first),
@@ -523,8 +519,8 @@ class TestFlags:
 
     def test_c7_flag_raised_by_a_decision_with_the_case_is_shown(self, client: TestClient) -> None:
         case_id, _ = open_case(client)
-        other = post_email(client)
-        result = decide(
+        other = post_card_email(client)
+        result = decide_ok(
             client,
             other,
             kind="flag",
@@ -616,21 +612,21 @@ class TestFlags:
 class TestReadOnly:
     def test_c8_reading_a_case_changes_nothing(self, client: TestClient, session: Session) -> None:
         case_id, item_id = open_case(client, attachments=[attachment("App.pdf", APP_SHA)])
-        link(client, case_id, attachments=[attachment("Nov.pdf", NOV_SHA)])
+        linked_email(client, case_id, attachments=[attachment("Nov.pdf", NOV_SHA)])
         add_flag(session, case_id, inbound_item_id=uuid.UUID(item_id))
-        before = snapshot(session)
+        before = case_snapshot(session)
 
         get_case(client, case_id)
         get_case(client, case_id)
 
-        assert snapshot(session) == before
+        assert case_snapshot(session) == before
 
     def test_c8_errors_change_nothing(self, client: TestClient, session: Session) -> None:
         add_case(session)
-        before = snapshot(session)
+        before = case_snapshot(session)
         assert client.get(f"/cases/{uuid.uuid4()}").status_code == 404
         assert client.get("/cases/not-a-uuid").status_code == 422
-        assert snapshot(session) == before
+        assert case_snapshot(session) == before
 
     def test_c8_reading_does_not_touch_updated_at(
         self, client: TestClient, session: Session
