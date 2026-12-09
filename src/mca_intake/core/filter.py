@@ -20,7 +20,6 @@ import logging
 import re
 import uuid
 from dataclasses import dataclass
-from email.message import Message
 from typing import Literal
 
 from mca_intake.adapters.base import InboundItem, Source, SourceReject
@@ -31,23 +30,15 @@ from mca_intake.adapters.intake_api import (
     IntakeApiError,
     StoredEmail,
 )
+from mca_intake.core.noise_signals import REASON_LIMIT, noise_reason
+
+__all__ = ["REASON_LIMIT", "FilterResult", "Outcome", "noise_reason", "run_filter", "same_email"]
 
 logger = logging.getLogger(__name__)
 
 Outcome = Literal["duplicate", "noise", "agent", "rejected"]
 
-_AUTO_REPLY_ANY_VALUE = {"x-autoreply", "x-autorespond"}
-_BULK_ANY_VALUE = {"list-id", "list-unsubscribe"}
-_BULK_PRECEDENCE = {"bulk", "junk", "list"}
-REASON_LIMIT = 2000
-"""The longest reason the Intake API accepts for a decision."""
-_ELLIPSIS = "…"
-_DELIVERY_STATUS_PART = "message/delivery-status"
 _LINE_BREAKING = re.compile(r"[\\\x00-\x1f\x7f\x85\u2028\u2029]")
-_DELIVERY_STATUS = "delivery-status"
-_READ_RECEIPT = "disposition-notification"
-_READ_RECEIPT_LABEL = "Content-Type: multipart/report; report-type=disposition-notification"
-_OUTLOOK_REPLY_SUBJECT = "automatic reply:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,116 +55,6 @@ class FilterResult:
     outcome: Outcome
     reason: str
     candidate_case_ids: tuple[uuid.UUID, ...]
-
-
-Signal = Literal["auto_reply", "bulk"]
-
-
-def _signal(name: str, value: str) -> Signal | None:
-    key = name.strip().lower()
-    token = value.strip().lower()
-    if key == "auto-submitted":
-        return "auto_reply" if token.split(";", 1)[0].strip() != "no" else None
-    if key in _AUTO_REPLY_ANY_VALUE:
-        return "auto_reply"
-    if key in _BULK_ANY_VALUE:
-        return "bulk"
-    if key == "precedence":
-        if token == "auto_reply":
-            return "auto_reply"
-        return "bulk" if token in _BULK_PRECEDENCE else None
-    return None
-
-
-def _is_report_type(name: str, value: str, report_type: str) -> bool:
-    """Whether the header is a `multipart/report` Content-Type with this `report-type`.
-
-    Only the `report-type` parameter itself counts (quoted or not, in any case), never the
-    same text inside another parameter.
-    """
-    if name.strip().lower() != "content-type":
-        return False
-    header = Message()
-    header["Content-Type"] = value
-    if header.get_content_type() != "multipart/report":
-        return False
-    try:
-        param = header.get_param("report-type")
-    except ValueError:
-        # A malformed parameter (such as an RFC 2231 index too long to read) matches nothing.
-        return False
-    if not isinstance(param, str):
-        return False
-    return param.strip().strip("\"'").lower() == report_type
-
-
-def _is_delivery_report_type(name: str, value: str) -> bool:
-    return _is_report_type(name, value, _DELIVERY_STATUS)
-
-
-def _client_auto_reply(name: str, value: str, subject: str) -> bool:
-    """An Outlook or iCloud automatic reply, which carry none of the standard headers.
-
-    Exchange sets `X-Auto-Response-Suppress` on ordinary emails too, so it marks an automatic
-    reply only together with a subject that starts with `Automatic reply:`.
-    """
-    key = name.strip().lower()
-    if key == "x-auto-response-suppress":
-        return subject.lstrip().lower().startswith(_OUTLOOK_REPLY_SUBJECT)
-    return key == "x-apple-action" and value.strip().lower() == "vacation"
-
-
-def _labelled_signal(name: str, value: str, subject: str) -> tuple[Signal, str] | None:
-    """The signal of one header and its label in the reason, or `None` when it has none.
-
-    A read receipt (`report-type=disposition-notification`) counts as an auto-reply; its label
-    leaves out the boundary and the other parameters.
-    """
-    if _is_report_type(name, value, _READ_RECEIPT):
-        return "auto_reply", _READ_RECEIPT_LABEL
-    if _client_auto_reply(name, value, subject):
-        return "auto_reply", f"{name}: {value}"
-    signal = _signal(name, value)
-    return None if signal is None else (signal, f"{name}: {value}")
-
-
-def _is_delivery_report(item: InboundItem) -> bool:
-    """A delivery report by its `report-type`, or a multipart email with a delivery-status part.
-
-    Some mail servers leave `report-type` out or wrap the report in another multipart, so a
-    `message/delivery-status` part anywhere below a multipart top also marks a report.
-    """
-    if any(_is_delivery_report_type(n, v) for n, v in item.headers):
-        return True
-    if not item.part_types or not item.part_types[0].startswith("multipart/"):
-        return False
-    return _DELIVERY_STATUS_PART in item.part_types[1:]
-
-
-def noise_reason(item: InboundItem, has_candidate: bool) -> str | None:
-    """Why the email is noise, or `None` when it is not.
-
-    Noise is an auto-reply or a read receipt, or a mailing when no case is a candidate, judged
-    by headers (and, for an Outlook automatic reply, the subject). An email with attachments or
-    a delivery report is never noise. The reason lists every auto-reply and mailing header as
-    `Name: value` (a read receipt as `Content-Type: multipart/report;
-    report-type=disposition-notification`), in header order, joined by `; `, cut to
-    `REASON_LIMIT` characters with a trailing `…` when longer.
-    """
-    if item.attachments or _is_delivery_report(item):
-        return None
-    found = [
-        labelled
-        for n, v in item.headers
-        if (labelled := _labelled_signal(n, v, item.subject)) is not None
-    ]
-    signals = {signal for signal, _ in found}
-    if "auto_reply" not in signals and (has_candidate or "bulk" not in signals):
-        return None
-    reason = "; ".join(label for _, label in found)
-    if len(reason) <= REASON_LIMIT:
-        return reason
-    return reason[: REASON_LIMIT - len(_ELLIPSIS)] + _ELLIPSIS
 
 
 def same_email(item: InboundItem, stored: StoredEmail) -> bool:

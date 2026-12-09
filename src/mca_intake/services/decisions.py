@@ -46,8 +46,10 @@ from mca_intake.domain import (
     Role,
 )
 from mca_intake.errors import ConflictError, NotFoundError, ValidationFailed
-from mca_intake.services.cases import CASE_NOT_FOUND, ITEM_NOT_FOUND, is_open
+from mca_intake.services.cases import is_open
 from mca_intake.services.events import record_event
+from mca_intake.services.lookups import CASE_NOT_FOUND, RowLock, require_case, require_item
+from mca_intake.services.nul import contains_nul
 
 AGENT_NOISE_FLAG = "agent_noise"
 """The flag kind of an agent's noise; no other flag decision may use it."""
@@ -67,7 +69,7 @@ def _decision_class(value: object) -> object:
 
 def _without_nul(value: str) -> str:
     """PostgreSQL text cannot hold U+0000, so such input is invalid."""
-    if "\x00" in value:
+    if contains_nul(value):
         raise ValueError("must not contain NUL (U+0000) characters")
     return value
 
@@ -228,13 +230,10 @@ def _decision_fields(item_id: uuid.UUID, decision: DecisionIn, actor: Role) -> D
     )
 
 
-def _require_case(session: Session, case_id: uuid.UUID | None) -> Case | None:
+def _lock_case(session: Session, case_id: uuid.UUID | None) -> Case | None:
     if case_id is None:
         return None
-    case = session.get(Case, case_id, with_for_update=True)
-    if case is None:
-        raise NotFoundError(CASE_NOT_FOUND)
-    return case
+    return require_case(session, case_id, lock=RowLock.FOR_UPDATE)
 
 
 def _add_thread(session: Session, case_id: uuid.UUID, item: InboundItemRecord) -> None:
@@ -397,11 +396,9 @@ def record_decision(
     if threshold is not None:
         raise ValidationFailed(threshold)
     decision = as_recorded(decision, actor)
-    item = session.get(InboundItemRecord, item_id, with_for_update=True, populate_existing=True)
-    if item is None:
-        raise NotFoundError(ITEM_NOT_FOUND)
-    case = _require_case(session, decision.case_id)
-    _require_case(session, decision.previous_case_id)
+    item = require_item(session, item_id, lock=RowLock.FOR_UPDATE, refresh=True)
+    case = _lock_case(session, decision.case_id)
+    _lock_case(session, decision.previous_case_id)
     if item.decision is not None:
         if is_same_decision(
             decision, StoredDecision(item.decision, item.decision_case_id)
@@ -450,18 +447,10 @@ def create_flag(session: Session, flag_in: FlagIn, *, actor: Role) -> FlagOut:
     # Lock in the decision path's order (email, then case) before the insert, so a
     # concurrent flag decision on the same email cannot deadlock with this call.
     # KEY SHARE is the lock the foreign-key check would take anyway.
-    key_share = {"read": True, "key_share": True}
-    if (
-        flag_in.inbound_item_id is not None
-        and session.get(InboundItemRecord, flag_in.inbound_item_id, with_for_update=key_share)
-        is None
-    ):
-        raise NotFoundError(ITEM_NOT_FOUND)
-    if (
-        flag_in.case_id is not None
-        and session.get(Case, flag_in.case_id, with_for_update=key_share) is None
-    ):
-        raise NotFoundError(CASE_NOT_FOUND)
+    if flag_in.inbound_item_id is not None:
+        require_item(session, flag_in.inbound_item_id, lock=RowLock.KEY_SHARE)
+    if flag_in.case_id is not None:
+        require_case(session, flag_in.case_id, lock=RowLock.KEY_SHARE)
     flag, created = raise_flag(session, flag_in, created_by=actor)
     if created:
         record_event(session, flag.case_id, _flag_payload(flag))

@@ -491,3 +491,11 @@ def test_agents_md_points_to_the_spec_format() -> None:
 )
 def test_starting_a_step_describes_the_spec_format(phrase: str) -> None:
     assert phrase in STARTING_A_STEP_TEXT
+
+
+# Noise signals (spec #62, rule 3): adding a signal is one row and its test.
+
+
+def test_architecture_says_a_noise_signal_is_one_row_and_its_test() -> None:
+    text = " ".join((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
+    assert "Adding a noise signal is one row in `core/noise_signals.py` and its test" in text
