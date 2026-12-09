@@ -159,29 +159,31 @@ class TestLookup:
         assert response.status_code == 422, response.text
         assert isinstance(response.json()["detail"], list)
 
-    def test_c2_unknown_case_is_404(self, client: TestClient, session: Session) -> None:
+    def test_c2_c8_unknown_case_is_404_and_errors_change_nothing(
+        self, client: TestClient, session: Session
+    ) -> None:
         add_case(session)
+        before = case_snapshot(session)
         response = client.get(f"/cases/{uuid.uuid4()}")
         assert response.status_code == 404
         assert response.json() == {"detail": "case not found"}
+        assert client.get("/cases/not-a-uuid").status_code == 422
+        assert case_snapshot(session) == before
 
 
 # --- C3: the case itself -------------------------------------------------------------------
 
 
 class TestCaseFields:
-    def test_c3_response_has_exactly_the_contract_fields(
+    def test_c3_response_has_exactly_the_contract_fields_from_the_case(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id, _ = open_case(client)
-        assert set(get_case(client, case_id)) == CASE_KEYS
-
-    def test_c3_case_fields_come_from_the_case(self, client: TestClient, session: Session) -> None:
         case_id, _ = open_case(client, source="gmail", sender="anna@broker.example")
         body = get_case(client, case_id)
         session.expire_all()
         stored = session.get(Case, uuid.UUID(case_id))
         assert stored is not None
+        assert set(body) == CASE_KEYS
         assert body["case_id"] == case_id
         assert body["pack"] == stored.pack
         assert body["status"] == "in_progress"
@@ -312,8 +314,8 @@ class TestThreads:
 
 
 class TestEmails:
-    def test_c5_emails_are_short_without_body_headers_or_attachments(
-        self, client: TestClient
+    def test_c5_c6_emails_are_short_and_documents_have_the_contract_fields(
+        self, client: TestClient, session: Session
     ) -> None:
         case_id, item_id = open_case(
             client,
@@ -321,7 +323,17 @@ class TestEmails:
             received_at="2026-12-01T14:05:00Z",
             attachments=[attachment("App.pdf", APP_SHA)],
         )
+        session.expire_all()
+        stored = session.scalars(
+            select(Document).where(Document.case_id == uuid.UUID(case_id))
+        ).one()
+        stored.doc_type = "application"
+        stored.storage_uri = "drive://STORAGE-NOT-IN-CARD"
+        stored.extracted = {"secret": "EXTRACTED-NOT-IN-CARD"}
+        session.commit()
+
         response = client.get(f"/cases/{case_id}")
+
         [email] = response.json()["emails"]
         assert set(email) == EMAIL_KEYS
         assert email["id"] == item_id
@@ -331,6 +343,17 @@ class TestEmails:
         assert email["classification"] == "new_application"
         assert "BODY-TEXT-NOT-IN-CARD" not in response.text
         assert "HEADER-NOT-IN-CARD" not in response.text
+        [document] = response.json()["documents"]
+        assert set(document) == DOCUMENT_KEYS
+        assert document["id"] == str(stored.id)
+        assert document["inbound_item_id"] == item_id
+        assert document["filename"] == "App.pdf"
+        assert document["content_type"] == "application/pdf"
+        assert document["sha256"] == APP_SHA
+        assert document["doc_type"] == "application"
+        assert ts(document["created_at"]) == stored.created_at
+        assert "STORAGE-NOT-IN-CARD" not in response.text
+        assert "EXTRACTED-NOT-IN-CARD" not in response.text
 
     def test_c5_emails_are_ordered_by_received_at(self, client: TestClient) -> None:
         case_id, first = open_case(client, received_at="2026-12-01T14:05:00Z")
@@ -362,19 +385,30 @@ class TestEmails:
         emails = get_case(client, case_id)["emails"]
         assert [e["id"] for e in emails] == [str(i) for i in ids]
 
-    def test_c5_flagged_email_is_not_in_the_case(self, client: TestClient) -> None:
+    def test_c5_c7_flagged_email_is_not_in_the_case_and_its_flag_is_shown(
+        self, client: TestClient
+    ) -> None:
         case_id, first = open_case(client)
-        flagged = post_card_email(client)
-        decide_ok(
+        other = post_card_email(client)
+        result = decide_ok(
             client,
-            flagged,
+            other,
             kind="flag",
             as_role=Role.AGENT,
             case_id=case_id,
             flag_kind="company_mismatch",
             classification="reply",
+            reason="different company",
         )
-        assert [e["id"] for e in get_case(client, case_id)["emails"]] == [first]
+        body = get_case(client, case_id)
+        assert [e["id"] for e in body["emails"]] == [first]
+        [flag] = body["flags"]
+        assert flag["id"] == result["flag_id"]
+        assert (flag["kind"], flag["severity"], flag["inbound_item_id"]) == (
+            "company_mismatch",
+            "hard",
+            other,
+        )
 
     def test_c5_noise_without_a_case_is_not_shown_and_noise_in_the_case_is(
         self, client: TestClient
@@ -403,33 +437,6 @@ class TestEmails:
 
 
 class TestDocuments:
-    def test_c6_documents_of_the_case_with_the_contract_fields(
-        self, client: TestClient, session: Session
-    ) -> None:
-        case_id, item_id = open_case(client, attachments=[attachment("App.pdf", APP_SHA)])
-        session.expire_all()
-        stored = session.scalars(
-            select(Document).where(Document.case_id == uuid.UUID(case_id))
-        ).one()
-        stored.doc_type = "application"
-        stored.storage_uri = "drive://STORAGE-NOT-IN-CARD"
-        stored.extracted = {"secret": "EXTRACTED-NOT-IN-CARD"}
-        session.commit()
-
-        response = client.get(f"/cases/{case_id}")
-
-        [document] = response.json()["documents"]
-        assert set(document) == DOCUMENT_KEYS
-        assert document["id"] == str(stored.id)
-        assert document["inbound_item_id"] == item_id
-        assert document["filename"] == "App.pdf"
-        assert document["content_type"] == "application/pdf"
-        assert document["sha256"] == APP_SHA
-        assert document["doc_type"] == "application"
-        assert ts(document["created_at"]) == stored.created_at
-        assert "STORAGE-NOT-IN-CARD" not in response.text
-        assert "EXTRACTED-NOT-IN-CARD" not in response.text
-
     def test_c6_documents_from_every_email_of_the_case(self, client: TestClient) -> None:
         """Cases 1 and 2: three files with the submission, the November statement later."""
         case_id, first = open_case(
@@ -467,13 +474,16 @@ class TestDocuments:
             "late.pdf",
         ]
 
-    def test_c6_documents_of_another_case_are_not_shown(
+    def test_c6_c7_documents_and_flags_of_another_case_are_not_shown(
         self, client: TestClient, session: Session
     ) -> None:
         case_id = add_case(session)
         other_id = add_case(session)
         add_document(session, other_id, sha256=APP_SHA)
-        assert get_case(client, case_id)["documents"] == []
+        add_flag(session, other_id)
+        body = get_case(client, case_id)
+        assert body["documents"] == []
+        assert body["flags"] == []
 
     def test_c6_document_without_email_has_null_inbound_item_id(
         self, client: TestClient, session: Session
@@ -517,27 +527,6 @@ class TestFlags:
         assert flag["created_by"] == "agent"
         assert ts(flag["created_at"]) == ts(created["created_at"])
 
-    def test_c7_flag_raised_by_a_decision_with_the_case_is_shown(self, client: TestClient) -> None:
-        case_id, _ = open_case(client)
-        other = post_card_email(client)
-        result = decide_ok(
-            client,
-            other,
-            kind="flag",
-            as_role=Role.AGENT,
-            case_id=case_id,
-            flag_kind="company_mismatch",
-            classification="reply",
-            reason="different company",
-        )
-        [flag] = get_case(client, case_id)["flags"]
-        assert flag["id"] == result["flag_id"]
-        assert (flag["kind"], flag["severity"], flag["inbound_item_id"]) == (
-            "company_mismatch",
-            "hard",
-            other,
-        )
-
     def test_c7_resolved_flags_are_not_shown(self, client: TestClient, session: Session) -> None:
         case_id = add_case(session)
         open_id = add_flag(session, case_id, kind="still_open")
@@ -562,14 +551,6 @@ class TestFlags:
             headers=bearer(Role.AGENT),
         )
         assert response.status_code == 201, response.text
-        assert get_case(client, case_id)["flags"] == []
-
-    def test_c7_flags_of_another_case_are_not_shown(
-        self, client: TestClient, session: Session
-    ) -> None:
-        case_id = add_case(session)
-        other_id = add_case(session)
-        add_flag(session, other_id)
         assert get_case(client, case_id)["flags"] == []
 
     def test_c7_hard_flags_first_then_soft_each_by_created_at_then_id(
@@ -619,13 +600,6 @@ class TestReadOnly:
         get_case(client, case_id)
         get_case(client, case_id)
 
-        assert case_snapshot(session) == before
-
-    def test_c8_errors_change_nothing(self, client: TestClient, session: Session) -> None:
-        add_case(session)
-        before = case_snapshot(session)
-        assert client.get(f"/cases/{uuid.uuid4()}").status_code == 404
-        assert client.get("/cases/not-a-uuid").status_code == 422
         assert case_snapshot(session) == before
 
     def test_c8_reading_does_not_touch_updated_at(
