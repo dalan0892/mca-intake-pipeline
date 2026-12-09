@@ -107,10 +107,12 @@ def test_rule2_writing_tests_skill_states_the_pairwise_rule(phrase: str) -> None
     assert phrase in _skill_text()
 
 
-# A test is named after a spec rule by its prefix: `test_rule3_...` and `test_r3_...` (rule 3),
-# a lettered rule id such as `test_n1_...` or `test_n4a_...` (rule N1, N4a), or a method of a
-# `TestRule3...` class. The id is "3" for a numbered rule and the lowercase id for a lettered one.
-RULE_TEST_NAME = re.compile(r"test_(?:rule|r)(\d+[a-z]?)_|test_([a-z]\d+[a-z]?)_")
+# A test is named after spec rules by the id tokens that follow `test_`: `rule3` and `r3`
+# (rule 3), a lettered rule id such as `n1` or `n4a` (rule N1, N4a); a merged test carries all
+# of them (`test_n1_n2_n5_...`, `test_rule3_rule4_...`). A method of a `TestRule3...` class
+# without its own ids is named after rule 3. The id is "3" for a numbered rule and the
+# lowercase id for a lettered one.
+RULE_ID_TOKEN = re.compile(r"(?:rule|r)(\d+[a-z]?)|([a-z]\d+[a-z]?)")
 RULE_CLASS_NAME = re.compile(r"TestRule(\d+)")
 # The rule ids each test file under `tests/` names on `main`; a test file may not drop one.
 RULE_IDS_BY_FILE: dict[str, tuple[str, ...]] = {
@@ -149,25 +151,36 @@ RULE_IDS_BY_FILE: dict[str, tuple[str, ...]] = {
 }  # fmt: skip
 
 
-def _rule_id(test_name: str, class_rule: str | None) -> str | None:
-    match = RULE_TEST_NAME.match(test_name)
-    if match:
-        return match.group(1) or match.group(2)
-    return class_rule if test_name.startswith("test_") else None
+def _rule_ids(test_name: str, class_rule: str | None) -> set[str]:
+    if not test_name.startswith("test_"):
+        return set()
+    ids: set[str] = set()
+    for token in test_name.removeprefix("test_").split("_"):
+        match = RULE_ID_TOKEN.fullmatch(token)
+        if not match:
+            break
+        ids.add(match.group(1) or match.group(2))
+    if not ids and class_rule is not None:
+        ids.add(class_rule)
+    return ids
 
 
-def _rule_ids_in(path: Path) -> set[str]:
-    ids: set[str | None] = set()
-    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+def _rule_ids_in_source(source: str) -> set[str]:
+    ids: set[str] = set()
+    for node in ast.parse(source).body:
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            ids.add(_rule_id(node.name, None))
+            ids |= _rule_ids(node.name, None)
         elif isinstance(node, ast.ClassDef):
             class_match = RULE_CLASS_NAME.match(node.name)
             class_rule = class_match.group(1) if class_match else None
             for item in node.body:
                 if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
-                    ids.add(_rule_id(item.name, class_rule))
-    return {rule_id for rule_id in ids if rule_id is not None}
+                    ids |= _rule_ids(item.name, class_rule)
+    return ids
+
+
+def _rule_ids_in(path: Path) -> set[str]:
+    return _rule_ids_in_source(path.read_text(encoding="utf-8"))
 
 
 def _rule_ids_lost() -> list[str]:
@@ -185,6 +198,24 @@ def _rule_ids_lost() -> list[str]:
 
 def test_rule4_rule_id_mapping_is_not_empty() -> None:
     assert len(RULE_IDS_BY_FILE) > 0
+
+
+MERGED_TESTS_SOURCE = """
+def test_n1_n2_n5_new_case_is_created() -> None: ...
+def test_rule3_rule4_closed_case_gives_409() -> None: ...
+def test_r6_r7_reply_links_by_thread() -> None: ...
+def test_rule9_bucket_s3_after_a_word_is_not_an_id() -> None: ...
+def helper_r8_is_not_a_test() -> None: ...
+class TestRule5Events:
+    def test_event_is_recorded(self) -> None: ...
+    def test_z1_z2_own_ids_win_over_the_class(self) -> None: ...
+"""
+
+
+def test_rule4_merged_test_names_count_every_leading_rule_id() -> None:
+    assert _rule_ids_in_source(MERGED_TESTS_SOURCE) == {
+        "n1", "n2", "n5", "3", "4", "6", "7", "9", "5", "z1", "z2"
+    }  # fmt: skip
 
 
 def test_rule4_every_rule_keeps_a_test_named_after_it() -> None:
