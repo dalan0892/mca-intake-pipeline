@@ -375,3 +375,56 @@ def test_r7_no_md_names_claude_as_author(md_files: list[str]) -> None:
         for match in AUTHOR_MARKERS.finditer(line)
     ]
     assert not hits, "authorship lines in md files:\n" + "\n".join(hits)
+
+
+# CodeRabbit reviews every PR against the spec issue it closes (`.coderabbit.yaml`, read as
+# text: no YAML parser is among the dependencies, and each rule is one fixed block).
+
+CODERABBIT_CONFIG = (ROOT / ".coderabbit.yaml").read_text(encoding="utf-8")
+AGENTS_MD_TEXT = " ".join(AGENTS_MD.read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        pytest.param("reviews:\n  assess_linked_issues: true\n", id="rule1-assess-linked-issues"),
+        pytest.param(
+            "    issue_assessment:\n      mode: error\n", id="rule1-issue-assessment-is-an-error"
+        ),
+        pytest.param(
+            "      - name: Spec rules\n        mode: error\n        uses_linked_issues: true\n",
+            id="rule2-spec-rules-check",
+        ),
+        pytest.param(
+            '    filePatterns:\n      - ".claude/skills/**/SKILL.md"\n', id="rule3-skills-read"
+        ),
+    ],
+)
+def test_coderabbit_config_has_the_spec_block(block: str) -> None:
+    assert block in CODERABBIT_CONFIG
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "numbered rule",
+        "name the test",
+        "a rule is not implemented",
+        "a rule has no test",
+        "no rule asks for",
+        "review comments within the spec",
+    ],
+)
+def test_spec_rules_check_instructions_name_what_fails(phrase: str) -> None:
+    assert phrase in CODERABBIT_CONFIG
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "an independent reviewer reads the diff",
+        "once CI, CodeRabbit checks and a rerun of `Spec` pass",
+    ],
+)
+def test_agents_md_blocks_the_merge_on_the_spec_checks(phrase: str) -> None:
+    assert phrase in AGENTS_MD_TEXT

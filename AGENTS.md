@@ -60,10 +60,10 @@ writes the acceptance tests; a lane implements the step.
 6. **PR** into `main`, opened by the coordinator: Conventional Commits title, every section of
    `.github/pull_request_template.md`, the issue link, the break table, the test writer's "what is
    tested" report (at most 30 lines: per rule, which tests check what; what is deliberately not).
-7. **Review.** The coordinator and CodeRabbit's `Spec rules` check compare the PR with the spec
-   rule by rule, a reviewer reads the diff; anything off goes back to the lane. A failing CodeRabbit
-   pre-merge check blocks like CI; every comment is fixed or answered; D hears what was fixed.
-8. **Merge** by squash, without a new "yes" from D, once CI, CodeRabbit and a rerun of `Spec` pass.
+7. **Review.** The coordinator and CodeRabbit's `Spec rules` check compare the PR with the spec;
+   an independent reviewer reads the diff, CI and coverage are checked; anything off goes back to
+   the lane. Each CodeRabbit comment is fixed or answered on its thread; D hears what was not fixed.
+8. **Merge** by squash, no new "yes" from D, once CI, CodeRabbit checks and a rerun of `Spec` pass.
 
 **Done:** every spec rule has a passing acceptance test (database behaviour on a real
 PostgreSQL); `make check` and CI green; coverage at least 90% in total and on changed lines;
