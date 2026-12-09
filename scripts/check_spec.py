@@ -1,13 +1,19 @@
 """Spec check: a pull request names an open GitHub issue whose spec the owner approved.
 
 Usage: python scripts/check_spec.py --pr 47
+       python scripts/check_spec.py --rerun-for-issue 52
 
-The PR body must name its issue as `Closes #N`. The issue must exist, be open and carry an
+The PR body must name its issue as `Closes #N` or `Part of #N` (any case; the first such line
+counts). The issue must exist, be open and carry an
 approval comment by the repository owner (`GITHUB_REPOSITORY_OWNER`): a comment whose first line
 is `yes` or `да`, written after the last edit of the issue body. The PR and the issue are read
 with `gh`; the edit time is the issue's GraphQL `lastEditedAt`, which changes only when the body
 or title is edited, not when a comment is added. Exit code 0 when the spec is approved, 1
 otherwise, with one line per problem.
+
+`--rerun-for-issue N` reruns the `Spec` job of the latest `ci.yml` run of every open PR that names
+issue N, so the owner's comment on the issue updates the check without a manual step. Exit code 0
+when every rerun started, 1 otherwise.
 """
 
 import argparse
@@ -21,11 +27,14 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-CLOSES = re.compile(r"\bcloses\s+#(\d+)\b", re.IGNORECASE)
+LINK = re.compile(r"\b(?:closes|part\s+of)\s+#(\d+)\b", re.IGNORECASE)
 APPROVALS = frozenset({"yes", "да"})
 OPEN_STATE = "open"
 OWNER_ENV = "GITHUB_REPOSITORY_OWNER"
 NOT_FOUND = "NOT_FOUND"
+CI_WORKFLOW = "ci.yml"
+SPEC_JOB = "Spec"
+PR_LIST_LIMIT = "1000"
 ISSUE_QUERY = """
 query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -65,9 +74,22 @@ class Issue:
 
 
 def linked_issue(body: str) -> int | None:
-    """The issue number from the first `Closes #N` of a PR body (any case), else None."""
-    match = CLOSES.search(body)
+    """The issue number from the first `Closes #N` or `Part of #N` of a PR body (any case)."""
+    match = LINK.search(body)
     return int(match.group(1)) if match else None
+
+
+def prs_naming(issue: int, prs: Sequence[tuple[int, str]]) -> list[int]:
+    """The numbers of the PRs, given as (number, body) pairs, whose body names the issue."""
+    return [number for number, body in prs if linked_issue(body) == issue]
+
+
+def spec_job_id(jobs: Sequence[dict[str, Any]]) -> int | None:
+    """The id of the `Spec` job among a workflow run's jobs (free-form JSON), else None."""
+    for job in jobs:
+        if job.get("name") == SPEC_JOB:
+            return int(job["databaseId"])
+    return None
 
 
 def is_approval(comment: Comment, owner: str, edited_at: datetime | None) -> bool:
@@ -103,16 +125,59 @@ def _parse_time(value: str) -> datetime:
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
-def _gh_json(args: Sequence[str]) -> dict[str, object]:
+def _gh_json(args: Sequence[str]) -> Any:
     out = subprocess.run(["gh", *args], check=True, capture_output=True).stdout
-    result: dict[str, object] = json.loads(out)
-    return result
+    # gh answers with free-form JSON.
+    return json.loads(out)
 
 
 def pr_body(pr: int) -> str:
     """The body of a pull request of the current repository."""
     body = _gh_json(["pr", "view", str(pr), "--json", "body"]).get("body")
     return body if isinstance(body, str) else ""
+
+
+def open_prs() -> list[tuple[int, str, str]]:
+    """The open pull requests of the current repository as (number, body, head sha)."""
+    fields = "number,body,headRefOid"
+    items = _gh_json(["pr", "list", "--state", "open", "--limit", PR_LIST_LIMIT, "--json", fields])
+    return [(int(it["number"]), str(it["body"] or ""), str(it["headRefOid"])) for it in items]
+
+
+def latest_ci_run(head_sha: str) -> int | None:
+    """The id of the newest `ci.yml` pull request run of a commit, else None."""
+    args = ["run", "list", "--workflow", CI_WORKFLOW, "--event", "pull_request"]
+    args += ["--commit", head_sha, "--limit", "1", "--json", "databaseId"]
+    runs = _gh_json(args)
+    return int(runs[0]["databaseId"]) if runs else None
+
+
+def rerun_spec(pr: int, head_sha: str) -> str | None:
+    """Rerun the `Spec` job of a PR's latest CI run; a problem line when that is not possible."""
+    run = latest_ci_run(head_sha)
+    if run is None:
+        return f"PR #{pr} has no {CI_WORKFLOW} run for {head_sha}"
+    job = spec_job_id(_gh_json(["run", "view", str(run), "--json", "jobs"])["jobs"])
+    if job is None:
+        return f"run {run} of PR #{pr} has no {SPEC_JOB} job"
+    result = subprocess.run(["gh", "run", "rerun", str(run), "--job", str(job)], check=False)
+    if result.returncode != 0:
+        return f"the {SPEC_JOB} job of PR #{pr} (run {run}) could not be rerun"
+    sys.stdout.write(f"PR #{pr}: {SPEC_JOB} job of run {run} rerun\n")
+    return None
+
+
+def rerun_for_issue(issue: int) -> int:
+    """Rerun the `Spec` job of every open PR that names the issue; returns the exit code."""
+    prs = open_prs()
+    heads = {number: head for number, _, head in prs}
+    named = prs_naming(issue, [(number, body) for number, body, _ in prs])
+    if not named:
+        sys.stdout.write(f"no open PR names issue #{issue}\n")
+    problems = [problem for pr in named if (problem := rerun_spec(pr, heads[pr])) is not None]
+    for problem in problems:
+        sys.stderr.write(f"::error::{problem}\n")
+    return 1 if problems else 0
 
 
 def _issue_page(number: int, cursor: str | None) -> dict[str, Any] | None:
@@ -164,8 +229,14 @@ def read_issue(number: int) -> Issue | None:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the check from the command line; returns the exit code."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--pr", type=int, required=True, help="the pull request's number")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--pr", type=int, help="the pull request's number")
+    mode.add_argument(
+        "--rerun-for-issue", type=int, help="rerun the Spec check of the open PRs naming this issue"
+    )
     args = parser.parse_args(argv)
+    if args.rerun_for_issue is not None:
+        return rerun_for_issue(args.rerun_for_issue)
 
     owner = os.environ.get(OWNER_ENV, "")
     if not owner:

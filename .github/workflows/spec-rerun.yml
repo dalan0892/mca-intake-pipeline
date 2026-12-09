@@ -1,0 +1,36 @@
+name: Spec rerun
+
+# The owner's comment on an issue (an approval, for example) reruns the `Spec` job of every open
+# PR whose body names that issue (`Closes #N` or `Part of #N`). issue_comment always runs this
+# file and the script from the default branch; no PR code is checked out.
+on:
+  issue_comment:
+    types: [created, edited]
+
+permissions:
+  actions: write
+  pull-requests: read
+  issues: read
+  contents: read
+
+jobs:
+  rerun:
+    name: Rerun Spec
+    if: >-
+      !github.event.issue.pull_request &&
+      github.event.comment.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Rerun the Spec job of the open PRs naming this issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: python scripts/check_spec.py --rerun-for-issue "$ISSUE"

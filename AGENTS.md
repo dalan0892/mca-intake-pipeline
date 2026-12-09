@@ -44,7 +44,7 @@ writes the acceptance tests; a lane implements the step.
 
 1. **Spec.** Before any change (a small fix too), a GitHub issue: why, what changes, numbered
    rules, done when, questions. D's comment `yes`/`да` makes it a contract: build exactly that;
-   new scope needs a new approval, review fixes within the spec none. PRs say `Closes #N`.
+   new scope needs a new approval, review fixes within the spec none; PRs link it as CI `Spec` says.
 2. **Branch** off `main`: `feature/[name]` or `fix/[name]` (lowercase, digits, `.`, `_`, `-`).
 3. **Tests and code in parallel; the spec is the only contract.** The test writer writes
    acceptance tests on `tests/[step]` from the spec, reading `main`'s code only for its
@@ -58,7 +58,7 @@ writes the acceptance tests; a lane implements the step.
    the whole suite. The coordinator runs the full check.
 5. **Break check.** The coordinator breaks each rule in the code in turn; each must fail a test.
 6. **PR** into `main`, opened by the coordinator: Conventional Commits title, every section of
-   `.github/pull_request_template.md`, `Closes #N`, the break table, the test writer's "what is
+   `.github/pull_request_template.md`, the issue link, the break table, the test writer's "what is
    tested" report (at most 30 lines: per rule, which tests check what; what is deliberately not).
 7. **Review.** The coordinator compares the PR with the spec point by point, an independent
    reviewer reads the diff, CI and coverage are checked; anything off goes back to the lane. Every
@@ -169,7 +169,7 @@ Every PR runs these checks and a CodeRabbit review; any failed check blocks the 
 |---|---|
 | Branch & PR title | a branch other than `feature/[name]` or `fix/[name]`; a title that is not Conventional Commits |
 | Lane ownership | a changed file outside the PR's `lane:[name]` labels, or no lane label |
-| Spec | the PR body has no `Closes #N`; the issue is missing or closed; no `yes`/`да` comment by the owner after the issue's last edit |
+| Spec | the PR body names no issue as `Closes #N` or `Part of #N` (any case, the first counts; `Part of` for a preparatory PR keeps the issue open, the step's last PR says `Closes`); the issue is missing or closed; no `yes`/`да` comment by the owner after the issue's last edit. The owner's comment on an issue reruns `Spec` on every open PR naming it (`spec-rerun.yml`), no manual step |
 | Secrets | gitleaks finds a key, token, private key or database URL with a password in the history or the working tree (`.gitleaks.toml`; the tree scan skips git-ignored tool caches, `.gitleaks-dir.toml`); inline `gitleaks:allow` does not count, a false positive is fixed in `.gitleaks.toml` |
 | Lint & type check | ruff (with the size limits) or mypy |
 | Architecture rules | `make rules`: a forbidden import, duplicated code, a semgrep rule |

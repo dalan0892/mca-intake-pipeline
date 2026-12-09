@@ -84,7 +84,7 @@ jobs:
           python-version: "3.12"
       # The script comes from the base branch, so a PR cannot loosen its own check. Only when
       # the base has no spec check yet does the PR's own copy run.
-      - name: The PR closes an open issue whose spec the owner approved (Closes #N)
+      - name: The PR names an open issue whose spec the owner approved (Closes #N or Part of #N)
         env:
           BASE: origin/${{ github.base_ref }}
           PR: ${{ github.event.pull_request.number }}
