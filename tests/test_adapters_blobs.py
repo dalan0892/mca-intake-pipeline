@@ -8,8 +8,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from factories import FIXTURES
-from mca_intake.adapters import ApiRejected, ApiUnavailable, InboundItem, IntakeApiClient
+from factories import FIXTURES, mock_api
+from mca_intake.adapters import ApiRejected, ApiUnavailable, InboundItem
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import inbound_payload
 
@@ -22,10 +22,6 @@ ITEM = InboundItem(
     received_at=datetime(2026, 12, 1, 15, 0, tzinfo=UTC),
     raw=RAW,
 )
-
-
-def client(handler: httpx.MockTransport) -> IntakeApiClient:
-    return IntakeApiClient(httpx.Client(transport=handler, base_url="http://api"))
 
 
 def test_raw_sha256_is_the_hash_of_the_raw_bytes() -> None:
@@ -67,7 +63,7 @@ def test_put_blob_sends_the_bytes_as_octet_stream() -> None:
         seen.append(request)
         return httpx.Response(201, json={"sha256": SHA, "created": True})
 
-    client(httpx.MockTransport(handle)).put_blob(SHA, RAW)
+    mock_api(handle).put_blob(SHA, RAW)
 
     [request] = seen
     assert (request.method, request.url.path) == ("PUT", f"/blobs/{SHA}")
@@ -77,7 +73,7 @@ def test_put_blob_sends_the_bytes_as_octet_stream() -> None:
 
 @pytest.mark.parametrize("status", [413, 422])
 def test_put_blob_refused_is_api_rejected_without_content(status: int) -> None:
-    api = client(httpx.MockTransport(lambda _: httpx.Response(status, text="Hello")))
+    api = mock_api(lambda _: httpx.Response(status, text="Hello"))
 
     with pytest.raises(ApiRejected) as raised:
         api.put_blob(SHA, RAW)
@@ -88,7 +84,7 @@ def test_put_blob_refused_is_api_rejected_without_content(status: int) -> None:
 
 @pytest.mark.parametrize("status", [429, 500, 503])
 def test_put_blob_server_trouble_is_api_unavailable(status: int) -> None:
-    api = client(httpx.MockTransport(lambda _: httpx.Response(status)))
+    api = mock_api(lambda _: httpx.Response(status))
 
     with pytest.raises(ApiUnavailable):
         api.put_blob(SHA, RAW)
@@ -99,7 +95,7 @@ def test_put_blob_network_error_is_api_unavailable() -> None:
         raise httpx.ConnectError("refused", request=request)
 
     with pytest.raises(ApiUnavailable):
-        client(httpx.MockTransport(fail)).put_blob(SHA, RAW)
+        mock_api(fail).put_blob(SHA, RAW)
 
 
 def test_stored_email_reads_raw_sha256() -> None:
@@ -109,6 +105,6 @@ def test_stored_email_reads_raw_sha256() -> None:
         "attachments": [],
         "raw_sha256": SHA,
     }
-    api = client(httpx.MockTransport(lambda _: httpx.Response(200, json=answer)))
+    api = mock_api(lambda _: httpx.Response(200, json=answer))
 
     assert api.stored_email(uuid.uuid4()).raw_sha256 == SHA

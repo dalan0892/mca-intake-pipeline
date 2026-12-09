@@ -32,14 +32,14 @@ def raw_stored(blob_dir: Path) -> str:
     return SHA
 
 
-def rows(session: Session) -> tuple[int, int]:
+def stored_counts(session: Session) -> tuple[int, int]:
     """How many inbound emails and events are stored."""
     emails = session.scalar(select(func.count()).select_from(InboundItemRecord))
     events = session.scalar(select(func.count()).select_from(Event))
     return emails or 0, events or 0
 
 
-def email(**extra: object) -> dict[str, object]:
+def raw_body(**extra: object) -> dict[str, object]:
     return {
         "source": "folder",
         "external_id": "<raw@x>",
@@ -51,7 +51,9 @@ def email(**extra: object) -> dict[str, object]:
 
 
 def test_raw_sha256_is_stored_and_read_back(client: TestClient, raw_stored: str) -> None:
-    stored = client.post("/inbound", json=email(raw_sha256=raw_stored), headers=bearer(Role.FILTER))
+    stored = client.post(
+        "/inbound", json=raw_body(raw_sha256=raw_stored), headers=bearer(Role.FILTER)
+    )
     assert stored.status_code == 201
 
     answer = client.get(f"/inbound/{stored.json()['id']}")
@@ -62,28 +64,30 @@ def test_raw_sha256_is_stored_and_read_back(client: TestClient, raw_stored: str)
 def test_a_raw_sha256_whose_file_is_not_stored_is_422_and_writes_nothing(
     client: TestClient, session: Session
 ) -> None:
-    before = rows(session)
+    before = stored_counts(session)
 
-    answer = client.post("/inbound", json=email(raw_sha256=MISSING), headers=bearer(Role.FILTER))
+    answer = client.post("/inbound", json=raw_body(raw_sha256=MISSING), headers=bearer(Role.FILTER))
 
     assert answer.status_code == 422
     assert answer.json() == {"detail": f"raw email file {MISSING} is not stored"}
-    assert rows(session) == before
+    assert stored_counts(session) == before
 
 
 def test_a_duplicate_whose_raw_file_is_not_stored_is_422(
     client: TestClient, raw_stored: str
 ) -> None:
-    first = client.post("/inbound", json=email(raw_sha256=raw_stored), headers=bearer(Role.FILTER))
+    first = client.post(
+        "/inbound", json=raw_body(raw_sha256=raw_stored), headers=bearer(Role.FILTER)
+    )
     assert first.status_code == 201
 
-    again = client.post("/inbound", json=email(raw_sha256=MISSING), headers=bearer(Role.FILTER))
+    again = client.post("/inbound", json=raw_body(raw_sha256=MISSING), headers=bearer(Role.FILTER))
 
     assert again.status_code == 422
 
 
 def test_a_stored_duplicate_with_its_file_is_200(client: TestClient, raw_stored: str) -> None:
-    body = email(raw_sha256=raw_stored)
+    body = raw_body(raw_sha256=raw_stored)
     first = client.post("/inbound", json=body, headers=bearer(Role.FILTER))
 
     again = client.post("/inbound", json=body, headers=bearer(Role.FILTER))
@@ -99,13 +103,13 @@ def test_a_disk_error_while_checking_the_raw_file_is_503(
             raise StorageUnavailable(f"cannot check blob {sha256}: OSError")
 
     api_app.dependency_overrides[get_blob_store] = lambda: BrokenStore(Path("unused"))
-    before = rows(session)
+    before = stored_counts(session)
 
-    answer = client.post("/inbound", json=email(raw_sha256=SHA), headers=bearer(Role.FILTER))
+    answer = client.post("/inbound", json=raw_body(raw_sha256=SHA), headers=bearer(Role.FILTER))
 
     assert answer.status_code == 503
     assert answer.json() == {"detail": f"cannot check blob {SHA}: OSError"}
-    assert rows(session) == before
+    assert stored_counts(session) == before
 
 
 def test_attachment_files_are_not_checked(client: TestClient) -> None:
@@ -117,32 +121,32 @@ def test_attachment_files_are_not_checked(client: TestClient) -> None:
     }
 
     answer = client.post(
-        "/inbound", json=email(attachments=[attachment]), headers=bearer(Role.FILTER)
+        "/inbound", json=raw_body(attachments=[attachment]), headers=bearer(Role.FILTER)
     )
 
     assert answer.status_code == 201
 
 
 def test_an_email_without_raw_has_null_raw_sha256(client: TestClient) -> None:
-    stored = client.post("/inbound", json=email(), headers=bearer(Role.FILTER))
+    stored = client.post("/inbound", json=raw_body(), headers=bearer(Role.FILTER))
 
     assert client.get(f"/inbound/{stored.json()['id']}").json()["raw_sha256"] is None
 
 
 @pytest.mark.parametrize("bad", ["AB" * 32, "ab", "zz" * 32])
 def test_a_raw_sha256_that_is_not_hex_is_422(client: TestClient, bad: str) -> None:
-    answer = client.post("/inbound", json=email(raw_sha256=bad), headers=bearer(Role.FILTER))
+    answer = client.post("/inbound", json=raw_body(raw_sha256=bad), headers=bearer(Role.FILTER))
     assert answer.status_code == 422
 
 
 def test_the_service_without_a_file_storage_refuses_a_raw_sha256(session: Session) -> None:
-    email_in = InboundIn.model_validate(email(raw_sha256=SHA))
-    before = rows(session)
+    email_in = InboundIn.model_validate(raw_body(raw_sha256=SHA))
+    before = stored_counts(session)
 
     with pytest.raises(ValidationFailed, match=f"raw email file {SHA} is not stored"):
         store_inbound(session, email_in)
 
-    assert rows(session) == before
+    assert stored_counts(session) == before
 
 
 def test_the_database_refuses_a_raw_sha256_that_is_not_hex(session: Session) -> None:

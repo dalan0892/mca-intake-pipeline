@@ -95,7 +95,7 @@ db = pytest.mark.db
 # --- helpers -------------------------------------------------------------------------------
 
 
-def counts(session: Session) -> dict[str, int]:
+def state_counts(session: Session) -> dict[str, int]:
     """Rows per table and events per type: the database state a call can change."""
     session.flush()
     result = {
@@ -314,17 +314,17 @@ class TestRule1ServicesMatchTheApi:
         by_service = submission()
         by_http = submission()
 
-        before = counts(session)
+        before = state_counts(session)
         stored = inbound_services.store_inbound(
             session, inbound_services.InboundIn.model_validate(by_service)
         )
         session.flush()
-        service_delta = delta(before, counts(session))
+        service_delta = delta(before, state_counts(session))
 
-        before = counts(session)
+        before = state_counts(session)
         response = client.post("/inbound", json=by_http)
         assert response.status_code == 201, response.text
-        http_delta = delta(before, counts(session))
+        http_delta = delta(before, state_counts(session))
 
         assert stored.duplicate is False
         assert (
@@ -361,18 +361,18 @@ class TestRule1ServicesMatchTheApi:
         )
         session.flush()
 
-        before = counts(session)
+        before = state_counts(session)
         again = inbound_services.store_inbound(
             session, inbound_services.InboundIn.model_validate(body)
         )
         session.flush()
         assert (again.id, again.duplicate) == (first.id, True)
-        assert delta(before, counts(session)) == {}
+        assert delta(before, state_counts(session)) == {}
 
         response = client.post("/inbound", json=body)
         assert response.status_code == 200, response.text
         assert response.json() == {"id": str(first.id), "duplicate": True}
-        assert delta(before, counts(session)) == {}
+        assert delta(before, state_counts(session)) == {}
 
     def test_rule1_get_inbound_equals_get_inbound_by_id(
         self, session: Session, client: TestClient
@@ -415,9 +415,9 @@ class TestRule1ServicesMatchTheApi:
             case_id = str(seed_case(session, company_name=COMPANY))
             item_id = post_submission(client)
             labels = {item_id: "ITEM", case_id: "CASE"}
-            before = counts(session)
+            before = state_counts(session)
             out = decide(item_id, decision_body(kind, case_id))
-            changes = delta(before, counts(session))
+            changes = delta(before, state_counts(session))
             item = stored_item(session, item_id)
             events = [
                 (e.type, labelled(e.case_id, labels), labelled(e.payload, labels))
@@ -454,11 +454,11 @@ class TestRule1ServicesMatchTheApi:
         body = decision_body("link", case_id)
         first = service_decide(session, item_id, body)
 
-        before = counts(session)
+        before = state_counts(session)
         response = post_keyed(client, f"/inbound/{item_id}/decision", body)
         assert response.status_code == 200, response.text
         assert response.json() == {**first, "duplicate": True}
-        assert delta(before, counts(session)) == {}
+        assert delta(before, state_counts(session)) == {}
 
     def test_rule1_create_flag_changes_what_post_flags_changes(
         self, session: Session, client: TestClient
@@ -468,12 +468,12 @@ class TestRule1ServicesMatchTheApi:
             item_id = str(seed_email(session))
             labels = {item_id: "ITEM", case_id: "CASE"}
             body = flag_in(case_id=case_id, inbound_item_id=item_id, as_role="agent")
-            before = counts(session)
+            before = state_counts(session)
             out = create(body)
-            changes = delta(before, counts(session))
-            again_before = counts(session)
+            changes = delta(before, state_counts(session))
+            again_before = state_counts(session)
             again = create(body)
-            repeat_changes = delta(again_before, counts(session))
+            repeat_changes = delta(again_before, state_counts(session))
             events = [
                 (e.type, labelled(e.case_id, labels), labelled(e.payload, labels))
                 for e in events_of_item(session, item_id)
@@ -564,13 +564,13 @@ class TestRule2ActorDecides:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
         body = {**decision_body(kind, case_id), AS_ROLE: "human", "confidence": confidence}
-        before = counts(session)
+        before = state_counts(session)
 
         with pytest.raises(ValidationFailed) as caught:
             service_decide(session, item_id, body, actor=Role.AGENT)
 
         assert str(caught.value) == f"an agent's {kind} needs confidence >= 0.8"
-        assert delta(before, counts(session)) == {}
+        assert delta(before, state_counts(session)) == {}
         item = stored_item(session, item_id)
         assert (item.decision, item.classification, item.case_id) == (None, None, None)
 
@@ -789,13 +789,13 @@ def test_rule4_no_service_module_imports_fastapi() -> None:
 @db
 class TestRule5NoCommit:
     def test_rule5_store_inbound_is_undone_by_rollback(self, session: Session) -> None:
-        before = counts(session)
+        before = state_counts(session)
         inbound_services.store_inbound(
             session, inbound_services.InboundIn.model_validate(submission())
         )
-        assert delta(before, counts(session))
+        assert delta(before, state_counts(session))
         session.rollback()
-        assert counts(session) == before
+        assert state_counts(session) == before
 
     @pytest.mark.parametrize("kind", ["link", "new_case", "noise", "flag"])
     def test_rule5_record_decision_is_undone_by_rollback(
@@ -803,31 +803,31 @@ class TestRule5NoCommit:
     ) -> None:
         case_id = str(seed_case(session, company_name=COMPANY))
         item_id = post_submission(client)
-        before = counts(session)
+        before = state_counts(session)
 
         service_decide(session, item_id, decision_body(kind, case_id))
-        assert delta(before, counts(session))
+        assert delta(before, state_counts(session))
         session.rollback()
 
-        assert counts(session) == before
+        assert state_counts(session) == before
         assert stored_item(session, item_id).decision is None
 
     def test_rule5_create_flag_is_undone_by_rollback(self, session: Session) -> None:
         case_id = seed_case(session)
-        before = counts(session)
+        before = state_counts(session)
         service_flag(session, flag_in(case_id=str(case_id)), Role.HUMAN)
-        assert delta(before, counts(session))
+        assert delta(before, state_counts(session))
         session.rollback()
-        assert counts(session) == before
+        assert state_counts(session) == before
 
     def test_rule5_record_event_is_undone_by_rollback(self, session: Session) -> None:
-        before = counts(session)
+        before = state_counts(session)
         event_services.record_event(
             session, None, InboundReceivedPayload(inbound_item_id=uuid.uuid4(), source="folder")
         )
-        assert delta(before, counts(session)) == {"events": 1, "event:inbound_received": 1}
+        assert delta(before, state_counts(session)) == {"events": 1, "event:inbound_received": 1}
         session.rollback()
-        assert counts(session) == before
+        assert state_counts(session) == before
 
 
 # --- rule 6: the names tests import from the API stay importable -----------------------------
@@ -877,7 +877,7 @@ class TestRule7HttpErrors:
         item_id = post_submission(client)
         decided = post_submission(client)
         http_decide(client, decided, decision_body("noise", ""))
-        before = counts(session)
+        before = state_counts(session)
 
         cases: list[tuple[str, dict[str, Any], int, str]] = [
             (str(uuid.uuid4()), decision_body("link", open_case), 404, ITEM_NOT_FOUND),
@@ -889,7 +889,7 @@ class TestRule7HttpErrors:
         for target, body, code, text in cases:
             response = post_keyed(client, f"/inbound/{target}/decision", body)
             assert (response.status_code, response.json()) == (code, {"detail": text}), body
-            assert delta(before, counts(session)) == {}, body
+            assert delta(before, state_counts(session)) == {}, body
         item = stored_item(session, item_id)
         assert (item.decision, item.classification, item.case_id) == (None, None, None)
         assert stored_item(session, decided).decision == "noise"
@@ -905,22 +905,22 @@ class TestRule7HttpErrors:
     ) -> None:
         other = "inbound_item_id" if field == "case_id" else "case_id"
         known = str(seed_email(session)) if other == "inbound_item_id" else str(seed_case(session))
-        before = counts(session)
+        before = state_counts(session)
         body = flag_in(**{field: str(uuid.uuid4()), other: known})
         response = post_keyed(client, "/flags", body)
         assert (response.status_code, response.json()) == (404, {"detail": text})
-        assert delta(before, counts(session)) == {}
+        assert delta(before, state_counts(session)) == {}
 
     def test_rule7_taken_external_id_is_409_and_writes_nothing(
         self, session: Session, client: TestClient
     ) -> None:
         first = submission()
         factories.post_inbound(client, first)
-        before = counts(session)
+        before = state_counts(session)
         clash = {**submission(), "external_id": first["external_id"]}
         response = client.post("/inbound", json=clash)
         assert (response.status_code, response.json()) == (409, {"detail": EXTERNAL_ID_TAKEN})
-        assert delta(before, counts(session)) == {}
+        assert delta(before, state_counts(session)) == {}
         assert client.post("/inbound", json=submission()).status_code == 201
 
 
@@ -962,10 +962,10 @@ def raising_client(session: Session) -> Iterator[TestClient]:
 def test_rule7_app_handler_maps_errors_and_rolls_back(
     session: Session, raising_client: TestClient, name: str, code: int, detail: str
 ) -> None:
-    before = counts(session)
+    before = state_counts(session)
     response = raising_client.post(f"/__raise/{name}")
     assert (response.status_code, response.json()) == (code, {"detail": detail})
-    assert delta(before, counts(session)) == {}
+    assert delta(before, state_counts(session)) == {}
 
 
 # --- rule 8: import boundaries --------------------------------------------------------------

@@ -24,7 +24,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 import factories
-from factories import bearer, seed_case
+from factories import bearer, company_case, raise_flag
 from mca_intake import domain
 from mca_intake.db.models import Event
 
@@ -61,7 +61,11 @@ PAYLOAD_FIELDS: dict[str, list[set[str]]] = {
 # --- helpers -------------------------------------------------------------------------------
 
 
-def _ids(value: object) -> str:
+MISMATCH = {"kind": "company_mismatch", "reason": "first"}
+"""The flag `raise_flag` raises in these tests unless they name another kind."""
+
+
+def _param_id(value: object) -> str:
     if isinstance(value, type):
         return value.__name__
     return f"{len(value)}-values" if isinstance(value, set) else str(value)
@@ -73,11 +77,7 @@ def validate(event_type: str, payload: dict[str, Any]) -> object:
     return TypeAdapter(schema).validate_python(payload)
 
 
-def add_case(session: Session, *, status: str = "in_progress") -> str:
-    return str(seed_case(session, status=status, company_name="Marbleton Deli Corp"))
-
-
-def decide(client: TestClient, item_id: str, *, as_role: str, **body: Any) -> Response:
+def decide_as(client: TestClient, item_id: str, *, as_role: str, **body: Any) -> Response:
     """A decision sent with the key of `as_role`, its author."""
     response: Response = client.post(
         f"/inbound/{item_id}/decision", json=body, headers=bearer(Role(as_role))
@@ -97,20 +97,6 @@ def flag_decision(case_id: str | None, **extra: Any) -> dict[str, Any]:
         body["case_id"] = case_id
     body.update(extra)
     return body
-
-
-def raise_flag(client: TestClient, *, as_role: str = "agent", **fields: Any) -> Response:
-    """`POST /flags` with the key of `as_role`, the author of the flag."""
-    body: dict[str, Any] = {
-        "case_id": None,
-        "inbound_item_id": None,
-        "kind": "company_mismatch",
-        "severity": "soft",
-        "reason": "first",
-    }
-    body.update(fields)
-    response: Response = client.post("/flags", json=body, headers=bearer(Role(as_role)))
-    return response
 
 
 def last_event_id(session: Session) -> int:
@@ -177,14 +163,14 @@ ENUM_VALUES: list[tuple[type[enum.StrEnum], set[str]]] = [
 
 
 class TestRule1EnumValues:
-    @pytest.mark.parametrize(("enum_type", "values"), ENUM_VALUES, ids=_ids)
+    @pytest.mark.parametrize(("enum_type", "values"), ENUM_VALUES, ids=_param_id)
     def test_rule1_enum_has_exactly_the_listed_values(
         self, enum_type: type[enum.StrEnum], values: set[str]
     ) -> None:
         assert issubclass(enum_type, enum.StrEnum)
         assert {member.value for member in enum_type} == values
 
-    @pytest.mark.parametrize(("enum_type", "values"), ENUM_VALUES, ids=_ids)
+    @pytest.mark.parametrize(("enum_type", "values"), ENUM_VALUES, ids=_param_id)
     def test_rule1_member_is_its_string(
         self, enum_type: type[enum.StrEnum], values: set[str]
     ) -> None:
@@ -228,7 +214,7 @@ CHECKS: list[tuple[str, str, type[enum.StrEnum]]] = [
 
 @pytest.mark.db
 class TestRule2CheckConstraints:
-    @pytest.mark.parametrize(("table", "name", "enum_type"), CHECKS, ids=_ids)
+    @pytest.mark.parametrize(("table", "name", "enum_type"), CHECKS, ids=_param_id)
     def test_rule2_check_allows_exactly_the_enum_values(
         self, db_conn: Connection, table: str, name: str, enum_type: type[enum.StrEnum]
     ) -> None:
@@ -244,7 +230,7 @@ class TestRule2CheckConstraints:
 
     @pytest.mark.parametrize("status", [s.value for s in CaseStatus])
     def test_rule2_every_case_status_is_accepted(self, session: Session, status: str) -> None:
-        add_case(session, status=status)
+        company_case(session, status=status)
 
     def test_rule2_foreign_case_status_is_refused(self, db_conn: Connection) -> None:
         with pytest.raises(IntegrityError, match="ck_cases_status"), db_conn.begin_nested():
@@ -285,14 +271,14 @@ class TestRule3EventTypeCheck:
 def scenario(client: TestClient, session: Session) -> Iterator[list[Event]]:
     """Every kind of event through the API: intake, the four decisions and `POST /flags`."""
     start = last_event_id(session)
-    old_case = add_case(session)
-    link_case = add_case(session)
+    old_case = company_case(session)
+    link_case = company_case(session)
 
     created = factories.post_email(client)
-    response = decide(client, created, kind="new_case", as_role="human", company="A")
+    response = decide_as(client, created, kind="new_case", as_role="human", company="A")
     assert response.status_code == 201, response.text
     created_agent = factories.post_email(client)
-    response = decide(
+    response = decide_as(
         client,
         created_agent,
         kind="new_case",
@@ -304,20 +290,22 @@ def scenario(client: TestClient, session: Session) -> Iterator[list[Event]]:
     )
     assert response.status_code == 201, response.text
     linked = factories.post_email(client)
-    response = decide(client, linked, kind="link", as_role="human", case_id=link_case)
+    response = decide_as(client, linked, kind="link", as_role="human", case_id=link_case)
     assert response.status_code == 201, response.text
     noise = factories.post_email(client)
-    response = decide(client, noise, kind="noise", as_role="filter", reason="auto-reply")
+    response = decide_as(client, noise, kind="noise", as_role="filter", reason="auto-reply")
     assert response.status_code == 201, response.text
     flagged = factories.post_email(client)
-    response = decide(client, flagged, **flag_decision(link_case, confidence=0.5, reason="?"))
+    response = decide_as(client, flagged, **flag_decision(link_case, confidence=0.5, reason="?"))
     assert response.status_code == 201, response.text
     unlinked_flag = factories.post_email(client)
-    response = decide(client, unlinked_flag, **flag_decision(None))
+    response = decide_as(client, unlinked_flag, **flag_decision(None))
     assert response.status_code == 201, response.text
-    response = raise_flag(client, case_id=link_case, kind="missing_statement")
+    response = raise_flag(client, case_id=link_case, kind="missing_statement", reason="first")
     assert response.status_code == 201, response.text
-    response = raise_flag(client, inbound_item_id=noise, kind="other", as_role="human")
+    response = raise_flag(
+        client, inbound_item_id=noise, kind="other", reason="first", as_role="human"
+    )
     assert response.status_code == 201, response.text
 
     yield events_after(session, start)
@@ -375,10 +363,10 @@ class TestRule5SeverityBefore:
     def test_rule5_new_flag_has_severity_before_null(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         item_id = factories.post_email(client)
         start = last_event_id(session)
-        assert decide(client, item_id, **flag_decision(case_id)).status_code == 201
+        assert decide_as(client, item_id, **flag_decision(case_id)).status_code == 201
         [event] = flag_decision_events(session, start)
         assert event.payload["severity_before"] is None
         validate(event.type, event.payload)
@@ -388,7 +376,7 @@ class TestRule5SeverityBefore:
     ) -> None:
         item_id = factories.post_email(client)
         start = last_event_id(session)
-        assert decide(client, item_id, **flag_decision(None)).status_code == 201
+        assert decide_as(client, item_id, **flag_decision(None)).status_code == 201
         [event] = flag_decision_events(session, start)
         assert event.payload["severity_before"] is None
 
@@ -396,13 +384,15 @@ class TestRule5SeverityBefore:
     def test_rule5_found_open_flag_reports_its_severity_before(
         self, client: TestClient, session: Session, severity: str
     ) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         item_id = factories.post_email(client)
-        existing = raise_flag(client, case_id=case_id, inbound_item_id=item_id, severity=severity)
+        existing = raise_flag(
+            client, case_id=case_id, inbound_item_id=item_id, severity=severity, **MISMATCH
+        )
         assert existing.status_code == 201, existing.text
         start = last_event_id(session)
 
-        response = decide(client, item_id, **flag_decision(case_id))
+        response = decide_as(client, item_id, **flag_decision(case_id))
 
         assert response.status_code == 201, response.text
         assert response.json()["flag_id"] == existing.json()["id"]
@@ -415,15 +405,17 @@ class TestRule5SeverityBefore:
     def test_rule5_repeated_flag_decision_writes_no_new_event(
         self, client: TestClient, session: Session, severity: str | None
     ) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         item_id = factories.post_email(client)
         if severity is not None:
-            raise_flag(client, case_id=case_id, inbound_item_id=item_id, severity=severity)
-        first = decide(client, item_id, **flag_decision(case_id))
+            raise_flag(
+                client, case_id=case_id, inbound_item_id=item_id, severity=severity, **MISMATCH
+            )
+        first = decide_as(client, item_id, **flag_decision(case_id))
         assert first.status_code == 201, first.text
         start = last_event_id(session)
 
-        second = decide(client, item_id, **flag_decision(case_id))
+        second = decide_as(client, item_id, **flag_decision(case_id))
 
         assert second.status_code == 200, second.text
         assert second.json()["duplicate"] is True
@@ -432,10 +424,10 @@ class TestRule5SeverityBefore:
     def test_rule5_schema_refuses_an_unknown_severity_before(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = company_case(session)
         item_id = factories.post_email(client)
         start = last_event_id(session)
-        decide(client, item_id, **flag_decision(case_id))
+        decide_as(client, item_id, **flag_decision(case_id))
         [event] = flag_decision_events(session, start)
         for value in ("medium", "SOFT", 1):
             with pytest.raises(ValidationError):

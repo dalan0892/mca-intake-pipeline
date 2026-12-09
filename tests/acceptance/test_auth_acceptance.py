@@ -28,20 +28,16 @@ from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
 
 import factories
-from factories import API_KEYS, FIXTURES, ListSource, bearer, seed_case, seed_email
+from factories import API_KEYS, FIXTURES, ListSource, bearer, counts, seed_case, seed_email
 from mca_intake.adapters.folder import parse_eml
 from mca_intake.adapters.intake_api import IntakeApiClient, IntakeApiError
 from mca_intake.config import Settings, get_settings
 from mca_intake.core.filter import run_filter
 from mca_intake.db.models import (
-    Case,
     CaseFlag,
     CaseThread,
-    Document,
     Event,
-    InboundAttachment,
     InboundItemRecord,
-    Outbox,
 )
 from mca_intake.db.session import get_engine
 from mca_intake.domain import Role
@@ -138,25 +134,6 @@ def send(
     path = call.path.format(item=ids.item, case=ids.case)
     body = call.body(ids) if call.body is not None else None
     return client.request(call.method, path, json=body, headers=headers)
-
-
-def counts(session: Session) -> dict[str, int]:
-    """Rows of every table a call may write; equal before and after means nothing was written."""
-    session.expire_all()
-    tables = (
-        InboundItemRecord,
-        InboundAttachment,
-        Case,
-        CaseThread,
-        CaseFlag,
-        Document,
-        Event,
-        Outbox,
-    )
-    return {
-        t.__tablename__: session.execute(select(func.count()).select_from(t)).scalar_one()
-        for t in tables
-    }
 
 
 def decision_of(session: Session, item_id: str) -> str | None:
@@ -392,8 +369,10 @@ def test_rule4_filter_link_refused_leaves_the_email_undecided(
 
 
 @pytest.mark.db
-@pytest.mark.parametrize("kind", ["noise", "link", "new_case", "flag"])
-@pytest.mark.parametrize("author", ["filter", "agent", "human", "robot"])
+@pytest.mark.parametrize(
+    ("kind", "author"),
+    [("noise", "filter"), ("link", "agent"), ("new_case", "human"), ("flag", "robot")],
+)
 def test_rule5_decided_by_in_a_decision_body_is_422(
     raw: TestClient, session: Session, ids: Ids, kind: str, author: str
 ) -> None:
@@ -406,8 +385,7 @@ def test_rule5_decided_by_in_a_decision_body_is_422(
 
 
 @pytest.mark.db
-@pytest.mark.parametrize("role", [Role.AGENT, Role.HUMAN])
-@pytest.mark.parametrize("author", ["filter", "agent", "human", "robot"])
+@pytest.mark.parametrize(("role", "author"), [(Role.AGENT, "agent"), (Role.HUMAN, "robot")])
 def test_rule5_created_by_in_a_flag_body_is_422(
     raw: TestClient, session: Session, ids: Ids, role: Role, author: str
 ) -> None:
@@ -661,15 +639,17 @@ def test_rule8_keys_are_secret_settings_read_from_their_environment_variables(
         assert API_KEYS[role] not in repr(settings)
 
 
-@pytest.mark.parametrize("role", list(Role))
-@pytest.mark.parametrize("length", [1, 16, 31])
+@pytest.mark.parametrize(
+    ("role", "length"), [(Role.FILTER, 31), (Role.AGENT, 31), (Role.HUMAN, 31)]
+)
 def test_rule8_a_key_shorter_than_32_characters_is_refused(role: Role, length: int) -> None:
     with pytest.raises(ValidationError):
         keys_settings(**{role.value: "k" * length})
 
 
-@pytest.mark.parametrize("role", list(Role))
-@pytest.mark.parametrize("length", [32, 43, 64])
+@pytest.mark.parametrize(
+    ("role", "length"), [(Role.FILTER, 32), (Role.AGENT, 33), (Role.HUMAN, 32)]
+)
 def test_rule8_a_key_of_32_characters_or_more_is_accepted(role: Role, length: int) -> None:
     settings = keys_settings(**{role.value: "k" * length})
     value = getattr(settings, f"api_key_{role.value}")

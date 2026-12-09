@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from factories import parse
 from mca_intake.adapters import folder
-from mca_intake.adapters.base import InboundItem
 from mca_intake.adapters.folder import (
     _entity_body,
     _multipart_pieces,
@@ -24,12 +24,6 @@ INNER = (
     b"subject: Inner\r\nFrom:   c@d.example\r\nX-Folded: one\r\n  two\r\n"
     b"Message-ID: <inner@d.example>\r\n\r\ninner body\r\n"
 )
-
-
-def parse(tmp_path: Path, raw: bytes) -> InboundItem:
-    path = tmp_path / "a.eml"
-    path.write_bytes(raw)
-    return parse_eml(path, source="folder")
 
 
 def forwarded(inner: bytes, newline: bytes = b"\r\n") -> bytes:
@@ -103,7 +97,7 @@ def test_attached_email_not_found_in_the_file_is_written_out_again(
     assert attachment.content != INNER
 
 
-def report(*parts: bytes) -> bytes:
+def report_body(*parts: bytes) -> bytes:
     body = b"".join(b"--rr\r\n" + part + b"\r\n" for part in parts)
     return b"Content-Type: multipart/report; boundary=rr\r\n\r\n" + body + b"--rr--\r\n"
 
@@ -120,7 +114,7 @@ RETURNED = [
 
 @pytest.mark.parametrize("returned", RETURNED)
 def test_returned_email_in_report_is_not_an_attachment(tmp_path: Path, returned: bytes) -> None:
-    raw = FROM + report(b"Content-Type: text/plain\r\n\r\nnot delivered", returned)
+    raw = FROM + report_body(b"Content-Type: text/plain\r\n\r\nnot delivered", returned)
 
     item = parse(tmp_path, raw)
 
@@ -129,7 +123,7 @@ def test_returned_email_in_report_is_not_an_attachment(tmp_path: Path, returned:
 
 
 def test_returned_email_in_nested_report_is_not_an_attachment(tmp_path: Path) -> None:
-    inner_report = report(
+    inner_report = report_body(
         b"Content-Type: multipart/mixed; boundary=mm\r\n\r\n--mm\r\n" + RETURNED[0] + b"\r\n--mm--"
     )
     raw = (
@@ -144,7 +138,7 @@ def test_file_in_report_and_email_outside_it_stay_attachments(tmp_path: Path) ->
     pdf = b'Content-Type: application/pdf\r\nContent-Disposition: attachment; filename="a.pdf"'
     raw = (
         FROM + b"Content-Type: multipart/mixed; boundary=oo\r\n\r\n"
-        b"--oo\r\n" + report(pdf + b"\r\n\r\nx", RETURNED[0]) + b"\r\n"
+        b"--oo\r\n" + report_body(pdf + b"\r\n\r\nx", RETURNED[0]) + b"\r\n"
         b"--oo\r\n" + RETURNED[0] + b"\r\n--oo--\r\n"
     )
 

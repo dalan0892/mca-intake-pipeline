@@ -21,7 +21,7 @@ FROM = b"From: a@b.example\r\n"
 FILE_TIME = datetime(2026, 12, 3, 9, 30, tzinfo=UTC)
 
 
-def parse(tmp_path: Path, raw: bytes) -> InboundItem:
+def parse_valid(tmp_path: Path, raw: bytes) -> InboundItem:
     path = tmp_path / "m.eml"
     path.write_bytes(raw)
     os.utime(path, (FILE_TIME.timestamp(), FILE_TIME.timestamp()))
@@ -31,7 +31,7 @@ def parse(tmp_path: Path, raw: bytes) -> InboundItem:
 
 
 def test_message_id_with_comment_or_colon_is_kept(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"Message-ID: <a(b):c@x.example>\r\n\r\nhi")
+    item = parse_valid(tmp_path, FROM + b"Message-ID: <a(b):c@x.example>\r\n\r\nhi")
 
     assert item.message_id == "<a(b):c@x.example>"
 
@@ -49,14 +49,14 @@ def test_message_id_with_comment_or_colon_is_kept(tmp_path: Path) -> None:
 def test_unreadable_from_gives_no_sender_and_keeps_the_raw_header(
     tmp_path: Path, raw: bytes
 ) -> None:
-    item = parse(tmp_path, raw)
+    item = parse_valid(tmp_path, raw)
 
     assert item.sender == ""
     assert [name for name, _ in item.headers] == ["From"]
 
 
 def test_bytes_outside_utf8_never_reach_a_text_field(tmp_path: Path) -> None:
-    item = parse(tmp_path, b"From: 0@\xc2\x80\r\nSubject: \xff\r\n\r\nhi")
+    item = parse_valid(tmp_path, b"From: 0@\xc2\x80\r\nSubject: \xff\r\n\r\nhi")
 
     assert item.subject == "�"
 
@@ -67,18 +67,9 @@ def test_content_type_with_nul_falls_back_to_a_valid_type(tmp_path: Path) -> Non
         b'Content-Disposition: attachment; filename="0"\r\n\r\nx'
     )
 
-    (attachment,) = parse(tmp_path, raw).attachments
+    (attachment,) = parse_valid(tmp_path, raw).attachments
 
     assert "\x00" not in attachment.content_type
-
-
-def attachments(count: int) -> bytes:
-    parts = b"".join(
-        b"--zz\r\nContent-Type: application/pdf\r\n"
-        b"Content-Disposition: attachment; filename=f%d.pdf\r\n\r\nx\r\n" % n
-        for n in range(count)
-    )
-    return b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n" + parts + b"--zz--\r\n"
 
 
 def test_forwarded_email_with_unfoldable_headers_is_still_attached(tmp_path: Path) -> None:
@@ -90,7 +81,7 @@ def test_forwarded_email_with_unfoldable_headers_is_still_attached(tmp_path: Pat
         b"--zz--\r\n"
     )
 
-    item = parse(tmp_path, raw)
+    item = parse_valid(tmp_path, raw)
 
     (attachment,) = item.attachments
     assert attachment.filename == "attachment-1.eml"
@@ -136,7 +127,7 @@ def test_unreadable_content_types_give_a_default_type(
     parsed_first(MULTIPART)
     monkeypatch.setattr(EmailMessage, "get_content_type", fail(error))
 
-    item = parse(tmp_path, MULTIPART)
+    item = parse_valid(tmp_path, MULTIPART)
 
     assert set(item.part_types) == {"text/plain"}
 
@@ -148,7 +139,7 @@ def test_unreadable_disposition_and_file_name_keep_every_part_as_a_file(
     monkeypatch.setattr(EmailMessage, "get_content_disposition", fail(ValueError))
     monkeypatch.setattr(EmailMessage, "get_filename", fail(IndexError))
 
-    item = parse(tmp_path, MULTIPART)
+    item = parse_valid(tmp_path, MULTIPART)
 
     assert [a.filename for a in item.attachments] == [
         "attachment-1.txt",
@@ -167,7 +158,7 @@ def test_file_part_with_a_broken_file_name_parameter_is_kept(tmp_path: Path) -> 
         b"\r\nPDF\r\n--zz--\r\n"
     )
 
-    (attachment,) = parse(tmp_path, raw).attachments
+    (attachment,) = parse_valid(tmp_path, raw).attachments
 
     assert attachment.content == b"PDF"
     assert attachment.filename in {"report.pdf", "attachment-1.pdf"}
@@ -183,7 +174,7 @@ def test_unreadable_file_name_gives_a_generated_name(
     parsed_first(raw)
     monkeypatch.setattr(EmailMessage, "get_filename", fail(IndexError))
 
-    (attachment,) = parse(tmp_path, raw).attachments
+    (attachment,) = parse_valid(tmp_path, raw).attachments
 
     assert attachment.filename == "attachment-1.pdf"
 
@@ -196,7 +187,7 @@ def test_unreadable_payload_gives_empty_content_and_body(
     monkeypatch.setattr(EmailMessage, "is_multipart", lambda _self: False)
     monkeypatch.setattr(EmailMessage, "get_content", fail(LookupError))
 
-    item = parse(tmp_path, MULTIPART)
+    item = parse_valid(tmp_path, MULTIPART)
 
     assert item.body == ""
     assert item.attachments == ()
@@ -212,7 +203,7 @@ def test_unreadable_attachment_payload_gives_empty_content(
     parsed_first(raw)
     monkeypatch.setattr(EmailMessage, "get_payload", fail(ValueError))
 
-    (attachment,) = parse(tmp_path, raw).attachments
+    (attachment,) = parse_valid(tmp_path, raw).attachments
 
     assert attachment.content == b""
 
@@ -227,7 +218,7 @@ def test_unreadable_body_parts_give_an_empty_body(
     parsed_first(raw)
     monkeypatch.setattr(EmailMessage, "get_param", fail(IndexError))
 
-    assert parse(tmp_path, raw).body == ""
+    assert parse_valid(tmp_path, raw).body == ""
 
 
 CONTAINER_AS_FILE = (
@@ -252,7 +243,7 @@ def test_a_part_that_cannot_be_folded_is_written_with_the_legacy_policy(
 
     monkeypatch.setattr(Message, "as_bytes", as_bytes)
 
-    attachment = parse(tmp_path, CONTAINER_AS_FILE).attachments[-1]
+    attachment = parse_valid(tmp_path, CONTAINER_AS_FILE).attachments[-1]
 
     assert b"inner" in attachment.content
 
@@ -262,7 +253,7 @@ def test_a_part_that_cannot_be_written_at_all_gives_empty_content(
 ) -> None:
     monkeypatch.setattr(Message, "as_bytes", fail(ValueError))
 
-    assert parse(tmp_path, CONTAINER_AS_FILE).attachments[-1].content == b""
+    assert parse_valid(tmp_path, CONTAINER_AS_FILE).attachments[-1].content == b""
 
 
 @pytest.mark.parametrize(
@@ -274,7 +265,7 @@ def test_a_header_the_parser_itself_cannot_read_keeps_its_raw_text(
 ) -> None:
     raw = FROM + header + b"\r\n\r\nbody\r\n"
 
-    item = parse(tmp_path, raw)
+    item = parse_valid(tmp_path, raw)
 
     assert item.body == "body\n"
     assert len(item.headers) == 2

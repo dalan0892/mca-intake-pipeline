@@ -9,37 +9,18 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from httpx import Response
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from factories import bearer, seed_case, seed_email
+from factories import add_case, assert_invalid, bearer, raise_flag, seed_email
 from mca_intake.db.models import CaseFlag, Event
 from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
 
 
-def add_case(session: Session, status: str = "in_progress") -> str:
-    return str(seed_case(session, status=status))
-
-
 def add_email(session: Session) -> str:
     return str(seed_email(session))
-
-
-def raise_flag(client: TestClient, *, as_role: str = "agent", **overrides: Any) -> Response:
-    """`POST /flags` with the key of `as_role`, the author of the flag."""
-    body: dict[str, Any] = {
-        "case_id": None,
-        "inbound_item_id": None,
-        "kind": "missing_statement",
-        "severity": "soft",
-        "reason": "November statement missing",
-    }
-    body.update(overrides)
-    response: Response = client.post("/flags", json=body, headers=bearer(Role(as_role)))
-    return response
 
 
 def all_flags(session: Session) -> list[CaseFlag]:
@@ -57,11 +38,6 @@ def flag_events(session: Session) -> list[Event]:
 def flag_count(session: Session) -> int:
     session.expire_all()
     return session.execute(select(func.count()).select_from(CaseFlag)).scalar_one()
-
-
-def assert_invalid(response: Response) -> None:
-    assert response.status_code == 422, response.text
-    assert isinstance(response.json()["detail"], list)
 
 
 class TestFlagInput:

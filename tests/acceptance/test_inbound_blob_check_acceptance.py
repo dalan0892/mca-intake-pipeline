@@ -8,7 +8,6 @@ by taking every permission away from a folder of the store. Only the raw email's
 checked in this step: attachments are posted without files throughout.
 """
 
-import hashlib
 import os
 import stat
 import uuid
@@ -25,13 +24,23 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from factories import API_KEYS, FIXTURES, ListSource, attachment, bearer, seed_email
+from factories import (
+    API_KEYS,
+    ListSource,
+    attachment,
+    bearer,
+    blob_path,
+    counts,
+    exam_folder,
+    seed_email,
+    sha256,
+)
 from factories import email as inbound_body
 from mca_intake.adapters.base import Attachment, InboundItem
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import ApiUnavailable, IntakeApiClient
 from mca_intake.core.filter import run_filter
-from mca_intake.db.models import Event, InboundAttachment, InboundItemRecord
+from mca_intake.db.models import InboundAttachment, InboundItemRecord
 from mca_intake.domain import Role
 
 pytestmark = pytest.mark.db
@@ -40,14 +49,6 @@ SECRET = "SECRET-RAW-CHECK-7f3a"
 RAW = f"From: someone@x.example\r\nSubject: {SECRET}\r\n\r\nbody {SECRET}\r\n".encode()
 PDF = b"%PDF-1.4 attached statement"
 RECEIVED = datetime(2026, 12, 1, 15, tzinfo=UTC)
-
-
-def sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def blob_path(root: Path, sha: str) -> Path:
-    return root / sha[:2] / sha[2:4] / sha
 
 
 def place(root: Path, data: bytes) -> str:
@@ -70,14 +71,6 @@ def body(**fields: Any) -> dict[str, Any]:
     return inbound_body(**defaults)
 
 
-def counts(session: Session) -> dict[str, int]:
-    tables = {"items": InboundItemRecord, "attachments": InboundAttachment, "events": Event}
-    return {
-        name: session.scalar(select(func.count()).select_from(table)) or 0
-        for name, table in tables.items()
-    }
-
-
 def row_state(session: Session, item_id: uuid.UUID | str) -> dict[str, Any]:
     """Every column of a stored email, its attachments and its events, read fresh."""
     session.expire_all()
@@ -93,11 +86,6 @@ def row_state(session: Session, item_id: uuid.UUID | str) -> dict[str, Any]:
 def assert_no_leak(response: httpx.Response, *forbidden: str) -> None:
     for text in (SECRET, *forbidden):
         assert text not in response.text, text
-
-
-@pytest.fixture
-def filter_client(api_app: FastAPI) -> TestClient:
-    return TestClient(api_app, headers=bearer(Role.FILTER), raise_server_exceptions=False)
 
 
 @pytest.fixture
@@ -205,8 +193,9 @@ def test_rule10_nothing_is_written_even_when_later_retried_with_the_file(
     assert again.status_code == 201, again.text
     assert again.json()["duplicate"] is False
     assert counts(session) == {
-        "items": before["items"] + 1,
-        "attachments": before["attachments"] + 1,
+        **before,
+        "inbound_items": before["inbound_items"] + 1,
+        "inbound_attachments": before["inbound_attachments"] + 1,
         "events": before["events"] + 1,
     }
 
@@ -232,8 +221,9 @@ def test_rule11_raw_uploaded_through_put_blobs_is_201_and_stored(
     assert one["raw_sha256"] == sha
     assert [a["sha256"] for a in one["attachments"]] == [sha256(PDF)]
     assert counts(session) == {
-        "items": before["items"] + 1,
-        "attachments": before["attachments"] + 1,
+        **before,
+        "inbound_items": before["inbound_items"] + 1,
+        "inbound_attachments": before["inbound_attachments"] + 1,
         "events": before["events"] + 1,
     }
 
@@ -284,7 +274,7 @@ def test_rule11_without_raw_sha256_is_201_with_an_empty_store(
 
     assert response.status_code == 201, response.text
     assert row_state(session, response.json()["id"])["columns"]["raw_sha256"] is None
-    assert counts(session)["items"] == before["items"] + 1
+    assert counts(session)["inbound_items"] == before["inbound_items"] + 1
     assert list(blob_dir.iterdir()) == []
 
 
@@ -461,7 +451,7 @@ def passing_uploads(target: TestClient) -> IntakeApiClient:
     return IntakeApiClient(http, api_key=SecretStr(API_KEYS[Role.FILTER]))
 
 
-def mail(raw: bytes) -> InboundItem:
+def check_mail(raw: bytes) -> InboundItem:
     own_id = f"<{uuid.uuid4()}@check.example>"
     return InboundItem(
         source="folder",
@@ -475,18 +465,6 @@ def mail(raw: bytes) -> InboundItem:
         attachments=(Attachment("s.pdf", "application/pdf", PDF),),
         raw=raw,
     )
-
-
-def exam_folder(tmp_path: Path) -> Path:
-    folder = tmp_path / "inbox"
-    folder.mkdir()
-    for name in (
-        "case_01/01_submission.eml",
-        "case_02/01_reply_with_statement.eml",
-        "case_08/01_auto_reply.eml",
-    ):
-        (folder / name.replace("/", "_")).write_bytes((FIXTURES / name).read_bytes())
-    return folder
 
 
 def test_rule11_filter_run_uploads_first_so_every_email_is_stored(
@@ -518,13 +496,15 @@ def test_rule10_filter_quarantines_an_email_whose_file_never_reached_the_store(
     lost, kept_raw = b"raw bytes the store never got", b""
     before = counts(session)
 
-    results = run_filter(ListSource(mail(lost), mail(kept_raw)), passing_uploads(filter_client))
+    results = run_filter(
+        ListSource(check_mail(lost), check_mail(kept_raw)), passing_uploads(filter_client)
+    )
 
     assert [(r.outcome, r.reason) for r in results] == [
         ("rejected", "api_rejected_422"),
         ("agent", ""),
     ]
-    assert counts(session)["items"] == before["items"] + 1
+    assert counts(session)["inbound_items"] == before["inbound_items"] + 1
 
 
 def test_rule13_filter_stops_the_run_on_a_disk_read_error_and_stores_nothing(
@@ -537,6 +517,6 @@ def test_rule13_filter_stops_the_run_on_a_disk_read_error_and_stores_nothing(
     before = counts(session)
 
     with pytest.raises(ApiUnavailable):
-        run_filter(ListSource(mail(RAW), mail(b"")), passing_uploads(filter_client))
+        run_filter(ListSource(check_mail(RAW), check_mail(b"")), passing_uploads(filter_client))
 
     assert counts(session) == before

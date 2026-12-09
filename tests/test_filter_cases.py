@@ -18,7 +18,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from exam.expected import Decision, Expected, load_expected
-from factories import FIXTURES, bearer
+from factories import FIXTURES, bearer, stored
 from mca_intake.adapters.folder import FolderSource
 from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.core.filter import FilterResult, run_filter
@@ -49,12 +49,6 @@ def copy_emails(folder: Path, *names: str) -> Path:
 
 
 @pytest.fixture
-def api(client_as: Callable[[Role], TestClient]) -> IntakeApiClient:
-    """The filter's client of the API: it sends the filter's key."""
-    return IntakeApiClient(client_as(Role.FILTER))
-
-
-@pytest.fixture
 def run(api: IntakeApiClient, tmp_path: Path) -> Filter:
     """Run the filter over a fresh temporary folder holding the given fixture emails."""
     count = 0
@@ -67,14 +61,7 @@ def run(api: IntakeApiClient, tmp_path: Path) -> Filter:
     return _run
 
 
-def stored(client: TestClient, item_id: uuid.UUID) -> dict[str, Any]:
-    response = client.get(f"/inbound/{item_id}")
-    assert response.status_code == 200
-    result: dict[str, Any] = response.json()
-    return result
-
-
-def new_ids(client: TestClient) -> set[str]:
+def new_id_set(client: TestClient) -> set[str]:
     response = client.get("/inbound/new", params={"limit": 500})
     assert response.status_code == 200
     return {entry["id"] for entry in response.json()}
@@ -150,7 +137,7 @@ def test_k1_email_1_goes_to_the_agent_without_candidates_or_decision(
     assert result.candidate_case_ids == ()
     assert client.get(f"/inbound/{result.inbound_item_id}/candidates").json() == []
     assert stored(client, result.inbound_item_id)["classification"] is None
-    assert str(result.inbound_item_id) in new_ids(client)
+    assert str(result.inbound_item_id) in new_id_set(client)
 
 
 # --- K2: email 8 after case A -----------------------------------------------------------------
@@ -180,7 +167,7 @@ def test_k2_email_8_is_not_in_the_new_list(
     case_a: uuid.UUID, run: Filter, client: TestClient
 ) -> None:
     (result,) = run(CASE_8)
-    assert str(result.inbound_item_id) not in new_ids(client)
+    assert str(result.inbound_item_id) not in new_id_set(client)
 
 
 def test_k2_email_8_does_not_change_the_status_of_case_a(
@@ -201,7 +188,7 @@ def test_k3_email_2_goes_to_the_agent_with_case_a_as_the_only_candidate(
     assert result.outcome == "agent"
     assert result.candidate_case_ids == (case_a,)
     assert stored(client, result.inbound_item_id)["classification"] is None
-    assert str(result.inbound_item_id) in new_ids(client)
+    assert str(result.inbound_item_id) in new_id_set(client)
 
 
 def test_k3_email_2_does_not_change_case_a(

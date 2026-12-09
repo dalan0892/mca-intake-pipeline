@@ -48,7 +48,7 @@ def _emails(case_dir: Path) -> dict[str, EmailMessage]:
     return {name: _email(case_dir / name) for name in names}
 
 
-def _ids(header: str | None) -> list[str]:
+def _message_ids(header: str | None) -> list[str]:
     return (header or "").split()
 
 
@@ -130,7 +130,7 @@ def test_inbound_rows_name_input_message_ids(case_dir: Path) -> None:
         assert row.message_id_header in by_id
         msg = by_id[row.message_id_header]
         if row.references is not None:
-            assert len(_ids(msg["References"])) == row.references
+            assert len(_message_ids(msg["References"])) == row.references
         if row.sender is not None:
             assert row.sender in msg["From"]
         if row.subject_length is not None:
@@ -222,7 +222,7 @@ def test_candidates_come_from_references(case_dir: Path) -> None:
         if not result.candidates:
             continue
         msg = emails[result.file]
-        linked = set(_ids(msg["References"])) | set(_ids(msg["In-Reply-To"]))
+        linked = set(_message_ids(msg["References"])) | set(_message_ids(msg["In-Reply-To"]))
         for letter in result.candidates:
             assert linked & _case_message_ids(name, letter)
 
@@ -290,7 +290,7 @@ def test_replies_point_at_our_request(name: str) -> None:
     (seed,) = expected.given.outbox
     for msg in _inputs(_dir(name)):
         assert msg["In-Reply-To"] == seed.message_id_header
-        assert seed.message_id_header in _ids(msg["References"])
+        assert seed.message_id_header in _message_ids(msg["References"])
 
 
 def test_auto_reply_carries_noise_headers() -> None:

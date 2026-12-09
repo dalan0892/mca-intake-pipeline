@@ -9,6 +9,7 @@ import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
+from factories import settings_of
 from mca_intake.api import auth
 from mca_intake.api.app import create_app
 from mca_intake.api.auth import (
@@ -27,15 +28,10 @@ HUMAN_KEY = "h" * 40
 KEYS = {Role.FILTER: FILTER_KEY, Role.AGENT: AGENT_KEY, Role.HUMAN: HUMAN_KEY}
 
 
-def settings(**keys: str) -> Settings:
-    """Settings with the given keys and nothing read from `.env`."""
-    return Settings(_env_file=None, **keys)  # type: ignore[call-arg]  # pydantic-settings init arg
+ALL_KEYS = settings_of(api_key_filter=FILTER_KEY, api_key_agent=AGENT_KEY, api_key_human=HUMAN_KEY)
 
 
-ALL_KEYS = settings(api_key_filter=FILTER_KEY, api_key_agent=AGENT_KEY, api_key_human=HUMAN_KEY)
-
-
-def bearer(key: str) -> dict[str, str]:
+def bearer_of_key(key: str) -> dict[str, str]:
     """The Authorization header of a key."""
     return {"Authorization": f"Bearer {key}"}
 
@@ -83,16 +79,16 @@ def test_a_long_header_is_not_compared(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError("compared")
 
     monkeypatch.setattr(auth.hmac, "compare_digest", fail)
-    response = tiny_app(ALL_KEYS).get("/who", headers=bearer("x" * MAX_AUTHORIZATION_LENGTH))
+    response = tiny_app(ALL_KEYS).get("/who", headers=bearer_of_key("x" * MAX_AUTHORIZATION_LENGTH))
     assert response.status_code == 401
 
 
 def test_another_role_is_403_and_the_key_is_never_logged(caplog: pytest.LogCaptureFixture) -> None:
     client = tiny_app(ALL_KEYS)
     with caplog.at_level(logging.DEBUG):
-        forbidden = client.get("/human-only", headers=bearer(AGENT_KEY))
-        unknown = client.get("/human-only", headers=bearer(AGENT_KEY + "x"))
-        allowed = client.get("/human-only", headers=bearer(HUMAN_KEY))
+        forbidden = client.get("/human-only", headers=bearer_of_key(AGENT_KEY))
+        unknown = client.get("/human-only", headers=bearer_of_key(AGENT_KEY + "x"))
+        allowed = client.get("/human-only", headers=bearer_of_key(HUMAN_KEY))
     assert forbidden.status_code == 403
     assert forbidden.json() == {"detail": "role agent may not do this"}
     assert unknown.status_code == 401
@@ -121,6 +117,8 @@ CASE = str(uuid.uuid4())
 def test_an_agents_unsure_link_or_new_case_is_422(app_client: TestClient, kind: str) -> None:
     body = {"kind": kind, "confidence": 0.79}
     body |= {"case_id": CASE} if kind == "link" else {"company": "Acme"}
-    response = app_client.post(f"/inbound/{ITEM}/decision", json=body, headers=bearer(AGENT_KEY))
+    response = app_client.post(
+        f"/inbound/{ITEM}/decision", json=body, headers=bearer_of_key(AGENT_KEY)
+    )
     assert response.status_code == 422
     assert response.json() == {"detail": f"an agent's {kind} needs confidence >= 0.8"}

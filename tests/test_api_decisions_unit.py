@@ -1,17 +1,16 @@
 """Implementer's own checks of decisions and flags; the acceptance tests live elsewhere."""
 
 import threading
-import time
 import uuid
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, delete, func, select, text
+from sqlalchemy import Engine, delete
 from sqlalchemy.orm import Session
 
 import factories
-from factories import attachment, bearer, new_message_id
+from factories import attachment, backend_pid, bearer, new_message_id, wait_until_blocked_by
 from mca_intake.api.decisions import (
     DecisionIn,
     FlagIn,
@@ -28,7 +27,7 @@ SHA_A = "a" * 64
 SHA_B = "b" * 64
 
 
-def post_email(client: TestClient, **overrides: Any) -> str:
+def post_with_files(client: TestClient, **overrides: Any) -> str:
     message_id = new_message_id("x")
     body: dict[str, Any] = {
         "external_id": message_id,
@@ -41,7 +40,7 @@ def post_email(client: TestClient, **overrides: Any) -> str:
     return factories.post_email(client, **body)
 
 
-def decide(
+def decide_status(
     client: TestClient, item_id: str, *, role: Role, **body: Any
 ) -> tuple[int, dict[str, Any]]:
     response = client.post(f"/inbound/{item_id}/decision", json=body, headers=bearer(role))
@@ -49,13 +48,9 @@ def decide(
     return response.status_code, result
 
 
-def count(session: Session, model: type[Any]) -> int:
-    return session.execute(select(func.count()).select_from(model)).scalar_one()
-
-
-def new_case(client: TestClient, session: Session) -> str:
-    item_id = post_email(client)
-    code, body = decide(
+def create_case(client: TestClient, session: Session) -> str:
+    item_id = post_with_files(client)
+    code, body = decide_status(
         client, item_id, kind="new_case", role=Role.AGENT, confidence=0.95, company="Deli Corp"
     )
     assert code == 201
@@ -77,27 +72,6 @@ def test_repeat_needs_same_kind_and_case_except_for_new_case() -> None:
     assert not is_same_decision(flag, StoredDecision("flag", uuid.uuid4()))
     assert not is_same_decision(flag, StoredDecision("link", case_id))
     assert is_same_decision(new_case, StoredDecision("new_case", uuid.uuid4()))
-
-
-def _wait_until_blocked_by(engine: Engine, blocker_pid: int, waiter_pids: list[int]) -> None:
-    deadline = time.monotonic() + 10
-    with engine.connect() as conn:
-        while time.monotonic() < deadline:
-            if waiter_pids:
-                blocked = conn.execute(
-                    text("SELECT :blocker = ANY(pg_blocking_pids(:waiter))"),
-                    {"blocker": blocker_pid, "waiter": waiter_pids[0]},
-                ).scalar_one()
-                conn.rollback()
-                if blocked:
-                    return
-            time.sleep(0.02)
-    pytest.fail("the standalone flag never waited for the decision")
-
-
-def _backend_pid(session: Session) -> int:
-    pid: int = session.execute(text("SELECT pg_backend_pid()")).scalar_one()
-    return pid
 
 
 @pytest.mark.db
@@ -129,13 +103,15 @@ def test_standalone_flag_waits_for_concurrent_flag_decision_without_deadlock(
 
             def standalone() -> None:
                 with Session(migrated_engine) as other:
-                    waiter_pids.append(_backend_pid(other))
+                    waiter_pids.append(backend_pid(other))
                     results.append(create_flag(other, flag_in, actor=Role.HUMAN))
                     other.commit()
 
             thread = threading.Thread(target=standalone)
             thread.start()
-            _wait_until_blocked_by(migrated_engine, _backend_pid(deciding), waiter_pids)
+            wait_until_blocked_by(
+                migrated_engine, backend_pid(deciding), waiter_pids, what="the standalone flag"
+            )
             decision = record_decision(
                 deciding,
                 item_id,

@@ -52,7 +52,7 @@ def _with(path: str, value: object) -> dict[str, Any]:
     return data
 
 
-def _case(name: str, after: list[str], creates: str | None = None) -> Expected:
+def _case_expected(name: str, after: list[str], creates: str | None = None) -> Expected:
     data = _with("case", name)
     data["given"] = {"after": after}
     if creates is None:
@@ -216,35 +216,38 @@ def test_used_letters_include_given_and_decision() -> None:
 
 def test_run_order_puts_dependencies_first_once() -> None:
     catalogue = {
-        "01": _case("01", [], "A"),
-        "02": _case("02", ["01"]),
-        "03": _case("03", ["01", "02"]),
+        "01": _case_expected("01", [], "A"),
+        "02": _case_expected("02", ["01"]),
+        "03": _case_expected("03", ["01", "02"]),
     }
     assert run_order(catalogue, "03") == ["01", "02"]
     assert run_order(catalogue, "01") == []
 
 
 def test_filter_exam_cases_are_named_by_their_folder() -> None:
-    catalogue = {"01": _case("01", [], "A"), "filter/07": _case("filter/07", ["01"])}
+    catalogue = {
+        "01": _case_expected("01", [], "A"),
+        "filter/07": _case_expected("filter/07", ["01"]),
+    }
     assert run_order(catalogue, "filter/07") == ["01"]
 
 
 def test_run_order_rejects_a_cycle() -> None:
-    catalogue = {"01": _case("01", ["02"]), "02": _case("02", ["01"])}
+    catalogue = {"01": _case_expected("01", ["02"]), "02": _case_expected("02", ["01"])}
     with pytest.raises(ValueError, match="cycle"):
         run_order(catalogue, "01")
 
 
 def test_run_order_rejects_an_unknown_case() -> None:
     with pytest.raises(KeyError):
-        run_order({"02": _case("02", ["01"])}, "02")
+        run_order({"02": _case_expected("02", ["01"])}, "02")
 
 
 def test_known_letters_come_from_earlier_cases() -> None:
     catalogue = {
-        "01": _case("01", [], "A"),
-        "02": _case("02", ["01"], "B"),
-        "03": _case("03", []),
+        "01": _case_expected("01", [], "A"),
+        "02": _case_expected("02", ["01"], "B"),
+        "03": _case_expected("03", []),
     }
     assert known_letters(catalogue, "02") == {"A", "B"}
     assert known_letters(catalogue, "03") == set()

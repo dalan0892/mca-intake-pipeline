@@ -32,7 +32,7 @@ class EventSource:
         yield from self.events
 
 
-def email(own_id: str, *headers: tuple[str, str]) -> InboundItem:
+def secret_email(own_id: str, *headers: tuple[str, str]) -> InboundItem:
     return InboundItem(
         source="folder",
         external_id=own_id,
@@ -97,7 +97,9 @@ def outcomes(results: list[FilterResult]) -> list[tuple[str, str, str]]:
 def test_a_source_reject_is_set_aside_and_the_run_goes_on(fake: FakeApi) -> None:
     reject = SourceReject(source="folder", external_id="b.eml", reason="malformed_email")
 
-    results = run_filter(EventSource(email("<a@x>"), reject, email("<c@x>")), fake.client())
+    results = run_filter(
+        EventSource(secret_email("<a@x>"), reject, secret_email("<c@x>")), fake.client()
+    )
 
     assert outcomes(results) == [
         ("<a@x>", "agent", ""),
@@ -118,7 +120,10 @@ def test_other_failures_stop_the_run_naming_the_email(
     fake.store_status["<b@x>"] = status
 
     with pytest.raises(error) as raised:
-        run_filter(EventSource(email("<a@x>"), email("<b@x>"), email("<c@x>")), fake.client())
+        run_filter(
+            EventSource(secret_email("<a@x>"), secret_email("<b@x>"), secret_email("<c@x>")),
+            fake.client(),
+        )
 
     assert type(raised.value) is error
     assert not isinstance(raised.value, ApiRejected)
@@ -136,14 +141,14 @@ def test_an_unreachable_api_stops_the_run() -> None:
     )
 
     with pytest.raises(ApiUnavailable, match="ConnectError"):
-        run_filter(EventSource(email("<a@x>")), api)
+        run_filter(EventSource(secret_email("<a@x>")), api)
 
 
 def test_a_copy_of_an_undecided_email_goes_to_the_agent_without_a_noise_decision(
     fake: FakeApi,
 ) -> None:
     fake.duplicate["<a@x>"] = None
-    copy = email("<a@x>", ("Auto-Submitted", "auto-replied"))
+    copy = secret_email("<a@x>", ("Auto-Submitted", "auto-replied"))
 
     [result] = run_filter(EventSource(copy), fake.client())
 
@@ -154,7 +159,7 @@ def test_a_copy_of_an_undecided_email_goes_to_the_agent_without_a_noise_decision
 def test_a_copy_of_a_decided_email_is_a_duplicate(fake: FakeApi) -> None:
     fake.duplicate["<a@x>"] = "new_application"
 
-    [result] = run_filter(EventSource(email("<a@x>")), fake.client())
+    [result] = run_filter(EventSource(secret_email("<a@x>")), fake.client())
 
     assert (result.outcome, result.reason) == ("duplicate", "duplicate")
 
@@ -163,9 +168,9 @@ def test_one_log_line_per_email_with_outcome_and_ids_but_no_content(
     fake: FakeApi, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake.store_status["<b@x>"] = 422
-    noise = email("<n@x>", ("X-Autoreply", "secret-header-value"))
+    noise = secret_email("<n@x>", ("X-Autoreply", "secret-header-value"))
     reject = SourceReject(source="folder", external_id="r.eml", reason="malformed_email")
-    events = EventSource(email("<a@x>"), email("<b@x>"), noise, reject)
+    events = EventSource(secret_email("<a@x>"), secret_email("<b@x>"), noise, reject)
 
     with caplog.at_level(logging.INFO, logger="mca_intake.core.filter"):
         run_filter(events, fake.client())

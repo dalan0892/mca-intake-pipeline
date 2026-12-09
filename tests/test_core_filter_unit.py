@@ -107,7 +107,7 @@ class FakeApi:
         return IntakeApiClient(httpx.Client(transport=transport, base_url="http://api"))
 
 
-def run(api: FakeApi, *items: InboundItem) -> list[FilterResult]:
+def run_fake(api: FakeApi, *items: InboundItem) -> list[FilterResult]:
     return run_filter(ListSource(*items), api.client())
 
 
@@ -300,7 +300,7 @@ def test_delivery_status_text_in_another_parameter_is_not_a_bounce() -> None:
 def test_new_email_without_signals_goes_to_agent_with_candidates() -> None:
     api = FakeApi(candidates={"<a@x>": [CASE, OTHER_CASE]})
 
-    (result,) = run(api, item())
+    (result,) = run_fake(api, item())
 
     assert result.outcome == "agent"
     assert result.reason == ""
@@ -311,7 +311,7 @@ def test_new_email_without_signals_goes_to_agent_with_candidates() -> None:
 def test_noise_is_recorded_in_first_candidate_case() -> None:
     api = FakeApi(candidates={"<a@x>": [CASE, OTHER_CASE]})
 
-    (result,) = run(api, item(headers=AUTO_REPLY))
+    (result,) = run_fake(api, item(headers=AUTO_REPLY))
 
     assert result.outcome == "noise"
     decision = next(body for _, path, body in api.requests if path.endswith("/decision"))
@@ -326,7 +326,7 @@ def test_noise_is_recorded_in_first_candidate_case() -> None:
 def test_noise_without_candidate_has_no_case() -> None:
     api = FakeApi()
 
-    run(api, item(headers=AUTO_REPLY))
+    run_fake(api, item(headers=AUTO_REPLY))
 
     decision = next(body for _, path, body in api.requests if path.endswith("/decision"))
     assert isinstance(decision, dict)
@@ -335,10 +335,10 @@ def test_noise_without_candidate_has_no_case() -> None:
 
 def test_decided_duplicate_makes_no_further_calls() -> None:
     api = FakeApi()
-    first = run(api, item(headers=AUTO_REPLY))
+    first = run_fake(api, item(headers=AUTO_REPLY))
     calls_before = len(api.requests)
 
-    (again,) = run(api, item(headers=AUTO_REPLY))
+    (again,) = run_fake(api, item(headers=AUTO_REPLY))
 
     assert again == replace(
         first[0], outcome="duplicate", reason="duplicate", candidate_case_ids=()
@@ -353,7 +353,7 @@ def test_rerun_of_a_stored_auto_reply_without_a_decision_records_noise() -> None
     api = FakeApi(candidates={"<a@x>": [CASE, OTHER_CASE]})
     api.client().store(item(headers=AUTO_REPLY))
 
-    (again,) = run(api, item(headers=AUTO_REPLY))
+    (again,) = run_fake(api, item(headers=AUTO_REPLY))
 
     assert (again.outcome, again.candidate_case_ids) == ("noise", (CASE, OTHER_CASE))
     decisions = [body for _, path, body in api.requests if path.endswith("/decision")]
@@ -372,7 +372,7 @@ def test_undecided_copy_with_other_headers_goes_to_the_agent(
     api = FakeApi()
     api.client().store(item(headers=AUTO_REPLY))
 
-    (again,) = run(api, item(headers=copy_headers))
+    (again,) = run_fake(api, item(headers=copy_headers))
 
     assert (again.outcome, again.reason) == ("agent", "")
     assert not [path for _, path, _ in api.requests if path.endswith("/decision")]
@@ -382,7 +382,7 @@ def test_undecided_copy_with_added_auto_reply_signs_goes_to_the_agent() -> None:
     api = FakeApi()
     api.client().store(item(headers=AUTO_REPLY[:2]))
 
-    (again,) = run(api, item(headers=AUTO_REPLY))
+    (again,) = run_fake(api, item(headers=AUTO_REPLY))
 
     assert again.outcome == "agent"
     assert not [path for _, path, _ in api.requests if path.endswith("/decision")]
@@ -423,6 +423,6 @@ def test_other_attachments_are_another_email(attachments: tuple[Attachment, ...]
 def test_results_follow_source_order() -> None:
     api = FakeApi()
 
-    results = run(api, item("<b@x>"), item("<a@x>", headers=AUTO_REPLY))
+    results = run_fake(api, item("<b@x>"), item("<a@x>", headers=AUTO_REPLY))
 
     assert [(r.external_id, r.outcome) for r in results] == [("<b@x>", "agent"), ("<a@x>", "noise")]

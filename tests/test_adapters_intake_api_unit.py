@@ -7,12 +7,12 @@ from datetime import UTC, datetime
 import httpx
 import pytest
 
+from factories import mock_api
 from mca_intake.adapters import (
     ApiRejected,
     ApiUnavailable,
     Attachment,
     InboundItem,
-    IntakeApiClient,
     IntakeApiError,
     StoredEmail,
 )
@@ -31,10 +31,6 @@ ITEM = InboundItem(
     subject="New Submission",
     headers=(("Subject", "New Submission"),),
 )
-
-
-def client(handler: httpx.MockTransport) -> IntakeApiClient:
-    return IntakeApiClient(httpx.Client(transport=handler, base_url="http://api"))
 
 
 def test_payload_has_every_field_and_attachments_without_bytes() -> None:
@@ -66,11 +62,7 @@ def test_payload_has_every_field_and_attachments_without_bytes() -> None:
 
 def test_store_parses_id_and_duplicate() -> None:
     item_id = uuid.uuid4()
-    api = client(
-        httpx.MockTransport(
-            lambda r: httpx.Response(200, json={"id": str(item_id), "duplicate": True})
-        )
-    )
+    api = mock_api(lambda r: httpx.Response(200, json={"id": str(item_id), "duplicate": True}))
 
     stored = api.store(ITEM)
 
@@ -93,7 +85,7 @@ def test_stored_email_reads_class_headers_and_attachment_hashes_in_order() -> No
         return httpx.Response(200, json=STORED_ANSWER)
 
     item_id = uuid.uuid4()
-    stored = client(httpx.MockTransport(answer)).stored_email(item_id)
+    stored = mock_api(answer).stored_email(item_id)
 
     assert stored == StoredEmail(
         classification="noise",
@@ -105,7 +97,7 @@ def test_stored_email_reads_class_headers_and_attachment_hashes_in_order() -> No
 
 def test_stored_email_of_an_undecided_email_has_no_class() -> None:
     body = {"classification": None, "headers": [], "attachments": []}
-    api = client(httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
+    api = mock_api(lambda r: httpx.Response(200, json=body))
 
     assert api.stored_email(uuid.uuid4()) == StoredEmail(None, (), ())
 
@@ -120,7 +112,7 @@ def test_stored_email_of_an_undecided_email_has_no_class() -> None:
     ],
 )
 def test_bad_answers_raise_intake_api_error(response: httpx.Response, message: str) -> None:
-    api = client(httpx.MockTransport(lambda r: response))
+    api = mock_api(lambda r: response)
 
     with pytest.raises(IntakeApiError, match=message):
         api.store(ITEM)
@@ -142,7 +134,7 @@ def test_bad_answers_raise_intake_api_error(response: httpx.Response, message: s
     ],
 )
 def test_stored_email_of_the_wrong_shape_is_an_error(body: object) -> None:
-    api = client(httpx.MockTransport(lambda r: httpx.Response(200, json=body)))
+    api = mock_api(lambda r: httpx.Response(200, json=body))
 
     with pytest.raises(IntakeApiError, match="unexpected response"):
         api.stored_email(uuid.uuid4())
@@ -153,6 +145,6 @@ def test_another_client_error_is_a_fault() -> None:
         raise httpx.TooManyRedirects("loop", request=request)
 
     with pytest.raises(IntakeApiError) as raised:
-        client(httpx.MockTransport(handler)).store(ITEM)
+        mock_api(handler).store(ITEM)
 
     assert not isinstance(raised.value, ApiRejected | ApiUnavailable)

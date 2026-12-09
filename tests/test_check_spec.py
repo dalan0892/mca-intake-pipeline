@@ -1,13 +1,12 @@
 """The spec check: a PR names an open issue that its owner approved."""
 
-import importlib.util
-import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
+
+from factories import load_script
 
 ROOT = Path(__file__).resolve().parent.parent
 OWNER = "owner-login"
@@ -17,17 +16,7 @@ BEFORE_EDIT = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 AFTER_EDIT = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 
 
-def _load_script() -> ModuleType:
-    spec = importlib.util.spec_from_file_location("check_spec", ROOT / "scripts" / "check_spec.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules["check_spec"] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-check_spec = _load_script()
+check_spec = load_script("check_spec")
 
 
 def _comment(body: str = "yes", author: str = OWNER, created_at: datetime = AFTER_EDIT) -> Any:

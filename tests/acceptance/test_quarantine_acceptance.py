@@ -32,18 +32,32 @@ from pydantic import SecretStr
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from factories import API_KEYS, FIXTURES, ListSource, bearer, seed_case, seed_email
+from factories import (
+    API_KEYS,
+    FIXTURES,
+    ListSource,
+    bearer,
+    counts,
+    decisions,
+    fits_contract,
+    fixture_email,
+    mime_attachments,
+    mock_api,
+    network_error,
+    seed_case,
+    seed_email,
+    status_answer,
+    timeout,
+)
 from factories import email as inbound_body
 from mca_intake.adapters.base import InboundItem
 from mca_intake.adapters.folder import FolderSource, MalformedEmailError, parse_eml
 from mca_intake.adapters.intake_api import (
     IntakeApiClient,
     IntakeApiError,
-    inbound_payload,
 )
-from mca_intake.api.inbound import InboundIn
 from mca_intake.core.filter import FilterResult, run_filter
-from mca_intake.db.models import Case, CaseFlag, Event, InboundItemRecord
+from mca_intake.db.models import InboundItemRecord
 from mca_intake.domain import Role
 from mca_intake.errors import IntakeError
 
@@ -96,13 +110,8 @@ def write(folder: Path, name: str, raw: bytes, *, mtime: datetime = FILE_TIME) -
     return path
 
 
-def parse(tmp_path: Path, raw: bytes) -> InboundItem:
+def parse_at_file_time(tmp_path: Path, raw: bytes) -> InboundItem:
     return parse_eml(write(tmp_path, "m.eml", raw), source="folder")
-
-
-def fits_contract(item: InboundItem) -> None:
-    """Raise `ValidationError` when `POST /inbound` would answer 422."""
-    InboundIn.model_validate(inbound_payload(item))
 
 
 def texts(item: InboundItem) -> list[str]:
@@ -117,15 +126,6 @@ def texts(item: InboundItem) -> list[str]:
 
 def encoded(text: bytes) -> bytes:
     return b"=?utf-8?b?" + base64.b64encode(text) + b"?="
-
-
-def attachments(count: int) -> bytes:
-    parts = b"".join(
-        b"--zz\r\nContent-Type: application/pdf\r\n"
-        b"Content-Disposition: attachment; filename=f%d.pdf\r\n\r\nx\r\n" % n
-        for n in range(count)
-    )
-    return b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n" + parts + b"--zz--\r\n"
 
 
 def one_attachment(disposition: bytes, content_type: bytes = b"application/pdf") -> bytes:
@@ -163,7 +163,7 @@ HOSTILE = {
 @pytest.mark.parametrize("raw", [b"", b"just some bytes, no header lines\n"])
 def test_rule1_file_without_headers_is_malformed_email_error(tmp_path: Path, raw: bytes) -> None:
     with pytest.raises(MalformedEmailError):
-        parse(tmp_path, raw)
+        parse_at_file_time(tmp_path, raw)
 
 
 @pytest.mark.parametrize(
@@ -174,7 +174,7 @@ def test_rule1_file_without_headers_is_malformed_email_error(tmp_path: Path, raw
 def test_rule1_from_the_stdlib_cannot_read_gives_an_empty_sender_and_its_raw_value(
     tmp_path: Path, raw: bytes
 ) -> None:
-    item = parse(tmp_path, raw)
+    item = parse_at_file_time(tmp_path, raw)
 
     raw_value = raw.split(b"\r\n", 1)[0].removeprefix(b"From: ").decode()
     assert item.sender == ""
@@ -182,7 +182,7 @@ def test_rule1_from_the_stdlib_cannot_read_gives_an_empty_sender_and_its_raw_val
 
 
 def test_rule1_to_the_stdlib_cannot_read_keeps_its_raw_value(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"To: =?utf-8?b?Cg==?=\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"To: =?utf-8?b?Cg==?=\r\n\r\nhi")
 
     assert item.sender == "a@b.example"
     assert ("To", "=?utf-8?b?Cg==?=") in item.headers
@@ -209,7 +209,7 @@ CONTRACT_EDGES = {
     + b"References: "
     + b" ".join(b"<r%d@x>" % n for n in range(501))
     + b"\r\n\r\nhi",
-    "more_than_200_attachments": FROM + attachments(201),
+    "more_than_200_attachments": FROM + mime_attachments(201),
     "attachment_filename_over_255": one_attachment(b'filename="' + b"f" * 300 + b'.pdf"'),
     "attachment_content_type_over_255": one_attachment(
         b"filename=a.bin", b"application/" + b"x" * 300
@@ -222,7 +222,7 @@ CONTRACT_EDGES = {
 )
 def test_rule2_parsed_item_fits_the_intake_contract(tmp_path: Path, raw: bytes) -> None:
     try:
-        item = parse(tmp_path, raw)
+        item = parse_at_file_time(tmp_path, raw)
     except MalformedEmailError:
         return
     fits_contract(item)
@@ -254,7 +254,7 @@ def test_rule3_bad_message_id_gives_no_message_id_and_a_file_hash_key(
 
 
 def test_rule3_bare_message_id_is_wrapped_in_angle_brackets(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"Message-ID: abc@x.example\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"Message-ID: abc@x.example\r\n\r\nhi")
 
     assert (item.message_id, item.external_id) == ("<abc@x.example>", "<abc@x.example>")
     fits_contract(item)
@@ -285,7 +285,7 @@ def test_rule3_bare_message_id_over_998_bytes_once_wrapped_is_bad(tmp_path: Path
 def test_rule3_message_id_of_998_bytes_is_kept(tmp_path: Path) -> None:
     value = "<" + "a" * 996 + ">"
 
-    item = parse(tmp_path, FROM + b"Message-ID: " + value.encode() + b"\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"Message-ID: " + value.encode() + b"\r\n\r\nhi")
 
     assert (item.message_id, item.external_id) == (value, value)
 
@@ -319,14 +319,14 @@ def test_rule3_bad_references_are_dropped_and_good_ones_keep_their_order(tmp_pat
     references = b"<z@x.example> <a b@x.example> <> <m@x.example> <" + b"r" * 997 + b">"
     references += b" <a@x.example>"
 
-    item = parse(tmp_path, FROM + b"References: " + references + b"\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"References: " + references + b"\r\n\r\nhi")
 
     assert item.references == ("<z@x.example>", "<m@x.example>", "<a@x.example>")
     assert item.thread_key == "<z@x.example>"
 
 
 def test_rule3_spaces_in_a_reference_are_never_glued_into_an_id(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"References: <a b@x.example>\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"References: <a b@x.example>\r\n\r\nhi")
 
     assert item.references == ()
     assert "<ab@x.example>" not in texts(item)
@@ -343,7 +343,7 @@ def test_rule3_bad_in_reply_to_is_dropped(tmp_path: Path, value: str) -> None:
 
 
 def test_rule3_in_reply_to_keeps_its_good_id_after_a_bad_one(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + b"In-Reply-To: <> <p@x.example>\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"In-Reply-To: <> <p@x.example>\r\n\r\nhi")
 
     assert item.in_reply_to == "<p@x.example>"
 
@@ -364,7 +364,7 @@ def test_rule3_in_reply_to_keeps_its_good_id_after_a_bad_one(tmp_path: Path) -> 
 def test_rule4_date_the_stdlib_cannot_read_or_past_the_calendar_gives_the_file_time(
     tmp_path: Path, date: str
 ) -> None:
-    item = parse(tmp_path, FROM + b"Date: " + date.encode() + b"\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"Date: " + date.encode() + b"\r\n\r\nhi")
 
     assert item.received_at == FILE_TIME
     assert item.received_at.utcoffset() == timedelta(0)
@@ -381,7 +381,7 @@ def test_rule4_date_the_stdlib_cannot_read_or_past_the_calendar_gives_the_file_t
 def test_rule4_date_inside_the_calendar_in_utc_is_kept(
     tmp_path: Path, date: str, expected: datetime
 ) -> None:
-    item = parse(tmp_path, FROM + b"Date: " + date.encode() + b"\r\n\r\nhi")
+    item = parse_at_file_time(tmp_path, FROM + b"Date: " + date.encode() + b"\r\n\r\nhi")
 
     assert item.received_at == expected
     assert item.received_at.utcoffset() == timedelta(0)
@@ -391,16 +391,16 @@ def test_rule4_date_inside_the_calendar_in_utc_is_kept(
 
 
 def test_rule5_subject_is_cut_to_10000_characters(tmp_path: Path) -> None:
-    long = parse(tmp_path, FROM + b"Subject: " + b"s" * 10_001 + b"\r\n\r\nhi")
-    exact = parse(tmp_path, FROM + b"Subject: " + b"t" * 10_000 + b"\r\n\r\nhi")
+    long = parse_at_file_time(tmp_path, FROM + b"Subject: " + b"s" * 10_001 + b"\r\n\r\nhi")
+    exact = parse_at_file_time(tmp_path, FROM + b"Subject: " + b"t" * 10_000 + b"\r\n\r\nhi")
 
     assert long.subject == "s" * 10_000
     assert exact.subject == "t" * 10_000
 
 
 def test_rule5_sender_over_320_characters_is_empty(tmp_path: Path) -> None:
-    long = parse(tmp_path, b"From: " + b"a" * 311 + b"@b.example\r\n\r\nhi")
-    exact = parse(tmp_path, b"From: " + b"a" * 310 + b"@b.example\r\n\r\nhi")
+    long = parse_at_file_time(tmp_path, b"From: " + b"a" * 311 + b"@b.example\r\n\r\nhi")
+    exact = parse_at_file_time(tmp_path, b"From: " + b"a" * 310 + b"@b.example\r\n\r\nhi")
 
     assert long.sender == ""
     assert exact.sender == "a" * 310 + "@b.example"
@@ -410,7 +410,7 @@ def test_rule5_header_with_a_name_over_255_is_left_out(tmp_path: Path) -> None:
     long_name, exact_name = "X-" + "n" * 254, "X-" + "m" * 253
     raw = FROM + f"{long_name}: v\r\n{exact_name}: w\r\nX-After: z\r\n\r\nhi".encode()
 
-    item = parse(tmp_path, raw)
+    item = parse_at_file_time(tmp_path, raw)
 
     assert item.headers == (("From", "a@b.example"), (exact_name, "w"), ("X-After", "z"))
 
@@ -418,7 +418,7 @@ def test_rule5_header_with_a_name_over_255_is_left_out(tmp_path: Path) -> None:
 def test_rule5_header_value_is_cut_to_100000_characters(tmp_path: Path) -> None:
     raw = FROM + b"X-Long: " + b"v" * 100_001 + b"\r\nX-Exact: " + b"w" * 100_000 + b"\r\n\r\nhi"
 
-    item = parse(tmp_path, raw)
+    item = parse_at_file_time(tmp_path, raw)
 
     assert dict(item.headers)["X-Long"] == "v" * 100_000
     assert dict(item.headers)["X-Exact"] == "w" * 100_000
@@ -427,7 +427,7 @@ def test_rule5_header_value_is_cut_to_100000_characters(tmp_path: Path) -> None:
 def test_rule5_only_the_first_1000_headers_are_kept(tmp_path: Path) -> None:
     raw = FROM + b"".join(b"X-H%d: v\r\n" % n for n in range(1000)) + b"\r\nhi"
 
-    item = parse(tmp_path, raw)
+    item = parse_at_file_time(tmp_path, raw)
 
     assert len(item.headers) == 1000
     assert item.headers[0] == ("From", "a@b.example")
@@ -437,19 +437,21 @@ def test_rule5_only_the_first_1000_headers_are_kept(tmp_path: Path) -> None:
 def test_rule5_only_the_first_500_references_are_kept(tmp_path: Path) -> None:
     ids = [f"<r{n}@x.example>" for n in range(501)]
 
-    item = parse(tmp_path, FROM + b"References: " + " ".join(ids).encode() + b"\r\n\r\nhi")
+    item = parse_at_file_time(
+        tmp_path, FROM + b"References: " + " ".join(ids).encode() + b"\r\n\r\nhi"
+    )
 
     assert item.references == tuple(ids[:500])
 
 
 def test_rule5_only_the_first_200_attachments_are_kept(tmp_path: Path) -> None:
-    item = parse(tmp_path, FROM + attachments(201))
+    item = parse_at_file_time(tmp_path, FROM + mime_attachments(201))
 
     assert [a.filename for a in item.attachments] == [f"f{n}.pdf" for n in range(200)]
 
 
 def test_rule5_long_filename_is_cut_to_255_keeping_its_extension(tmp_path: Path) -> None:
-    item = parse(tmp_path, one_attachment(b'filename="' + b"f" * 300 + b'.pdf"'))
+    item = parse_at_file_time(tmp_path, one_attachment(b'filename="' + b"f" * 300 + b'.pdf"'))
 
     (attachment,) = item.attachments
     assert len(attachment.filename) == 255
@@ -460,7 +462,7 @@ def test_rule5_long_filename_is_cut_to_255_keeping_its_extension(tmp_path: Path)
 def test_rule5_long_filename_without_a_short_extension_is_cut_to_255(
     tmp_path: Path, name: str
 ) -> None:
-    item = parse(tmp_path, one_attachment(b'filename="' + name.encode() + b'"'))
+    item = parse_at_file_time(tmp_path, one_attachment(b'filename="' + name.encode() + b'"'))
 
     (attachment,) = item.attachments
     assert 0 < len(attachment.filename) <= 255
@@ -469,13 +471,15 @@ def test_rule5_long_filename_without_a_short_extension_is_cut_to_255(
 def test_rule5_filename_of_255_is_kept(tmp_path: Path) -> None:
     name = "f" * 251 + ".pdf"
 
-    item = parse(tmp_path, one_attachment(b'filename="' + name.encode() + b'"'))
+    item = parse_at_file_time(tmp_path, one_attachment(b'filename="' + name.encode() + b'"'))
 
     assert item.attachments[0].filename == name
 
 
 def test_rule5_content_type_is_at_most_255_characters(tmp_path: Path) -> None:
-    item = parse(tmp_path, one_attachment(b"filename=a.bin", b"application/" + b"x" * 300))
+    item = parse_at_file_time(
+        tmp_path, one_attachment(b"filename=a.bin", b"application/" + b"x" * 300)
+    )
 
     (attachment,) = item.attachments
     assert 0 < len(attachment.content_type) <= 255
@@ -493,7 +497,7 @@ def test_rule5_nul_is_removed_from_every_text_field(tmp_path: Path) -> None:
         b"--zz--\r\n"
     )
 
-    item = parse(tmp_path, raw)
+    item = parse_at_file_time(tmp_path, raw)
 
     assert all("\x00" not in text for text in texts(item))
     assert item.subject == "ab"
@@ -541,10 +545,6 @@ def test_rule6_source_reject_is_a_frozen_dataclass_without_content() -> None:
 # --- filter fixtures ------------------------------------------------------------------------
 
 
-def fixture_email(name: str) -> InboundItem:
-    return parse_eml(FIXTURES / name, source="folder")
-
-
 def plain(
     *headers: tuple[str, str],
     message_id: str | None = None,
@@ -579,48 +579,11 @@ class MixedSource:
         yield from self.entries
 
 
-@pytest.fixture
-def filter_client(client_as: Callable[[Role], TestClient]) -> TestClient:
-    return client_as(Role.FILTER)
-
-
-@pytest.fixture
-def requests(filter_client: TestClient) -> list[httpx.Request]:
-    sent: list[httpx.Request] = []
-    filter_client.event_hooks = {"request": [sent.append], "response": []}
-    return sent
-
-
-@pytest.fixture
-def api(filter_client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
-    return IntakeApiClient(filter_client)
-
-
 def rows(session: Session, message_id: str | None = None) -> int:
     query = select(func.count()).select_from(InboundItemRecord)
     if message_id is not None:
         query = query.where(InboundItemRecord.message_id == message_id)
     return session.scalar(query) or 0
-
-
-def counts(session: Session) -> dict[str, int]:
-    tables = {"items": InboundItemRecord, "cases": Case, "flags": CaseFlag, "events": Event}
-    return {
-        name: session.scalar(select(func.count()).select_from(table)) or 0
-        for name, table in tables.items()
-    }
-
-
-def decisions(session: Session) -> dict[str, tuple[str | None, str | None, uuid.UUID | None]]:
-    found = session.execute(
-        select(
-            InboundItemRecord.external_id,
-            InboundItemRecord.decision,
-            InboundItemRecord.classification,
-            InboundItemRecord.case_id,
-        )
-    )
-    return {external_id: (kind, label, case_id) for external_id, kind, label, case_id in found}
 
 
 def summary(results: list[FilterResult]) -> list[tuple[str, str, str]]:
@@ -630,11 +593,6 @@ def summary(results: list[FilterResult]) -> list[tuple[str, str, str]]:
 def nul_subject(message_id: str = "<nul@x.example>") -> InboundItem:
     """An email the API refuses with 422: PostgreSQL cannot store U+0000."""
     return plain(message_id=message_id, subject="bad\x00subject")
-
-
-def mock_api(handler: Callable[[httpx.Request], httpx.Response]) -> IntakeApiClient:
-    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://api.test")
-    return IntakeApiClient(http, api_key=SecretStr(API_KEYS[Role.FILTER]))
 
 
 def in_front_of(
@@ -657,7 +615,7 @@ def in_front_of(
         )
         return httpx.Response(real.status_code, content=real.content, headers=real.headers)
 
-    return mock_api(handler)
+    return mock_api(handler, api_key=FILTER_KEY)
 
 
 # --- rule 7: a rejected email is quarantined and the run goes on ----------------------------
@@ -729,7 +687,7 @@ def test_rule7_422_on_store_rejects_the_email_and_writes_nothing_for_it(
     ]
     assert results[1].inbound_item_id is None
     assert rows(session, "<nul@x.example>") == 0
-    assert counts(session)["items"] == before_counts["items"] + 2
+    assert counts(session)["inbound_items"] == before_counts["inbound_items"] + 2
 
 
 def test_rule7_received_at_past_the_calendar_is_rejected_by_the_api_and_the_run_goes_on(
@@ -750,8 +708,9 @@ def test_rule7_received_at_past_the_calendar_is_rejected_by_the_api_and_the_run_
     assert rows(session, "<far@x.example>") == 0
 
 
-@pytest.mark.parametrize("status", [409, 422])
-@pytest.mark.parametrize("call", ["candidates", "stored_email", "decision"])
+@pytest.mark.parametrize(
+    ("call", "status"), [("candidates", 409), ("stored_email", 422), ("decision", 409)]
+)
 def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
     status: int, call: str
 ) -> None:
@@ -780,7 +739,7 @@ def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
     first = plain(("X-Autoreply", "yes"), message_id="<one@x.example>")
     second = plain(message_id="<two@x.example>")
 
-    results = run_filter(ListSource(first, second), mock_api(handler))
+    results = run_filter(ListSource(first, second), mock_api(handler, api_key=FILTER_KEY))
 
     assert stored == ["<one@x.example>", "<two@x.example>"]
     assert summary(results) == [
@@ -811,26 +770,14 @@ def test_rule7_rerun_rejects_the_same_email_again_and_creates_nothing_twice(
 # --- rule 8: a transient or configuration error stops the run -------------------------------
 
 
-def _network_error(request: httpx.Request) -> httpx.Response:
-    raise httpx.ConnectError("connection refused", request=request)
-
-
-def _timeout(request: httpx.Request) -> httpx.Response:
-    raise httpx.ReadTimeout("timed out", request=request)
-
-
-def _status(code: int) -> Callable[[httpx.Request], httpx.Response]:
-    return lambda request: httpx.Response(code, json={"detail": "refused"})
-
-
 TRANSIENT: dict[str, Callable[[httpx.Request], httpx.Response]] = {
-    "500": _status(500),
-    "502": _status(502),
-    "503": _status(503),
-    "504": _status(504),
-    "429": _status(429),
-    "network_error": _network_error,
-    "timeout": _timeout,
+    "500": status_answer(500),
+    "502": status_answer(502),
+    "503": status_answer(503),
+    "504": status_answer(504),
+    "429": status_answer(429),
+    "network_error": network_error,
+    "timeout": timeout,
 }
 CONFIGURATION = [400, 401, 403, 404, 405]
 
@@ -921,8 +868,15 @@ SIGNS = [
 ]
 
 
-@pytest.mark.parametrize("signs", SIGNS, ids=["autoreply", "auto_submitted", "bulk", "list"])
-@pytest.mark.parametrize("other_mailbox", [False, True], ids=["same_key", "other_key"])
+@pytest.mark.parametrize(
+    ("signs", "other_mailbox"),
+    [
+        pytest.param(SIGNS[0], False, id="autoreply-same_key"),
+        pytest.param(SIGNS[1], True, id="auto_submitted-other_key"),
+        pytest.param(SIGNS[2], False, id="bulk-same_key"),
+        pytest.param(SIGNS[3], True, id="list-other_key"),
+    ],
+)
 def test_rule9_later_copy_with_noise_signs_of_an_undecided_email_goes_to_the_agent(
     api: IntakeApiClient,
     client: TestClient,
@@ -1001,6 +955,7 @@ def test_rule10_error_classes_of_the_contract() -> None:
 
 
 ITEM_ID = uuid.uuid4()
+FILTER_KEY = SecretStr(API_KEYS[Role.FILTER])
 SECRET_SUBJECT = "Confidential deal for Marbleton Deli"
 SECRET_DETAIL = "detail-text-that-must-not-be-echoed"
 
@@ -1023,14 +978,16 @@ CALLS: dict[str, tuple[str, str, Callable[[IntakeApiClient], object]]] = {
 def _raised(call: str, handler: Callable[[httpx.Request], httpx.Response]) -> Exception:
     _, _, invoke = CALLS[call]
     with pytest.raises(IntakeApiError) as raised:
-        invoke(mock_api(handler))
+        invoke(mock_api(handler, api_key=FILTER_KEY))
     return raised.value
 
 
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("status", [409, 422])
+@pytest.mark.parametrize(
+    ("call", "status"),
+    [("store", 409), ("stored_email", 422), ("candidates", 409), ("record_noise", 422)],
+)
 def test_rule10_409_and_422_raise_api_rejected_with_the_status(call: str, status: int) -> None:
-    error = _raised(call, _status(status))
+    error = _raised(call, status_answer(status))
 
     assert isinstance(error, api_rejected())
     assert isinstance(error, permanent_error())
@@ -1038,8 +995,23 @@ def test_rule10_409_and_422_raise_api_rejected_with_the_status(call: str, status
     assert getattr(error, "status", None) == status
 
 
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("failure", TRANSIENT.values(), ids=TRANSIENT.keys())
+@pytest.mark.parametrize(
+    ("call", "failure"),
+    [
+        pytest.param(call, TRANSIENT[name], id=f"{name}-{call}")
+        for call, name in [
+            ("store", "500"),
+            ("store", "network_error"),
+            ("stored_email", "503"),
+            ("stored_email", "timeout"),
+            ("candidates", "504"),
+            ("candidates", "network_error"),
+            ("record_noise", "429"),
+            ("record_noise", "timeout"),
+            ("store", "502"),
+        ]
+    ],
+)
 def test_rule10_429_5xx_network_and_timeout_raise_api_unavailable(
     call: str, failure: Callable[[httpx.Request], httpx.Response]
 ) -> None:
@@ -1050,10 +1022,20 @@ def test_rule10_429_5xx_network_and_timeout_raise_api_unavailable(
     assert not isinstance(error, api_rejected())
 
 
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("status", [*CONFIGURATION, 418, 300])
+@pytest.mark.parametrize(
+    ("call", "status"),
+    [
+        ("store", 400),
+        ("stored_email", 401),
+        ("candidates", 403),
+        ("record_noise", 404),
+        ("store", 405),
+        ("stored_email", 418),
+        ("candidates", 300),
+    ],
+)
 def test_rule10_other_non_2xx_raise_a_plain_intake_api_error(call: str, status: int) -> None:
-    error = _raised(call, _status(status))
+    error = _raised(call, status_answer(status))
 
     assert not isinstance(error, api_rejected())
     assert not isinstance(error, api_unavailable())

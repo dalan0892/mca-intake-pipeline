@@ -9,6 +9,7 @@ import os
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
+import httpx
 import pytest
 from alembic import command
 from alembic.config import Config
@@ -20,6 +21,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from factories import bearer, blob_settings
+from mca_intake.adapters.intake_api import IntakeApiClient
 from mca_intake.api.app import create_app
 from mca_intake.api.deps import get_session
 from mca_intake.config import DEFAULT_DATABASE_URL, get_settings
@@ -158,3 +160,23 @@ def client(client_as: Callable[[Role], TestClient]) -> TestClient:
     A request made on behalf of another role passes `headers=bearer(role)`.
     """
     return client_as(Role.HUMAN)
+
+
+@pytest.fixture
+def filter_client(client_as: Callable[[Role], TestClient]) -> TestClient:
+    """The test client the filter calls the API through: it sends the filter's key."""
+    return client_as(Role.FILTER)
+
+
+@pytest.fixture
+def requests(filter_client: TestClient) -> list[httpx.Request]:
+    """Every request sent through `filter_client`, in order."""
+    sent: list[httpx.Request] = []
+    filter_client.event_hooks = {"request": [sent.append], "response": []}
+    return sent
+
+
+@pytest.fixture
+def api(filter_client: TestClient, requests: list[httpx.Request]) -> IntakeApiClient:
+    """The filter's client of the API on the test's session; `requests` records its calls."""
+    return IntakeApiClient(filter_client)

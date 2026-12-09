@@ -2,24 +2,50 @@
 
 Factories only build inputs. They know the shape of the API's requests and of the database
 rows, never how the application handles them, and they hold no assertions about behaviour
-(a seed's own request must succeed, so `post_inbound` checks for 201). A test file that needs
-other defaults passes them as keyword arguments or wraps a factory in a short helper of its own.
+(a seed's own request must succeed, so `post_inbound` checks for 201; `assert_invalid` is the
+one shared check of an answer). A test file that needs other defaults passes them as keyword
+arguments or wraps a factory in a short helper of its own. A helper two test files need lives
+here; a fixture two test files need lives in `conftest.py`.
 """
 
+import hashlib
+import importlib.util
+import sys
+import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
+from httpx import Response
 from pydantic import SecretStr
+from sqlalchemy import Engine, func, select, text
 from sqlalchemy.orm import Session
 
 from mca_intake.adapters import InboundItem
+from mca_intake.adapters.folder import parse_eml
+from mca_intake.adapters.intake_api import IntakeApiClient, inbound_payload
+from mca_intake.api.inbound import InboundIn
 from mca_intake.config import Settings
-from mca_intake.db.models import Case, CaseFlag, CaseThread, Document, InboundItemRecord
+from mca_intake.db.models import (
+    Case,
+    CaseFlag,
+    CaseThread,
+    Document,
+    Event,
+    InboundAttachment,
+    InboundItemRecord,
+    Outbox,
+)
 from mca_intake.domain import Role
+
+ROOT = Path(__file__).resolve().parent.parent
+"""The repository's root folder."""
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 """The exam emails, one folder per intake case."""
@@ -74,6 +100,11 @@ def bearer(role: Role | str) -> dict[str, str]:
     return {"Authorization": f"Bearer {API_KEYS[Role(role)]}"}
 
 
+def settings_of(**values: Any) -> Settings:
+    """Settings with the given values and nothing read from `.env`."""
+    return Settings(_env_file=None, **values)
+
+
 # --- request bodies ------------------------------------------------------------------------
 
 
@@ -111,12 +142,51 @@ def post_email(client: TestClient, **fields: Any) -> str:
     return post_inbound(client, email(**fields))
 
 
+def raise_flag(client: TestClient, *, as_role: str = "agent", **fields: Any) -> Response:
+    """`POST /flags` with the key of `as_role`, the author of the flag; `fields` override."""
+    body: dict[str, Any] = {
+        "case_id": None,
+        "inbound_item_id": None,
+        "kind": "missing_statement",
+        "severity": "soft",
+        "reason": "November statement missing",
+    }
+    body.update(fields)
+    response: Response = client.post("/flags", json=body, headers=bearer(Role(as_role)))
+    return response
+
+
+def assert_invalid(response: Response) -> None:
+    """The answer is a 422 with pydantic's list of errors."""
+    assert response.status_code == 422, response.text
+    assert isinstance(response.json()["detail"], list)
+
+
 # --- rows seeded straight into the database ------------------------------------------------
 
 
 def _set(**values: object) -> dict[str, object]:
     """The given column values, leaving out those that are None so the database default holds."""
     return {name: value for name, value in values.items() if value is not None}
+
+
+def add_case(session: Session, status: str = "in_progress", **fields: Any) -> str:
+    """`seed_case` with the id as a string, as the API answers it."""
+    return str(seed_case(session, status=status, **fields))
+
+
+def company_case(
+    session: Session,
+    *,
+    status: str = "in_progress",
+    thread_key: str | None = None,
+    source: str = "folder",
+    company: str = "Marbleton Deli Corp",
+) -> str:
+    """`add_case` of a case with a company name, `Marbleton Deli Corp` unless given."""
+    return add_case(
+        session, status=status, thread_key=thread_key, source=source, company_name=company
+    )
 
 
 def seed_case(  # noqa: PLR0913 - one keyword per column a test may set
@@ -254,3 +324,171 @@ class ListSource:
     def fetch_new(self) -> Iterator[InboundItem]:
         """The items, in the order they were given."""
         yield from self.items
+
+
+# --- reading the database ------------------------------------------------------------------
+
+COUNTED_TABLES = (
+    InboundItemRecord,
+    InboundAttachment,
+    Case,
+    CaseThread,
+    CaseFlag,
+    Document,
+    Event,
+    Outbox,
+)
+
+
+def counts(session: Session) -> dict[str, int]:
+    """Rows of every table a call may write; equal before and after means nothing was written."""
+    session.expire_all()
+    return {
+        t.__tablename__: session.execute(select(func.count()).select_from(t)).scalar_one()
+        for t in COUNTED_TABLES
+    }
+
+
+def stored(client: TestClient, item_id: uuid.UUID) -> dict[str, Any]:
+    """`GET /inbound/{item_id}`: the stored email as the API answers it."""
+    response = client.get(f"/inbound/{item_id}")
+    assert response.status_code == 200
+    result: dict[str, Any] = response.json()
+    return result
+
+
+def count(session: Session, model: type[Any]) -> int:
+    """How many rows `model`'s table holds."""
+    number: int = session.execute(select(func.count()).select_from(model)).scalar_one()
+    return number
+
+
+def decisions(session: Session) -> dict[str, tuple[str | None, str | None, uuid.UUID | None]]:
+    """Decision kind, classification and case of every stored email, by its external id."""
+    found = session.execute(
+        select(
+            InboundItemRecord.external_id,
+            InboundItemRecord.decision,
+            InboundItemRecord.classification,
+            InboundItemRecord.case_id,
+        )
+    )
+    return {external_id: (kind, label, case_id) for external_id, kind, label, case_id in found}
+
+
+def backend_pid(session: Session) -> int:
+    """The PostgreSQL backend process of the session's connection."""
+    pid: int = session.execute(text("SELECT pg_backend_pid()")).scalar_one()
+    return pid
+
+
+def wait_until_blocked_by(
+    engine: Engine, blocker_pid: int, waiter_pids: list[int], *, what: str
+) -> None:
+    """Return once the waiter's backend waits for a lock held by the blocker's backend.
+
+    After 10 seconds the test fails with "`what` never waited ...".
+    """
+    deadline = time.monotonic() + 10
+    with engine.connect() as conn:
+        while time.monotonic() < deadline:
+            if waiter_pids:
+                blocked = conn.execute(
+                    text("SELECT :blocker = ANY(pg_blocking_pids(:waiter))"),
+                    {"blocker": blocker_pid, "waiter": waiter_pids[0]},
+                ).scalar_one()
+                conn.rollback()
+                if blocked:
+                    return
+            time.sleep(0.02)
+    pytest.fail(f"{what} never waited for the lock")
+
+
+# --- files, emails and the API client --------------------------------------------------------
+
+
+def sha256(data: bytes) -> str:
+    """The hex sha256 of `data`."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def blob_path(root: Path, sha: str) -> Path:
+    """Where the contract stores a file: `ab/cd/<sha256>` under the blob directory."""
+    return root / sha[:2] / sha[2:4] / sha
+
+
+def parse(tmp_path: Path, raw: bytes, name: str = "m.eml") -> InboundItem:
+    """`raw` written to `tmp_path / name` and read back by `parse_eml`."""
+    path = tmp_path / name
+    path.write_bytes(raw)
+    return parse_eml(path, source="folder")
+
+
+def fixture_email(name: str) -> InboundItem:
+    """An exam email (`case_NN/file.eml` under `FIXTURES`) as the folder source reads it."""
+    return parse_eml(FIXTURES / name, source="folder")
+
+
+def exam_folder(tmp_path: Path) -> Path:
+    """A folder `inbox` with the exam emails of a submission, a reply and an auto-reply."""
+    folder = tmp_path / "inbox"
+    folder.mkdir()
+    for name in (
+        "case_01/01_submission.eml",
+        "case_02/01_reply_with_statement.eml",
+        "case_08/01_auto_reply.eml",
+    ):
+        (folder / name.replace("/", "_")).write_bytes((FIXTURES / name).read_bytes())
+    return folder
+
+
+def mime_attachments(count: int) -> bytes:
+    """A `multipart/mixed` entity of `count` one-byte PDF attachments `f0.pdf`, `f1.pdf`, ..."""
+    parts = b"".join(
+        b"--zz\r\nContent-Type: application/pdf\r\n"
+        b"Content-Disposition: attachment; filename=f%d.pdf\r\n\r\nx\r\n" % n
+        for n in range(count)
+    )
+    return b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n" + parts + b"--zz--\r\n"
+
+
+def fits_contract(item: InboundItem) -> None:
+    """Raise `ValidationError` when `POST /inbound` would answer 422."""
+    InboundIn.model_validate(inbound_payload(item))
+
+
+def mock_api(
+    handler: Callable[[httpx.Request], httpx.Response], *, api_key: SecretStr | None = None
+) -> IntakeApiClient:
+    """An API client whose requests `handler` answers instead of a server."""
+    http = httpx.Client(transport=httpx.MockTransport(handler), base_url="http://api.test")
+    return IntakeApiClient(http, api_key=api_key)
+
+
+def network_error(request: httpx.Request) -> httpx.Response:
+    """A `MockTransport` handler whose connection is refused."""
+    raise httpx.ConnectError("connection refused", request=request)
+
+
+def timeout(request: httpx.Request) -> httpx.Response:
+    """A `MockTransport` handler whose read times out."""
+    raise httpx.ReadTimeout("timed out", request=request)
+
+
+def status_answer(code: int, detail: str = "refused") -> Callable[[httpx.Request], httpx.Response]:
+    """A `MockTransport` handler that answers `code` with `detail`."""
+    return lambda request: httpx.Response(code, json={"detail": detail})
+
+
+# --- scripts ---------------------------------------------------------------------------------
+
+
+def load_script(name: str) -> ModuleType:
+    """The module `scripts/<name>.py`, loaded under `name`."""
+    spec = importlib.util.spec_from_file_location(name, ROOT / "scripts" / f"{name}.py")
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module

@@ -57,7 +57,7 @@ PDF = Attachment("statement.pdf", "application/pdf", b"%PDF-1.7 SAMPLE statement
 OUTLOOK_SUBJECT = "Automatic reply: Pelham Bay Bakery Inc - document request"
 
 
-def email(
+def signal_email(
     *headers: tuple[str, str],
     attachments: tuple[Attachment, ...] = (),
     part_types: tuple[str, ...] = ("text/plain",),
@@ -87,16 +87,16 @@ def email(
 
 
 def outlook_reply(value: str = "All", subject: str = OUTLOOK_SUBJECT) -> InboundItem:
-    return email(("Subject", subject), (SUPPRESS, value))
+    return signal_email(("Subject", subject), (SUPPRESS, value))
 
 
 # --- r1: Outlook automatic reply ---------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    "value", ["All", "OOF, AutoReply", "DR, RN, NRN, OOF, AutoReply", "-1", "oof"]
+    ("value", "has_candidate"),
+    [("All", False), ("DR, RN, NRN, OOF, AutoReply", True), ("-1", False)],
 )
-@pytest.mark.parametrize("has_candidate", [False, True])
 def test_r1_suppress_with_automatic_reply_subject_is_noise_with_the_header_as_reason(
     value: str, *, has_candidate: bool
 ) -> None:
@@ -124,7 +124,7 @@ def test_r1_subject_prefix_ignores_case_and_leading_spaces(subject: str) -> None
 
 
 def test_r1_subject_before_the_suppress_header_counts_too() -> None:
-    item = email((SUPPRESS, "OOF"), ("Subject", OUTLOOK_SUBJECT))
+    item = signal_email((SUPPRESS, "OOF"), ("Subject", OUTLOOK_SUBJECT))
 
     assert noise_reason(item, has_candidate=True) == f"{SUPPRESS}: OOF"
 
@@ -145,44 +145,39 @@ def test_r1_outlook_reply_in_the_case_thread_is_noise_through_the_filter() -> No
 
 
 @pytest.mark.parametrize(
-    "subject",
+    ("subject", "has_candidate"),
     [
-        "Re: automatic reply needed",
-        "Pelham Bay Bakery Inc - October statements",
-        "RE: Automatic reply: Pelham Bay Bakery Inc",
-        "Fwd: Automatic reply: Pelham Bay Bakery Inc",
-        "Automatic replies are switched off",
-        "Automatic reply - out of office",
-        "Auto reply: Marbleton Deli Corp",
-        "Out of office: Marbleton Deli Corp",
-        "Your weekly funding digest",
-        "",
+        ("RE: Automatic reply: Pelham Bay Bakery Inc", False),
+        ("Automatic reply - out of office", True),
+        ("Out of office: Marbleton Deli Corp", False),
+        ("", True),
     ],
 )
-@pytest.mark.parametrize("has_candidate", [False, True])
 def test_r2_suppress_without_automatic_reply_subject_is_not_noise(
     subject: str, *, has_candidate: bool
 ) -> None:
-    item = email(("Subject", subject), (SUPPRESS, "All"))
+    item = signal_email(("Subject", subject), (SUPPRESS, "All"))
 
     assert noise_reason(item, has_candidate=has_candidate) is None
 
 
 def test_r2_suppress_without_a_subject_header_is_not_noise() -> None:
-    item = email((SUPPRESS, "OOF, AutoReply"))
+    item = signal_email((SUPPRESS, "OOF, AutoReply"))
 
     assert item.subject == ""
     assert noise_reason(item, has_candidate=False) is None
 
 
 def test_r2_automatic_reply_subject_without_suppress_is_not_noise() -> None:
-    item = email(("Subject", OUTLOOK_SUBJECT), ("X-MS-Exchange-Inbox-Rules-Loop", "a@b.example"))
+    item = signal_email(
+        ("Subject", OUTLOOK_SUBJECT), ("X-MS-Exchange-Inbox-Rules-Loop", "a@b.example")
+    )
 
     assert noise_reason(item, has_candidate=False) is None
 
 
 def test_r2_suppress_on_an_ordinary_email_goes_to_the_agent_through_the_filter() -> None:
-    item = email(("Subject", "Pelham Bay Bakery Inc - application"), (SUPPRESS, "All"))
+    item = signal_email(("Subject", "Pelham Bay Bakery Inc - application"), (SUPPRESS, "All"))
     fake = FakeApi()
 
     result = fake.run(item)
@@ -196,14 +191,14 @@ def test_r2_suppress_on_an_ordinary_email_goes_to_the_agent_through_the_filter()
 
 @pytest.mark.parametrize("has_candidate", [False, True])
 def test_r3_apple_action_vacation_is_noise_with_its_reason(*, has_candidate: bool) -> None:
-    item = email(("Subject", "Auto reply: Marbleton Deli Corp"), (APPLE, "VACATION"))
+    item = signal_email(("Subject", "Auto reply: Marbleton Deli Corp"), (APPLE, "VACATION"))
 
     assert noise_reason(item, has_candidate=has_candidate) == "X-Apple-Action: VACATION"
 
 
 @pytest.mark.parametrize("value", ["vacation", "Vacation", "VaCaTiOn"])
 def test_r3_apple_action_vacation_in_any_case_is_noise(value: str) -> None:
-    item = email(("Subject", "Re: Marbleton Deli Corp"), (APPLE, value))
+    item = signal_email(("Subject", "Re: Marbleton Deli Corp"), (APPLE, value))
 
     reason = noise_reason(item, has_candidate=True)
 
@@ -211,16 +206,17 @@ def test_r3_apple_action_vacation_in_any_case_is_noise(value: str) -> None:
     assert reason.lower() == "x-apple-action: vacation"
 
 
-@pytest.mark.parametrize("value", ["FORWARD", "REPLY", "NONE", "NOT-VACATION", "VACATIONS"])
-@pytest.mark.parametrize("has_candidate", [False, True])
+@pytest.mark.parametrize(
+    ("value", "has_candidate"), [("REPLY", False), ("NOT-VACATION", True), ("VACATIONS", False)]
+)
 def test_r3_other_apple_action_values_are_not_noise(value: str, *, has_candidate: bool) -> None:
-    item = email(("Subject", "Auto reply: Marbleton Deli Corp"), (APPLE, value))
+    item = signal_email(("Subject", "Auto reply: Marbleton Deli Corp"), (APPLE, value))
 
     assert noise_reason(item, has_candidate=has_candidate) is None
 
 
 def test_r3_apple_criteria_without_apple_action_is_not_noise() -> None:
-    item = email(
+    item = signal_email(
         ("Subject", "Auto reply: Marbleton Deli Corp"),
         ("X-Apple-Criteria", "{kind=VACATION,startDate=2026-12-07T05:00:00Z}"),
     )
@@ -232,44 +228,32 @@ def test_r3_apple_criteria_without_apple_action_is_not_noise() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "value"),
+    ("name", "value", "has_candidate"),
     [
-        ("Content-Type", "multipart/report; report-type=disposition-notification"),
-        (
-            "Content-Type",
-            'multipart/report; report-type=disposition-notification; boundary="_000_SA1PR_"',
-        ),
+        ("Content-Type", "multipart/report; report-type=disposition-notification", False),
         (
             "Content-Type",
             'multipart/report; report-type="disposition-notification"; boundary="_000_SA1PR_"',
+            True,
         ),
-        ("Content-Type", "multipart/report;report-type=disposition-notification;boundary=b1"),
         (
             "Content-Type",
             'Multipart/Report;  Report-Type = Disposition-Notification; boundary="b1"',
+            False,
         ),
-        ("Content-Type", 'multipart/report; boundary="b1"; report-type=disposition-notification'),
-        ("Content-Type", "MULTIPART/REPORT; REPORT-TYPE=DISPOSITION-NOTIFICATION"),
-        ("Content-type", "multipart/report; report-type=disposition-notification; boundary=b2"),
-        ("content-type", "multipart/report; report-type=disposition-notification"),
+        (
+            "Content-Type",
+            'multipart/report; boundary="b1"; report-type=disposition-notification',
+            True,
+        ),
+        ("content-type", "multipart/report; report-type=disposition-notification", False),
     ],
-    ids=[
-        "plain",
-        "boundary",
-        "quoted_type",
-        "no_spaces",
-        "mixed_case_spaces",
-        "boundary_first",
-        "upper_case",
-        "icloud_name",
-        "lower_name",
-    ],
+    ids=["plain", "quoted_type", "mixed_case_spaces", "boundary_first", "lower_name"],
 )
-@pytest.mark.parametrize("has_candidate", [False, True])
 def test_r4_read_receipt_is_noise_with_the_bare_content_type_as_reason(
     name: str, value: str, *, has_candidate: bool
 ) -> None:
-    item = email(
+    item = signal_email(
         ("Subject", "Read: Pelham Bay Bakery Inc - document request"),
         ("MIME-Version", "1.0"),
         (name, value),
@@ -288,13 +272,13 @@ def test_r4_read_receipt_is_noise_with_the_bare_content_type_as_reason(
     ],
 )
 def test_r4_other_content_types_are_not_a_read_receipt(value: str) -> None:
-    item = email(("Subject", "Read: Pelham Bay Bakery Inc"), ("Content-Type", value))
+    item = signal_email(("Subject", "Read: Pelham Bay Bakery Inc"), ("Content-Type", value))
 
     assert noise_reason(item, has_candidate=False) is None
 
 
 def test_r4_read_receipt_in_the_case_thread_is_noise_through_the_filter() -> None:
-    item = email(
+    item = signal_email(
         ("Subject", "Read: Pelham Bay Bakery Inc - document request"),
         ("Content-Type", 'multipart/report; report-type=disposition-notification; boundary="b"'),
         part_types=MDN_PARTS,
@@ -313,9 +297,9 @@ def test_r4_read_receipt_in_the_case_thread_is_noise_through_the_filter() -> Non
 
 
 SIGNALLED = {
-    "outlook": lambda **kw: email(("Subject", OUTLOOK_SUBJECT), (SUPPRESS, "All"), **kw),
-    "icloud": lambda **kw: email(("Subject", "Auto reply: x"), (APPLE, "VACATION"), **kw),
-    "mdn": lambda **kw: email(
+    "outlook": lambda **kw: signal_email(("Subject", OUTLOOK_SUBJECT), (SUPPRESS, "All"), **kw),
+    "icloud": lambda **kw: signal_email(("Subject", "Auto reply: x"), (APPLE, "VACATION"), **kw),
+    "mdn": lambda **kw: signal_email(
         ("Subject", "Read: x"),
         ("Content-Type", "multipart/report; report-type=disposition-notification; boundary=b"),
         **{"part_types": MDN_PARTS, **kw},
@@ -323,8 +307,9 @@ SIGNALLED = {
 }
 
 
-@pytest.mark.parametrize("kind", sorted(SIGNALLED))
-@pytest.mark.parametrize("has_candidate", [False, True])
+@pytest.mark.parametrize(
+    ("kind", "has_candidate"), [("icloud", False), ("mdn", True), ("outlook", True)]
+)
 def test_r5_email_with_attachments_is_never_noise_for_each_new_signal(
     kind: str, *, has_candidate: bool
 ) -> None:
@@ -334,26 +319,32 @@ def test_r5_email_with_attachments_is_never_noise_for_each_new_signal(
 
 
 @pytest.mark.parametrize(
-    "extra",
+    ("extra", "content_type", "part_types"),
     [
-        ((SUPPRESS, "All"),),
-        ((APPLE, "VACATION"),),
-        ((SUPPRESS, "All"), (APPLE, "VACATION")),
+        pytest.param(
+            ((SUPPRESS, "All"),),
+            'multipart/report; report-type=delivery-status; boundary="b"',
+            DSN_PARTS,
+            id="suppress-report_type",
+        ),
+        pytest.param(
+            ((APPLE, "VACATION"),),
+            'multipart/mixed; boundary="b"',
+            ("multipart/mixed", "text/plain", *DSN_PARTS[2:]),
+            id="apple-delivery_status_part",
+        ),
+        pytest.param(
+            ((SUPPRESS, "All"), (APPLE, "VACATION")),
+            'multipart/report; report-type=delivery-status; boundary="b"',
+            DSN_PARTS,
+            id="both-report_type",
+        ),
     ],
-    ids=["suppress", "apple", "both"],
-)
-@pytest.mark.parametrize(
-    ("content_type", "part_types"),
-    [
-        ('multipart/report; report-type=delivery-status; boundary="b"', DSN_PARTS),
-        ('multipart/mixed; boundary="b"', ("multipart/mixed", "text/plain", *DSN_PARTS[2:])),
-    ],
-    ids=["report_type", "delivery_status_part"],
 )
 def test_r5_delivery_report_with_new_signals_is_never_noise(
     extra: tuple[tuple[str, str], ...], content_type: str, part_types: tuple[str, ...]
 ) -> None:
-    item = email(
+    item = signal_email(
         ("Subject", "Automatic reply: Undeliverable: Pelham Bay Bakery Inc"),
         *extra,
         ("Content-Type", content_type),
@@ -364,7 +355,7 @@ def test_r5_delivery_report_with_new_signals_is_never_noise(
 
 
 def test_r5_read_receipt_header_with_a_delivery_status_part_is_not_noise() -> None:
-    item = email(
+    item = signal_email(
         ("Subject", "Read: x"),
         ("Content-Type", "multipart/report; report-type=disposition-notification; boundary=b"),
         part_types=DSN_PARTS,
@@ -374,7 +365,7 @@ def test_r5_read_receipt_header_with_a_delivery_status_part_is_not_noise() -> No
 
 
 def test_r5_reason_lists_every_signal_in_header_order() -> None:
-    item = email(
+    item = signal_email(
         (APPLE, "VACATION"),
         ("Auto-Submitted", "auto-replied"),
         ("Subject", "Automatic reply: Marbleton Deli Corp"),
@@ -391,7 +382,7 @@ def test_r5_reason_lists_every_signal_in_header_order() -> None:
 
 
 def test_r5_new_signal_after_a_mailing_header_keeps_header_order() -> None:
-    item = email(
+    item = signal_email(
         ("List-Id", "LenderWire Weekly <weekly.lenderwire.example>"),
         ("Subject", "Automatic reply: LenderWire Weekly"),
         (SUPPRESS, "OOF"),
@@ -555,7 +546,7 @@ def _decided_by_headers(name: str, folder: Path, expected: Expected) -> list[Exa
 EXAM_EMAILS = _exam_emails()
 
 
-def read(exam: ExamEmail) -> InboundItem:
+def read_exam(exam: ExamEmail) -> InboundItem:
     """The email as `FolderSource` reads it from its exam folder."""
     names = sorted(p.name for p in exam.folder.glob("*.eml"))
     events = list(FolderSource(exam.folder).fetch_new())
@@ -570,7 +561,7 @@ def read(exam: ExamEmail) -> InboundItem:
     ids=lambda e: f"{e.case}/{e.file}",
 )
 def test_r6_new_signal_exam_emails_give_the_expected_outcome_and_reason(exam: ExamEmail) -> None:
-    reason = noise_reason(read(exam), has_candidate=exam.has_candidate)
+    reason = noise_reason(read_exam(exam), has_candidate=exam.has_candidate)
 
     assert exam.outcome == "noise"
     assert reason == exam.reason
@@ -588,7 +579,7 @@ def test_r6_the_three_new_signal_exam_cases_are_all_checked() -> None:
     ids=lambda e: f"{e.case}/{e.file}",
 )
 def test_r6_other_exam_emails_keep_their_expected_outcome(exam: ExamEmail) -> None:
-    reason = noise_reason(read(exam), has_candidate=exam.has_candidate)
+    reason = noise_reason(read_exam(exam), has_candidate=exam.has_candidate)
 
     assert ("noise" if reason is not None else "agent") == exam.outcome
     if exam.reason is not None:

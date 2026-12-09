@@ -30,7 +30,7 @@ T0 = datetime(2026, 12, 1, tzinfo=UTC)
 THREAD = "<first@mail.gmail.com>"
 
 
-def add_case(
+def listed_case(
     session: Session,
     *,
     status: str = "in_progress",
@@ -50,7 +50,7 @@ def add_case(
     )
 
 
-def add_email(session: Session, **fields: Any) -> uuid.UUID:
+def listed_email(session: Session, **fields: Any) -> uuid.UUID:
     values: dict[str, Any] = {"external_id": new_message_id("x"), "received_at": T0}
     values.update(fields)
     return seed_email(session, **values)
@@ -68,8 +68,8 @@ class TestCandidates:
     def test_reply_in_the_thread_of_a_case_gives_that_case(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
-        item_id = add_email(session, thread_key=THREAD, references=[THREAD])
+        case_id = listed_case(session)
+        item_id = listed_email(session, thread_key=THREAD, references=[THREAD])
 
         [found] = candidates(client, item_id)
 
@@ -81,10 +81,10 @@ class TestCandidates:
     def test_reply_to_our_email_in_a_new_thread_gives_its_case(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = listed_case(session)
         session.add(Outbox(case_id=case_id, channel="email", message_id_header="<ob7@intake>"))
         session.flush()
-        item_id = add_email(
+        item_id = listed_email(
             session, thread_key="<new@x>", in_reply_to="<ob7@intake>", references=["<ob7@intake>"]
         )
 
@@ -95,9 +95,9 @@ class TestCandidates:
     def test_reference_to_an_email_already_in_a_case_gives_that_case(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, thread=None)
-        add_email(session, message_id="<earlier@x>", case_id=case_id)
-        item_id = add_email(session, thread_key="<other@x>", references=["<earlier@x>"])
+        case_id = listed_case(session, thread=None)
+        listed_email(session, message_id="<earlier@x>", case_id=case_id)
+        item_id = listed_email(session, thread_key="<other@x>", references=["<earlier@x>"])
 
         assert [(c["case_id"], c["match"]) for c in candidates(client, item_id)] == [
             (str(case_id), "references")
@@ -106,18 +106,18 @@ class TestCandidates:
     def test_thread_of_two_cases_gives_both_newest_open_first(
         self, client: TestClient, session: Session
     ) -> None:
-        old = add_case(session, age_days=5)
-        new = add_case(session, company="Queens Auto Repair LLC", age_days=1)
-        item_id = add_email(session, thread_key=THREAD)
+        old = listed_case(session, age_days=5)
+        new = listed_case(session, company="Queens Auto Repair LLC", age_days=1)
+        item_id = listed_email(session, thread_key=THREAD)
 
         assert [c["case_id"] for c in candidates(client, item_id)] == [str(new), str(old)]
 
     def test_closed_case_is_a_candidate_marked_not_open_after_open_ones(
         self, client: TestClient, session: Session
     ) -> None:
-        closed = add_case(session, status="complete", age_days=0)
-        open_case = add_case(session, age_days=9)
-        item_id = add_email(session, thread_key=THREAD)
+        closed = listed_case(session, status="complete", age_days=0)
+        open_case = listed_case(session, age_days=9)
+        item_id = listed_email(session, thread_key=THREAD)
 
         found = candidates(client, item_id)
 
@@ -129,55 +129,55 @@ class TestCandidates:
     def test_email_without_thread_or_references_has_no_candidates(
         self, client: TestClient, session: Session
     ) -> None:
-        add_case(session)
-        item_id = add_email(session, thread_key="<fresh@x>")
+        listed_case(session)
+        item_id = listed_email(session, thread_key="<fresh@x>")
 
         assert candidates(client, item_id) == []
 
     def test_same_sender_alone_gives_no_candidate(
         self, client: TestClient, session: Session
     ) -> None:
-        add_case(session, sender="cpa@kleinaccounting.example")
-        item_id = add_email(session, sender="cpa@kleinaccounting.example", thread_key="<t38@x>")
+        listed_case(session, sender="cpa@kleinaccounting.example")
+        item_id = listed_email(session, sender="cpa@kleinaccounting.example", thread_key="<t38@x>")
 
         assert candidates(client, item_id) == []
 
     def test_same_thread_key_from_another_source_gives_no_candidate(
         self, client: TestClient, session: Session
     ) -> None:
-        add_case(session, thread=("gmail", THREAD))
-        item_id = add_email(session, source="folder", thread_key=THREAD)
+        listed_case(session, thread=("gmail", THREAD))
+        item_id = listed_email(session, source="folder", thread_key=THREAD)
 
         assert candidates(client, item_id) == []
 
     def test_case_reached_two_ways_is_listed_once_with_the_strongest_link(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = listed_case(session)
         session.add(Outbox(case_id=case_id, channel="email", message_id_header="<ob1@intake>"))
         session.flush()
-        item_id = add_email(session, thread_key=THREAD, references=["<ob1@intake>"])
+        item_id = listed_email(session, thread_key=THREAD, references=["<ob1@intake>"])
 
         assert [(c["case_id"], c["match"]) for c in candidates(client, item_id)] == [
             (str(case_id), "our_email")
         ]
 
     def test_references_to_two_cases_give_both(self, client: TestClient, session: Session) -> None:
-        first = add_case(session, thread=None, age_days=2)
-        second = add_case(session, thread=None, age_days=1)
-        add_email(session, message_id="<a@x>", case_id=first)
-        add_email(session, message_id="<b@x>", case_id=second)
-        item_id = add_email(session, references=["<a@x>", "<b@x>"])
+        first = listed_case(session, thread=None, age_days=2)
+        second = listed_case(session, thread=None, age_days=1)
+        listed_email(session, message_id="<a@x>", case_id=first)
+        listed_email(session, message_id="<b@x>", case_id=second)
+        item_id = listed_email(session, references=["<a@x>", "<b@x>"])
 
         assert [c["case_id"] for c in candidates(client, item_id)] == [str(second), str(first)]
 
     def test_reference_to_a_case_comes_before_a_thread_match(
         self, client: TestClient, session: Session
     ) -> None:
-        by_thread = add_case(session, age_days=0)
-        by_reference = add_case(session, thread=None, age_days=5)
-        add_email(session, message_id="<in-case@x>", case_id=by_reference)
-        item_id = add_email(session, thread_key=THREAD, references=["<in-case@x>"])
+        by_thread = listed_case(session, age_days=0)
+        by_reference = listed_case(session, thread=None, age_days=5)
+        listed_email(session, message_id="<in-case@x>", case_id=by_reference)
+        item_id = listed_email(session, thread_key=THREAD, references=["<in-case@x>"])
 
         assert [(c["case_id"], c["match"]) for c in candidates(client, item_id)] == [
             (str(by_reference), "references"),
@@ -187,10 +187,10 @@ class TestCandidates:
     def test_looking_up_candidates_writes_nothing(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session)
+        case_id = listed_case(session)
         session.add(Outbox(case_id=case_id, channel="email", message_id_header="<ob9@intake>"))
         session.flush()
-        item_id = add_email(session, thread_key=THREAD, references=["<ob9@intake>"])
+        item_id = listed_email(session, thread_key=THREAD, references=["<ob9@intake>"])
         tables = (Event, Case, CaseThread, InboundItemRecord, Outbox)
         before = [session.scalar(select(func.count()).select_from(t)) for t in tables]
 
@@ -206,8 +206,8 @@ class TestCandidates:
     def test_email_does_not_find_a_case_through_itself(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, thread=None)
-        item_id = add_email(
+        case_id = listed_case(session, thread=None)
+        item_id = listed_email(
             session, message_id="<self@x>", references=["<self@x>"], case_id=case_id
         )
 
@@ -222,8 +222,8 @@ class TestCasesByCompany:
     def test_company_matches_ignoring_case_and_extra_spaces(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, company="  Sunrise   Deli Inc ")
-        add_case(session, company="Sunrise Bakery Inc")
+        case_id = listed_case(session, company="  Sunrise   Deli Inc ")
+        listed_case(session, company="Sunrise Bakery Inc")
 
         response = client.get("/cases", params={"company": "sunrise deli INC"})
 
@@ -233,19 +233,19 @@ class TestCasesByCompany:
     def test_tabs_and_newlines_in_a_stored_name_do_not_matter(
         self, client: TestClient, session: Session
     ) -> None:
-        case_id = add_case(session, company="\tSunrise\nDeli Inc\n")
+        case_id = listed_case(session, company="\tSunrise\nDeli Inc\n")
 
         found = client.get("/cases", params={"company": "Sunrise Deli Inc"}).json()
 
         assert [c["case_id"] for c in found] == [str(case_id)]
 
     def test_unknown_company_gives_no_cases(self, client: TestClient, session: Session) -> None:
-        add_case(session)
+        listed_case(session)
 
         assert client.get("/cases", params={"company": "Nobody LLC"}).json() == []
 
     def test_blank_company_gives_no_cases(self, client: TestClient, session: Session) -> None:
-        add_case(session, company=" ")
+        listed_case(session, company=" ")
 
         assert client.get("/cases", params={"company": "   "}).json() == []
 
