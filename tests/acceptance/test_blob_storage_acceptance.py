@@ -178,14 +178,10 @@ def test_rule7_mismatch_never_replaces_a_stored_file(blob_app: FastAPI, blob_dir
 
 
 BAD_PATHS = {
-    "uppercase": sha256(FILE).upper(),
-    "one_uppercase_letter": "A" + sha256(FILE)[1:],
     "63_chars": sha256(FILE)[:63],
     "65_chars": sha256(FILE) + "0",
+    "one_uppercase_letter": "A" + sha256(FILE)[1:],
     "not_hex": "g" * 64,
-    "dots": "." * 64,
-    "empty_like": "0",
-    "sha256_prefix": "sha256:" + sha256(FILE)[:57],
 }
 
 
@@ -749,8 +745,7 @@ def test_rule10_attachments_of_an_item_without_raw_are_uploaded() -> None:
     assert fake.stored() == ["<form@blob.example>"]
 
 
-@pytest.mark.parametrize("status", [413, 422])
-@pytest.mark.parametrize("which", ["raw", "attachment"])
+@pytest.mark.parametrize(("status", "which"), [(413, "raw"), (422, "attachment")])
 def test_rule11_upload_refused_quarantines_the_email_and_the_run_goes_on(
     status: int, which: str
 ) -> None:

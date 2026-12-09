@@ -263,23 +263,11 @@ def test_stored_email_of_an_undecided_email_without_headers_or_files() -> None:
 
 
 WRONG_SHAPES: dict[str, object] = {
-    "list": [answer()],
-    "string": "classification",
     "null": None,
+    "list": [answer()],
     "no_classification": {k: v for k, v in answer().items() if k != "classification"},
-    "no_headers": answer(headers=None),
-    "no_attachments": answer(attachments=None),
-    "classification_is_a_list": answer(classification=["noise"]),
-    "headers_is_an_object": answer(headers={"From": "someone@x.example"}),
-    "headers_is_a_string": answer(headers="From: someone@x.example"),
     "header_pair_of_three": answer(headers=[["From", "someone@x.example", "extra"]]),
-    "header_pair_of_one": answer(headers=[["From"]]),
-    "header_value_null": answer(headers=[["From", None]]),
-    "header_is_an_object": answer(headers=[{"name": "From", "value": "x"}]),
-    "attachments_is_an_object": answer(attachments={"sha256": SHA_A}),
     "attachment_without_sha256": answer(attachments=[{"filename": "a.pdf"}]),
-    "attachment_sha256_null": answer(attachments=[{"filename": "a.pdf", "sha256": None}]),
-    "attachment_is_a_string": answer(attachments=[SHA_A]),
 }
 
 

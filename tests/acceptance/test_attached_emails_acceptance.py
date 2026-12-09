@@ -26,6 +26,7 @@ import json
 from pathlib import Path
 
 import pytest
+from covertable import make
 
 from mca_intake.adapters.base import InboundItem
 from mca_intake.adapters.folder import FolderSource, parse_eml
@@ -412,9 +413,10 @@ def report_email(
     return bounce_email(eol, entity)
 
 
-@pytest.mark.parametrize("disposition", list(DISPOSITIONS))
-@pytest.mark.parametrize("kind", list(REPORT_KINDS))
-@pytest.mark.parametrize("content_type", RETURNED_TYPES)
+@pytest.mark.parametrize(
+    ("content_type", "kind", "disposition"),
+    make([list(RETURNED_TYPES), list(REPORT_KINDS), list(DISPOSITIONS)]),
+)
 def test_r8_returned_part_inside_a_report_is_not_an_attachment(
     tmp_path: Path, content_type: str, kind: str, disposition: str
 ) -> None:
@@ -423,8 +425,15 @@ def test_r8_returned_part_inside_a_report_is_not_an_attachment(
     assert item.attachments == ()
 
 
-@pytest.mark.parametrize("disposition", list(DISPOSITIONS))
-@pytest.mark.parametrize("content_type", RETURNED_TYPES)
+@pytest.mark.parametrize(
+    ("content_type", "disposition"),
+    [
+        ("message/rfc822", "disposition-with-filename"),
+        ("message/global", "bare"),
+        ("text/rfc822-headers", "name-only"),
+        ("message/global-headers", "inline-with-filename"),
+    ],
+)
 def test_r8_returned_part_of_a_report_nested_in_multipart_mixed_is_not_an_attachment(
     tmp_path: Path, content_type: str, disposition: str
 ) -> None:

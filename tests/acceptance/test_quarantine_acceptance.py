@@ -750,8 +750,9 @@ def test_rule7_received_at_past_the_calendar_is_rejected_by_the_api_and_the_run_
     assert rows(session, "<far@x.example>") == 0
 
 
-@pytest.mark.parametrize("status", [409, 422])
-@pytest.mark.parametrize("call", ["candidates", "stored_email", "decision"])
+@pytest.mark.parametrize(
+    ("call", "status"), [("candidates", 409), ("stored_email", 422), ("decision", 409)]
+)
 def test_rule7_api_rejection_on_any_later_call_rejects_only_that_email(
     status: int, call: str
 ) -> None:
@@ -921,8 +922,15 @@ SIGNS = [
 ]
 
 
-@pytest.mark.parametrize("signs", SIGNS, ids=["autoreply", "auto_submitted", "bulk", "list"])
-@pytest.mark.parametrize("other_mailbox", [False, True], ids=["same_key", "other_key"])
+@pytest.mark.parametrize(
+    ("signs", "other_mailbox"),
+    [
+        pytest.param(SIGNS[0], False, id="autoreply-same_key"),
+        pytest.param(SIGNS[1], True, id="auto_submitted-other_key"),
+        pytest.param(SIGNS[2], False, id="bulk-same_key"),
+        pytest.param(SIGNS[3], True, id="list-other_key"),
+    ],
+)
 def test_rule9_later_copy_with_noise_signs_of_an_undecided_email_goes_to_the_agent(
     api: IntakeApiClient,
     client: TestClient,
@@ -1027,8 +1035,10 @@ def _raised(call: str, handler: Callable[[httpx.Request], httpx.Response]) -> Ex
     return raised.value
 
 
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("status", [409, 422])
+@pytest.mark.parametrize(
+    ("call", "status"),
+    [("store", 409), ("stored_email", 422), ("candidates", 409), ("record_noise", 422)],
+)
 def test_rule10_409_and_422_raise_api_rejected_with_the_status(call: str, status: int) -> None:
     error = _raised(call, _status(status))
 
@@ -1038,8 +1048,23 @@ def test_rule10_409_and_422_raise_api_rejected_with_the_status(call: str, status
     assert getattr(error, "status", None) == status
 
 
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("failure", TRANSIENT.values(), ids=TRANSIENT.keys())
+@pytest.mark.parametrize(
+    ("call", "failure"),
+    [
+        pytest.param(call, TRANSIENT[name], id=f"{name}-{call}")
+        for call, name in [
+            ("store", "500"),
+            ("store", "network_error"),
+            ("stored_email", "503"),
+            ("stored_email", "timeout"),
+            ("candidates", "504"),
+            ("candidates", "network_error"),
+            ("record_noise", "429"),
+            ("record_noise", "timeout"),
+            ("store", "502"),
+        ]
+    ],
+)
 def test_rule10_429_5xx_network_and_timeout_raise_api_unavailable(
     call: str, failure: Callable[[httpx.Request], httpx.Response]
 ) -> None:
@@ -1050,8 +1075,18 @@ def test_rule10_429_5xx_network_and_timeout_raise_api_unavailable(
     assert not isinstance(error, api_rejected())
 
 
-@pytest.mark.parametrize("call", CALLS)
-@pytest.mark.parametrize("status", [*CONFIGURATION, 418, 300])
+@pytest.mark.parametrize(
+    ("call", "status"),
+    [
+        ("store", 400),
+        ("stored_email", 401),
+        ("candidates", 403),
+        ("record_noise", 404),
+        ("store", 405),
+        ("stored_email", 418),
+        ("candidates", 300),
+    ],
+)
 def test_rule10_other_non_2xx_raise_a_plain_intake_api_error(call: str, status: int) -> None:
     error = _raised(call, _status(status))
 

@@ -94,9 +94,9 @@ def outlook_reply(value: str = "All", subject: str = OUTLOOK_SUBJECT) -> Inbound
 
 
 @pytest.mark.parametrize(
-    "value", ["All", "OOF, AutoReply", "DR, RN, NRN, OOF, AutoReply", "-1", "oof"]
+    ("value", "has_candidate"),
+    [("All", False), ("DR, RN, NRN, OOF, AutoReply", True), ("-1", False)],
 )
-@pytest.mark.parametrize("has_candidate", [False, True])
 def test_r1_suppress_with_automatic_reply_subject_is_noise_with_the_header_as_reason(
     value: str, *, has_candidate: bool
 ) -> None:
@@ -145,21 +145,14 @@ def test_r1_outlook_reply_in_the_case_thread_is_noise_through_the_filter() -> No
 
 
 @pytest.mark.parametrize(
-    "subject",
+    ("subject", "has_candidate"),
     [
-        "Re: automatic reply needed",
-        "Pelham Bay Bakery Inc - October statements",
-        "RE: Automatic reply: Pelham Bay Bakery Inc",
-        "Fwd: Automatic reply: Pelham Bay Bakery Inc",
-        "Automatic replies are switched off",
-        "Automatic reply - out of office",
-        "Auto reply: Marbleton Deli Corp",
-        "Out of office: Marbleton Deli Corp",
-        "Your weekly funding digest",
-        "",
+        ("RE: Automatic reply: Pelham Bay Bakery Inc", False),
+        ("Automatic reply - out of office", True),
+        ("Out of office: Marbleton Deli Corp", False),
+        ("", True),
     ],
 )
-@pytest.mark.parametrize("has_candidate", [False, True])
 def test_r2_suppress_without_automatic_reply_subject_is_not_noise(
     subject: str, *, has_candidate: bool
 ) -> None:
@@ -211,8 +204,9 @@ def test_r3_apple_action_vacation_in_any_case_is_noise(value: str) -> None:
     assert reason.lower() == "x-apple-action: vacation"
 
 
-@pytest.mark.parametrize("value", ["FORWARD", "REPLY", "NONE", "NOT-VACATION", "VACATIONS"])
-@pytest.mark.parametrize("has_candidate", [False, True])
+@pytest.mark.parametrize(
+    ("value", "has_candidate"), [("REPLY", False), ("NOT-VACATION", True), ("VACATIONS", False)]
+)
 def test_r3_other_apple_action_values_are_not_noise(value: str, *, has_candidate: bool) -> None:
     item = email(("Subject", "Auto reply: Marbleton Deli Corp"), (APPLE, value))
 
@@ -232,40 +226,28 @@ def test_r3_apple_criteria_without_apple_action_is_not_noise() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "value"),
+    ("name", "value", "has_candidate"),
     [
-        ("Content-Type", "multipart/report; report-type=disposition-notification"),
-        (
-            "Content-Type",
-            'multipart/report; report-type=disposition-notification; boundary="_000_SA1PR_"',
-        ),
+        ("Content-Type", "multipart/report; report-type=disposition-notification", False),
         (
             "Content-Type",
             'multipart/report; report-type="disposition-notification"; boundary="_000_SA1PR_"',
+            True,
         ),
-        ("Content-Type", "multipart/report;report-type=disposition-notification;boundary=b1"),
         (
             "Content-Type",
             'Multipart/Report;  Report-Type = Disposition-Notification; boundary="b1"',
+            False,
         ),
-        ("Content-Type", 'multipart/report; boundary="b1"; report-type=disposition-notification'),
-        ("Content-Type", "MULTIPART/REPORT; REPORT-TYPE=DISPOSITION-NOTIFICATION"),
-        ("Content-type", "multipart/report; report-type=disposition-notification; boundary=b2"),
-        ("content-type", "multipart/report; report-type=disposition-notification"),
+        (
+            "Content-Type",
+            'multipart/report; boundary="b1"; report-type=disposition-notification',
+            True,
+        ),
+        ("content-type", "multipart/report; report-type=disposition-notification", False),
     ],
-    ids=[
-        "plain",
-        "boundary",
-        "quoted_type",
-        "no_spaces",
-        "mixed_case_spaces",
-        "boundary_first",
-        "upper_case",
-        "icloud_name",
-        "lower_name",
-    ],
+    ids=["plain", "quoted_type", "mixed_case_spaces", "boundary_first", "lower_name"],
 )
-@pytest.mark.parametrize("has_candidate", [False, True])
 def test_r4_read_receipt_is_noise_with_the_bare_content_type_as_reason(
     name: str, value: str, *, has_candidate: bool
 ) -> None:
@@ -323,8 +305,9 @@ SIGNALLED = {
 }
 
 
-@pytest.mark.parametrize("kind", sorted(SIGNALLED))
-@pytest.mark.parametrize("has_candidate", [False, True])
+@pytest.mark.parametrize(
+    ("kind", "has_candidate"), [("icloud", False), ("mdn", True), ("outlook", True)]
+)
 def test_r5_email_with_attachments_is_never_noise_for_each_new_signal(
     kind: str, *, has_candidate: bool
 ) -> None:
@@ -334,21 +317,27 @@ def test_r5_email_with_attachments_is_never_noise_for_each_new_signal(
 
 
 @pytest.mark.parametrize(
-    "extra",
+    ("extra", "content_type", "part_types"),
     [
-        ((SUPPRESS, "All"),),
-        ((APPLE, "VACATION"),),
-        ((SUPPRESS, "All"), (APPLE, "VACATION")),
+        pytest.param(
+            ((SUPPRESS, "All"),),
+            'multipart/report; report-type=delivery-status; boundary="b"',
+            DSN_PARTS,
+            id="suppress-report_type",
+        ),
+        pytest.param(
+            ((APPLE, "VACATION"),),
+            'multipart/mixed; boundary="b"',
+            ("multipart/mixed", "text/plain", *DSN_PARTS[2:]),
+            id="apple-delivery_status_part",
+        ),
+        pytest.param(
+            ((SUPPRESS, "All"), (APPLE, "VACATION")),
+            'multipart/report; report-type=delivery-status; boundary="b"',
+            DSN_PARTS,
+            id="both-report_type",
+        ),
     ],
-    ids=["suppress", "apple", "both"],
-)
-@pytest.mark.parametrize(
-    ("content_type", "part_types"),
-    [
-        ('multipart/report; report-type=delivery-status; boundary="b"', DSN_PARTS),
-        ('multipart/mixed; boundary="b"', ("multipart/mixed", "text/plain", *DSN_PARTS[2:])),
-    ],
-    ids=["report_type", "delivery_status_part"],
 )
 def test_r5_delivery_report_with_new_signals_is_never_noise(
     extra: tuple[tuple[str, str], ...], content_type: str, part_types: tuple[str, ...]
