@@ -201,6 +201,7 @@ pytest_add_cli_args_test_selection = [
     "--ignore=tests/test_check_lane.py",
     "--ignore=tests/test_check_spec.py",
     "--ignore=tests/test_test_suite.py",
+    "--ignore=tests/test_code_rules.py",
     "--ignore=tests/test_repo_hygiene.py",
     "--ignore=tests/test_docs.py",
     "--ignore=tests/test_gitleaks_config.py",
