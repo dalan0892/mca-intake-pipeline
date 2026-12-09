@@ -22,11 +22,9 @@ from mca_intake.db.models import (
     Outbox,
 )
 from mca_intake.domain import CLOSED_CASE_STATUSES, FlagSeverity
-from mca_intake.errors import NotFoundError
+from mca_intake.services.lookups import require_case, require_item
 
 COMPANY_SEARCH_LIMIT = 50
-ITEM_NOT_FOUND = "inbound item not found"
-CASE_NOT_FOUND = "case not found"
 
 
 class Match(IntEnum):
@@ -280,9 +278,7 @@ def find_candidates(session: Session, item_id: uuid.UUID) -> list[CandidateOut]:
     Raises:
         NotFoundError: no email has this id.
     """
-    item = session.get(InboundItemRecord, item_id)
-    if item is None:
-        raise NotFoundError(ITEM_NOT_FOUND)
+    item = require_item(session, item_id)
     links = find_links(session, item)
     case_ids = {link.case_id for link in links}
     cases = {case.id: case for case in session.scalars(select(Case).where(Case.id.in_(case_ids)))}
@@ -318,7 +314,5 @@ def get_case_detail(session: Session, case_id: uuid.UUID) -> CaseDetail:
     Raises:
         NotFoundError: no case has this id.
     """
-    case = session.get(Case, case_id)
-    if case is None:
-        raise NotFoundError(CASE_NOT_FOUND)
+    case = require_case(session, case_id)
     return load_case_detail(session, case)

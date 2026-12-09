@@ -19,14 +19,15 @@ from sqlalchemy.orm import Session, load_only
 
 from mca_intake.db.models import HEADER_LENGTH, InboundAttachment, InboundItemRecord
 from mca_intake.domain import InboundReceivedPayload
-from mca_intake.errors import ExternalIdConflictError, NotFoundError, ValidationFailed
+from mca_intake.errors import ExternalIdConflictError, ValidationFailed
 from mca_intake.services.blobs import BlobStore
 from mca_intake.services.events import record_event
+from mca_intake.services.lookups import require_item
+from mca_intake.services.nul import contains_nul
 
 MESSAGE_ID_PATTERN = r"^<[^<>\s]+>$"
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
 BIGINT_MAX = 2**63 - 1
-ITEM_NOT_FOUND = "inbound item not found"
 EXTERNAL_ID_TAKEN = "external_id is already used by an email with another Message-ID"
 
 
@@ -88,19 +89,9 @@ class InboundIn(BaseModel):
     @model_validator(mode="after")
     def _no_nul_characters(self) -> Self:
         """PostgreSQL text and JSONB cannot hold U+0000, so such input is invalid."""
-        if _contains_nul(self.model_dump()):
+        if contains_nul(self.model_dump()):
             raise ValueError("text fields must not contain NUL (U+0000) characters")
         return self
-
-
-def _contains_nul(value: object) -> bool:
-    if isinstance(value, str):
-        return "\x00" in value
-    if isinstance(value, dict):
-        return any(_contains_nul(item) for item in value.values())
-    if isinstance(value, list | tuple):
-        return any(_contains_nul(item) for item in value)
-    return False
 
 
 class InboundStored(BaseModel):
@@ -304,9 +295,7 @@ def get_inbound(session: Session, item_id: uuid.UUID) -> InboundOut:
     Raises:
         NotFoundError: no email has this id.
     """
-    item = session.get(InboundItemRecord, item_id)
-    if item is None:
-        raise NotFoundError(ITEM_NOT_FOUND)
+    item = require_item(session, item_id)
     attachments = session.scalars(
         select(InboundAttachment)
         .where(InboundAttachment.inbound_item_id == item_id)
