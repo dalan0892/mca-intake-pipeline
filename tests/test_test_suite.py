@@ -111,7 +111,12 @@ ACCEPTANCE_FILES = frozenset(
 
 
 def test_rule3_no_new_file_in_tests_acceptance() -> None:
-    present = {path.name for path in (ROOT / "tests" / "acceptance").glob("test_*.py")}
+    folder = ROOT / "tests" / "acceptance"
+    present = {
+        path.relative_to(folder).as_posix()
+        for path in folder.rglob("*.py")
+        if "__pycache__" not in path.parts
+    }
     assert present <= ACCEPTANCE_FILES, sorted(present - ACCEPTANCE_FILES)
 
 

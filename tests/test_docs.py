@@ -397,8 +397,10 @@ REPORT_LINE = re.compile(r"^report:.*$", re.MULTILINE)
 
 
 def _spec_rules_front() -> str:
-    """The check file's front matter."""
-    return SPEC_RULES_CHECK.read_text(encoding="utf-8").split("---\n", 2)[1]
+    """The check file's front matter, between its opening and closing `---` lines."""
+    parts = SPEC_RULES_CHECK.read_text(encoding="utf-8").split("---\n", 2)
+    assert len(parts) == 3, "the check file needs an opening and a closing --- line"
+    return parts[1]
 
 
 def test_rule2_spec_rules_check_file_starts_with_front_matter() -> None:
