@@ -404,11 +404,11 @@ def _spec_rules_parts() -> tuple[str, str]:
     return front, " ".join(body.split())
 
 
-def test_rule1_agents_md_step_is_one_spec_issue_and_one_or_more_prs() -> None:
-    assert "One step is one PR" not in AGENTS_MD_TEXT
+def test_rule1_agents_md_step_is_one_spec_issue_and_one_pr() -> None:
+    assert "One step is one spec issue and one PR" in AGENTS_MD_TEXT
 
 
-@pytest.mark.parametrize("phrase", ["one spec issue", "one or more PRs", "Part of #N", "Closes #N"])
+@pytest.mark.parametrize("phrase", ["one spec issue and one PR", "Part of #N", "Closes #N"])
 def test_rule1_agents_md_names_the_step_wording(phrase: str) -> None:
     assert phrase in AGENTS_MD_TEXT
 
@@ -499,3 +499,28 @@ def test_starting_a_step_describes_the_spec_format(phrase: str) -> None:
 def test_architecture_says_a_noise_signal_is_one_row_and_its_test() -> None:
     text = " ".join((ROOT / "docs" / "architecture.md").read_text(encoding="utf-8").split())
     assert "Adding a noise signal is one row in `core/noise_signals.py` and its test" in text
+
+
+# Process (spec #67): one PR per step, the bot, the light path for docs, when the test writer works.
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "a PR changing several lanes says why",
+        "Agents commit, push and open PRs as the bot",
+        "agents commit as the bot",
+        "a `fix/docs-[name]` branch changing only `.md` files, none of `AGENTS.md`, `CLAUDE.md`, "
+        "`.claude/`, `.github/`, `.coderabbit/`, needs no spec and no break check",
+        "a test writer tests a step that changes behaviour",
+        "A pure refactoring has no test writer; a break no test catches goes to one for a test",
+        "by the owner (never the bot)",
+    ],
+)
+def test_agents_md_states_the_process_rules(phrase: str) -> None:
+    assert phrase in AGENTS_MD_TEXT
+
+
+def test_spec_rules_check_passes_docs_only_prs() -> None:
+    _, body = _spec_rules_parts()
+    assert "Pass without a spec when the PR's branch starts with `fix/docs-`" in body

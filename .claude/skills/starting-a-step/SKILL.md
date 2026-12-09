@@ -17,10 +17,13 @@ spec in a GitHub issue; a small fix gets a short spec, but still an issue. Read 
 `gh issue view [N] --comments`. Build only when the issue is open and D has approved it: a
 comment from the owner's account whose first line is `yes` or `да`, written after the last edit
 of the issue body. A change of scope needs a new approval comment after the edit; fixes for
-review comments within the spec belong to the same issue and need none. A step that needs a
-preparatory PR (a lane-map entry before the file it owns, for example) keeps one issue: the
-preparatory PR says `Part of #N` and leaves the issue open, the step's last PR says `Closes #N`.
-No issue or no approval: stop and ask for it.
+review comments within the spec belong to the same issue and need none. A step is one PR. Only a
+preparation that cannot be part of it (a lane-map entry before the file it owns) is a PR of its
+own: it says `Part of #N` and leaves the issue open, the step's PR says `Closes #N`. A step too big
+for one PR is several specs. A PR that changes several lanes says why in its description.
+No issue or no approval: stop and ask for it. The light path for docs (a `fix/docs-[name]` branch
+changing only `.md` files, none of them `AGENTS.md`, `CLAUDE.md` or under `.claude/`, `.github/`,
+`.coderabbit/`) needs no spec issue and no break check.
 
 ### Spec format
 
@@ -77,7 +80,7 @@ Once the coordinator has merged `tests/[name]` into the branch, follow "How a st
    without it, or when the issue is closed or not approved; the owner's comment on the issue
    reruns `Spec` on every open PR naming it, nobody reruns it by hand), every section filled, the test writer's "what is tested" report and the break table (see
    the `breaking-the-code` skill), only the checklist items that are true ticked.
-4. Nobody but the coordinator merges.
+4. D merges. Agents commit, push and open PRs as the bot; no AI tool is named as an author.
 
 ## Done when
 

@@ -11,3 +11,5 @@ Fail when a rule is not implemented, when a rule has no test, or when the diff c
 behaviour that no rule asks for. Fixes made for review comments within the spec's rules
 do not fail this check. Docs, configuration and test-only changes that a rule names
 count as implemented by the files the rule names.
+Pass without a spec when the PR's branch starts with `fix/docs-` and it changes only `.md`
+files, none of them `AGENTS.md`, `CLAUDE.md` or under `.claude/`, `.github/`, `.coderabbit/`.

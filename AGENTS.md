@@ -5,10 +5,9 @@ rule here and a habit differ, the rule wins. Procedures live in the skills ("Doc
 
 ## Project
 
-Funding Intake Copilot turns MCA (merchant cash advance) application emails into cases in PostgreSQL:
-a code filter and an agent decide each email through our API, plain code exports finished cases,
-every outgoing email waits for a human. What is built and what is target design (built only
-through approved steps): [docs/architecture.md](docs/architecture.md).
+Funding Intake Copilot turns MCA (merchant cash advance) application emails into cases in
+PostgreSQL: a code filter and an agent decide each email through our API, code exports finished
+cases, every outgoing email waits for a human. Built and target design: [docs/architecture.md](docs/architecture.md).
 
 ## Commands
 
@@ -16,10 +15,8 @@ through approved steps): [docs/architecture.md](docs/architecture.md).
 make install     # package with dev tools + pre-commit hooks (ruff, gitleaks on each commit)
 make keys        # print a new API key per role for .env; writes nothing
 make format / lint / typecheck   # ruff fix + format / ruff check + format check / mypy strict
-make rules       # import-linter, duplicated code (pylint), semgrep rules + their tests (pipx)
-make secrets     # gitleaks on the git history and the working tree (gitleaks binary)
-make test / diff-cover   # pytest + coverage, below 90% fails / then changed lines vs origin/main
-make check       # lint + typecheck + rules + test
+make rules / secrets   # import-linter, pylint duplicates, semgrep + tests (pipx) / gitleaks
+make test / diff-cover / check   # pytest, coverage < 90% fails / changed lines / lint..test
 make up / down / logs / db   # Docker: PostgreSQL, migrations, API on :8000 / db: PostgreSQL only
 make migrate     # alembic upgrade head;  make migration name=...: autogenerate, then review
 ```
@@ -38,13 +35,16 @@ and work logs are kept by the owner outside the repository.
 
 ## How a step is done
 
-**One step is one spec issue and one or more PRs** (`Part of #N`, the last `Closes #N`). The owner
-(D) sets goals and approves every spec; the coordinator assigns steps, checks, opens the PRs, merges
-and brings D only finished work; a test writer writes acceptance tests; a lane implements the step.
+**One step is one spec issue and one PR** (`Closes #N`; `Part of #N` only for a lane-map entry
+first); a PR changing several lanes says why. The owner (D) sets goals, approves specs, merges; the
+coordinator assigns, checks, opens PRs, brings D only finished work; a test writer tests a step
+that changes behaviour; a lane implements it. Agents commit, push and open PRs as the bot.
 
 1. **Spec.** Before any change (a small fix too), a GitHub issue in the spec format of the
    `starting-a-step` skill. D's comment `yes`/`да` makes it a contract: build exactly that; new
    scope needs a new approval, review fixes within the spec none; PRs link it as CI `Spec` says.
+   **Docs:** a `fix/docs-[name]` branch changing only `.md` files, none of `AGENTS.md`,
+   `CLAUDE.md`, `.claude/`, `.github/`, `.coderabbit/`, needs no spec and no break check.
 2. **Branch** off `main`: `feature/[name]` or `fix/[name]` (lowercase, digits, `.`, `_`, `-`).
 3. **Tests and code in parallel; the spec is the only contract.** The test writer writes
    acceptance tests on `tests/[step]` from the spec, reading `main`'s code only for its
@@ -53,17 +53,17 @@ and brings D only finished work; a test writer writes acceptance tests; a lane i
    the coordinator links them, as "test N (rule N) fails: expected X, got Y": a bug goes to the
    implementer, a wrong reading to the test writer, an unclear spec to D. `tests/[step]` is
    never its own PR: the coordinator merges it into `feature/[step]`.
-4. **Check.** Until `make db && make check` is green while the branch holds only your tests;
-   once `tests/[step]` is merged in, only `make lint typecheck` and your own test files, never
-   the whole suite. The coordinator runs the full check.
+4. **Check.** `make db && make check` green while the branch holds only your tests; after
+   `tests/[step]` is merged in, only `make lint typecheck` and your own tests; never the suite.
 5. **Break check.** The coordinator breaks each rule in the code in turn; each must fail a test.
+   A pure refactoring has no test writer; a break no test catches goes to one for a test.
 6. **PR** into `main`, opened by the coordinator: Conventional Commits title, every section of
    `.github/pull_request_template.md`, the issue link, the break table, the test writer's "what is
    tested" report (at most 30 lines: per rule, which tests check what; what is deliberately not).
 7. **Review.** The coordinator and CodeRabbit's `Spec rules` check compare the PR with the spec;
    an independent reviewer reads the diff, CI and coverage are checked; anything off goes back to
    the lane. Each CodeRabbit comment is fixed or answered on its thread; D hears what was not fixed.
-8. **Merge** by squash, no new "yes" from D: CI and CodeRabbit pass, then a `Spec` rerun passes.
+8. **Merge** by D, by squash, no new "yes": CI and CodeRabbit pass, then a `Spec` rerun passes.
 
 **Done:** every spec rule has a passing acceptance test (database behaviour on a real
 PostgreSQL); `make check` and CI green; coverage at least 90% in total and on changed lines;
@@ -96,8 +96,8 @@ a workflow, the gitleaks configs, `.gitleaksignore`, their tests, the repo hygie
 
 ## Forbidden
 
-- Committing to `main`; a PR without a spec issue D approved; code beyond the spec; merging
-  before review, green CI and handled CodeRabbit comments.
+- Committing to `main`; a PR without a spec issue D approved (docs aside, step 1); code beyond
+  the spec; merging before review, green CI and handled CodeRabbit comments.
 - Changing files outside your lane. An implementer reading or changing the acceptance tests, or
   a test writer reading the implementation, before the step is merged.
 - Skipping, deleting or weakening a test to get green; `# noqa`, `type: ignore` or
@@ -114,7 +114,7 @@ a workflow, the gitleaks configs, `.gitleaksignore`, their tests, the repo hygie
   the human key only for a person); a key in the repository, a log line, an error or an answer.
 - MCA-specific logic in the core; it belongs in `packs/mca/`.
 - Merging cases, or linking an email to a case by sender alone. History in docs (rule zero).
-- An AI tool named as an author of a file, commit or PR: the owner is the only author.
+- An AI tool named as an author of a file, commit or PR, even co-author; agents commit as the bot.
 - Secrets in the repository, logs or PRs; they live only in `.env` (template `.env.example`,
   empty values). `.env`, `credentials.json`, `token.json` are git-ignored; agents never read them.
 - Network access in tests (except PostgreSQL for `db`-marked tests); mocking PostgreSQL.
@@ -169,7 +169,7 @@ Every PR runs these checks and a CodeRabbit review; any failed check blocks the 
 |---|---|
 | Branch & PR title | a branch other than `feature/[name]` or `fix/[name]`; a title that is not Conventional Commits |
 | Lane ownership | a changed file outside the PR's `lane:[name]` labels, or no lane label |
-| Spec | the PR body names no issue as `Closes #N` or `Part of #N` (any case, the first counts; `Part of` for a preparatory PR keeps the issue open, the step's last PR says `Closes`); the issue is missing or closed; no `yes`/`да` comment by the owner after the issue's last edit. The owner's comment on an issue reruns `Spec` on every open PR naming it (`spec-rerun.yml`), no manual step |
+| Spec | the PR body names no issue as `Closes #N` or `Part of #N` (any case, the first counts; `Part of` for a preparation keeps the issue open); the issue is missing or closed; no `yes`/`да` comment by the owner (never the bot) after the issue's last edit; a docs-only `fix/docs-` PR passes without an issue. The owner's comment on an issue reruns `Spec` on every open PR naming it (`spec-rerun.yml`), no manual step |
 | Secrets | gitleaks finds a key, token, private key or database URL with a password in the history or the working tree (`.gitleaks.toml`; the tree scan skips git-ignored tool caches, `.gitleaks-dir.toml`); inline `gitleaks:allow` does not count, a false positive is fixed in `.gitleaks.toml` |
 | Lint & type check | ruff (with the size limits) or mypy |
 | Architecture rules | `make rules`: a forbidden import, duplicated code, a semgrep rule |

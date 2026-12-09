@@ -8,6 +8,9 @@ description: Writes the acceptance tests of a step from its approved spec alone,
 The test writer checks the spec, not the code. The rules are in
 [AGENTS.md](../../../AGENTS.md), "How a step is done" (step 3) and "Lanes" (test writer).
 
+The test writer is called for a step that changes behaviour. A pure refactoring has none; the
+coordinator's break check sends a break that no test catches here, as a rule to test.
+
 ## Steps
 
 1. **Read the spec** and number its rules. The spec is the only contract; read `main`'s existing
