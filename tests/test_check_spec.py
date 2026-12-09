@@ -454,13 +454,19 @@ def test_rule6_main_passes_process_file_change_with_approved_issue(
 def test_rule6_renamed_process_file_keeps_the_full_path() -> None:
     records = [{"filename": "docs/template.md", "previous_filename": ".github/template.md"}]
 
-    paths = check_spec.changed_paths(records)
+    paths = check_spec.changed_paths(records, 1)
 
     assert paths == ["docs/template.md", ".github/template.md"]
     assert not check_spec.is_docs_only("fix/docs-x", paths)
 
 
 def test_rule5_non_ascii_doc_name_is_docs_only() -> None:
-    paths = check_spec.changed_paths([{"filename": "docs/инструкция.md"}])
+    paths = check_spec.changed_paths([{"filename": "docs/инструкция.md"}], 1)
 
     assert check_spec.is_docs_only("fix/docs-x", paths)
+
+
+def test_rule6_incomplete_file_list_keeps_the_full_path() -> None:
+    paths = check_spec.changed_paths([{"filename": "README.md"}], 3001)
+
+    assert not check_spec.is_docs_only("fix/docs-x", paths)

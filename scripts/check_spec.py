@@ -162,22 +162,33 @@ def pr_body(pr: int) -> str:
     return body if isinstance(body, str) else ""
 
 
-def changed_paths(records: Sequence[dict[str, Any]]) -> list[str]:
-    """Every path a PR touches, from GitHub's file records: a renamed file gives both its names."""
+INCOMPLETE_FILE_LIST = "(file list incomplete)"
+
+
+def changed_paths(records: Sequence[dict[str, Any]], expected: int) -> list[str]:
+    """Every path a PR touches, from GitHub's file records: a renamed file gives both its names.
+
+    When GitHub returned fewer records than the PR changes (`expected`), the list ends with
+    `INCOMPLETE_FILE_LIST`, which is no doc, so the PR keeps the full path.
+    """
     paths: list[str] = []
     for record in records:
         paths.extend(
             str(record[key]) for key in ("filename", "previous_filename") if record.get(key)
         )
+    if len(records) != expected:
+        paths.append(INCOMPLETE_FILE_LIST)
     return paths
 
 
 def pr_changes(pr: int) -> tuple[str, list[str]]:
     """The head branch of a pull request and every path it touches, renames by both names."""
-    branch = _gh_json(["pr", "view", str(pr), "--json", "headRefName"]).get("headRefName")
+    view = _gh_json(["pr", "view", str(pr), "--json", "headRefName,changedFiles"])
+    branch = view.get("headRefName")
     pages = _gh_json(["api", f"repos/{{owner}}/{{repo}}/pulls/{pr}/files", "--paginate", "--slurp"])
     records = [record for page in pages for record in page]
-    return (branch if isinstance(branch, str) else ""), changed_paths(records)
+    expected = int(view.get("changedFiles") or 0)
+    return (branch if isinstance(branch, str) else ""), changed_paths(records, expected)
 
 
 def open_prs() -> list[tuple[int, str, str]]:
