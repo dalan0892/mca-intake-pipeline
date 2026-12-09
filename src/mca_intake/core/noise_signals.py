@@ -106,22 +106,28 @@ def _auto_submitted(name: str, value: str, _subject: str) -> bool:
     return _token(value).split(";", 1)[0].strip() != "no"
 
 
-def _header(header: str) -> Matcher:
-    """A matcher of the header `header` with any value."""
-
-    def matches(name: str, _value: str, _subject: str) -> bool:
-        return _key(name) == header
-
-    return matches
+def _x_autoreply(name: str, _value: str, _subject: str) -> bool:
+    return _key(name) == "x-autoreply"
 
 
-def _precedence(*tokens: str) -> Matcher:
-    """A matcher of a `Precedence` header with one of these values."""
+def _x_autorespond(name: str, _value: str, _subject: str) -> bool:
+    return _key(name) == "x-autorespond"
 
-    def matches(name: str, value: str, _subject: str) -> bool:
-        return _key(name) == "precedence" and _token(value) in tokens
 
-    return matches
+def _precedence_auto_reply(name: str, value: str, _subject: str) -> bool:
+    return _key(name) == "precedence" and _token(value) == "auto_reply"
+
+
+def _precedence_bulk(name: str, value: str, _subject: str) -> bool:
+    return _key(name) == "precedence" and _token(value) in {"bulk", "junk", "list"}
+
+
+def _list_id(name: str, _value: str, _subject: str) -> bool:
+    return _key(name) == "list-id"
+
+
+def _list_unsubscribe(name: str, _value: str, _subject: str) -> bool:
+    return _key(name) == "list-unsubscribe"
 
 
 NOISE_SIGNALS: tuple[NoiseSignal, ...] = (
@@ -129,12 +135,12 @@ NOISE_SIGNALS: tuple[NoiseSignal, ...] = (
     NoiseSignal("outlook_automatic_reply", "auto_reply", _outlook_automatic_reply),
     NoiseSignal("apple_vacation", "auto_reply", _apple_vacation),
     NoiseSignal("auto_submitted", "auto_reply", _auto_submitted),
-    NoiseSignal("x_autoreply", "auto_reply", _header("x-autoreply")),
-    NoiseSignal("x_autorespond", "auto_reply", _header("x-autorespond")),
-    NoiseSignal("precedence_auto_reply", "auto_reply", _precedence("auto_reply")),
-    NoiseSignal("precedence_bulk", "bulk", _precedence("bulk", "junk", "list")),
-    NoiseSignal("list_id", "bulk", _header("list-id")),
-    NoiseSignal("list_unsubscribe", "bulk", _header("list-unsubscribe")),
+    NoiseSignal("x_autoreply", "auto_reply", _x_autoreply),
+    NoiseSignal("x_autorespond", "auto_reply", _x_autorespond),
+    NoiseSignal("precedence_auto_reply", "auto_reply", _precedence_auto_reply),
+    NoiseSignal("precedence_bulk", "bulk", _precedence_bulk),
+    NoiseSignal("list_id", "bulk", _list_id),
+    NoiseSignal("list_unsubscribe", "bulk", _list_unsubscribe),
 )
 """Every noise signal, one row each; a header takes the first row that matches it."""
 
