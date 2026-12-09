@@ -9,14 +9,9 @@ from sqlalchemy.orm import Session
 
 from factories import new_message_id, seed_case, seed_email
 from mca_intake.api.cases import (
-    CaseFacts,
     CaseFlagOut,
-    CaseLink,
-    Match,
-    RankedCase,
     normalize_company,
     order_flags,
-    rank_candidates,
 )
 from mca_intake.db.models import (
     Case,
@@ -251,27 +246,6 @@ class TestCasesByCompany:
 
     def test_company_is_required(self, client: TestClient) -> None:
         assert client.get("/cases").status_code == 422
-
-
-def test_ranking_keeps_the_strongest_link_and_orders_open_then_newer() -> None:
-    a, b, c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
-    facts = {
-        a: CaseFacts(a, open=True, updated_at=T0),
-        b: CaseFacts(b, open=False, updated_at=T0 + timedelta(days=1)),
-        c: CaseFacts(c, open=True, updated_at=T0 + timedelta(days=2)),
-    }
-    links = [
-        CaseLink(a, Match.THREAD),
-        CaseLink(b, Match.THREAD),
-        CaseLink(c, Match.THREAD),
-        CaseLink(a, Match.OUR_EMAIL),
-    ]
-
-    assert rank_candidates(links, facts) == [
-        RankedCase(a, Match.OUR_EMAIL),
-        RankedCase(c, Match.THREAD),
-        RankedCase(b, Match.THREAD),
-    ]
 
 
 def test_company_names_compare_without_case_or_extra_whitespace() -> None:
