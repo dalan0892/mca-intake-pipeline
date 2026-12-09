@@ -18,10 +18,12 @@ coordinator's break check sends a break that no test catches here, as a rule to 
    another worktree or the implementer's diff, never ask the implementer anything. An unclear
    rule goes to the coordinator.
 2. **Branch** off `main`: `git fetch origin main && git switch -c tests/[step] origin/main`.
-3. **Plan** one or more tests per rule before writing: the input, the call, the expected
-   answer and database rows. Cover the edges the spec names (limits, roles, repeats, errors).
-4. **Write** the tests in `tests/acceptance/test_[step]_acceptance.py` (several files for a
-   large step). Follow the `writing-tests` skill:
+3. **Plan** one to three tests per rule before writing: the input, the call, the expected
+   answer and database rows; boundary and typical values, the edges the spec names (limits,
+   roles, repeats, errors). Check from outside the module: its public functions or the API.
+4. **Write** the tests in the test file of the module the step changes, one file per module
+   (`tests/test_[package]_[module].py`), next to the tests already there; never a new file in
+   `tests/acceptance/`. Follow the `writing-tests` skill:
    - each test name or docstring names its rule, for example
      `test_rule3_closed_case_gives_409`;
    - database behaviour runs on PostgreSQL: `pytestmark = pytest.mark.db`, the `session` and

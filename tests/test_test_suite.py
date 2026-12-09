@@ -7,13 +7,10 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
-import pytest
-
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "tests"
 # The exam lane's fixture data and generator scripts are not test modules.
 FIXTURES = TESTS / "fixtures"
-WRITING_TESTS_SKILL = ROOT / ".claude" / "skills" / "writing-tests" / "SKILL.md"
 
 
 def _pyproject() -> dict[str, Any]:
@@ -71,10 +68,6 @@ def _helper_names_defined_in_several_files() -> dict[str, list[str]]:
     return {name: files for name, files in sorted(files_by_name.items()) if len(files) > 1}
 
 
-def _skill_text() -> str:
-    return " ".join(WRITING_TESTS_SKILL.read_text(encoding="utf-8").split()).lower()
-
-
 def test_rule1_covertable_is_a_dev_dependency() -> None:
     dev = _pyproject()["project"]["optional-dependencies"]["dev"]
     assert "covertable" in [_requirement_name(requirement) for requirement in dev]
@@ -94,17 +87,32 @@ def test_rule4_no_helper_name_is_defined_in_two_test_files() -> None:
     assert duplicated == {}, f"{len(duplicated)} names defined in several files: {duplicated}"
 
 
-@pytest.mark.parametrize(
-    "phrase",
-    [
-        pytest.param("covertable", id="covertable"),
-        pytest.param("three or more", id="three-or-more-parameters"),
-        pytest.param("boundary value", id="boundary-values"),
-        pytest.param("explicit", id="listed-explicitly"),
-    ],
+# New tests go to the module's test file: `tests/acceptance/` holds only these files, and they
+# leave it when their module is changed for a feature.
+ACCEPTANCE_FILES = frozenset(
+    {
+        "test_attached_emails_acceptance.py",
+        "test_auth_acceptance.py",
+        "test_blob_storage_acceptance.py",
+        "test_case_detail_acceptance.py",
+        "test_decisions_acceptance.py",
+        "test_domain_acceptance.py",
+        "test_flags_acceptance.py",
+        "test_inbound_blob_check_acceptance.py",
+        "test_noise_signals_acceptance.py",
+        "test_noise_table_acceptance.py",
+        "test_quarantine_acceptance.py",
+        "test_rerun_noise_acceptance.py",
+        "test_service_lookups_acceptance.py",
+        "test_services_acceptance.py",
+        "test_signature_images_acceptance.py",
+    }
 )
-def test_rule2_writing_tests_skill_states_the_pairwise_rule(phrase: str) -> None:
-    assert phrase in _skill_text()
+
+
+def test_rule3_no_new_file_in_tests_acceptance() -> None:
+    present = {path.name for path in (ROOT / "tests" / "acceptance").glob("test_*.py")}
+    assert present <= ACCEPTANCE_FILES, sorted(present - ACCEPTANCE_FILES)
 
 
 # A test is named after spec rules by the id tokens that follow `test_`: `rule3` and `r3`
@@ -147,7 +155,7 @@ RULE_IDS_BY_FILE: dict[str, tuple[str, ...]] = {
     "test_docs.py": ("1", "2", "3", "4", "5", "6", "7"),
     "test_filter_cases.py": ("k1", "k2", "k3", "k4", "k5", "p1", "p2", "p3"),
     "test_filter_delivery_reports.py": ("n4", "n4a", "n4b", "n4c"),
-    "test_test_suite.py": ("1", "2", "4"),
+    "test_test_suite.py": ("1", "3", "4"),
 }  # fmt: skip
 
 

@@ -16,7 +16,7 @@ has a test that notices when the rule is gone. It is the coordinator's step in
 
    ```bash
    make db
-   REQUIRE_DB=1 PYTHONPATH=$PWD/src pytest tests/acceptance/test_[step]_acceptance.py [unit test files] -q
+   REQUIRE_DB=1 PYTHONPATH=$PWD/src pytest [the step's test files] -q
    ```
 
 2. **List the breaks** before touching code, one or more per numbered rule of the spec:
