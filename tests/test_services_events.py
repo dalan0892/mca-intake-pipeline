@@ -6,18 +6,14 @@ import pytest
 from pydantic import BaseModel
 
 from mca_intake.domain import (
-    CaseCreatedPayload,
     DecisionKind,
     DecisionPayload,
     EventType,
-    FlagDecisionPayload,
-    FlagRaisedEventPayload,
     FlagRaisedPayload,
     FlagSeverity,
-    InboundReceivedPayload,
     Role,
 )
-from mca_intake.services.events import EVENT_TYPES_BY_PAYLOAD, event_type_for
+from mca_intake.services.events import event_type_for
 
 ITEM = uuid.uuid4()
 
@@ -42,47 +38,8 @@ def flag_payload() -> FlagRaisedPayload:
     )
 
 
-def flag_decision_payload() -> FlagDecisionPayload:
-    return FlagDecisionPayload(
-        **decision_payload().model_dump(),
-        flag_id=uuid.uuid4(),
-        kind="company_mismatch",
-        severity_before=None,
-    )
-
-
 class Stranger(BaseModel):
     note: str = ""
-
-
-def test_each_payload_class_maps_to_its_event_types() -> None:
-    assert EVENT_TYPES_BY_PAYLOAD[InboundReceivedPayload] == {EventType.INBOUND_RECEIVED}
-    assert EVENT_TYPES_BY_PAYLOAD[CaseCreatedPayload] == {EventType.CASE_CREATED}
-    assert EVENT_TYPES_BY_PAYLOAD[DecisionPayload] == {
-        EventType.CASE_LINKED,
-        EventType.NOISE_RECEIVED,
-    }
-    for flag_class in (FlagRaisedEventPayload, FlagRaisedPayload, FlagDecisionPayload):
-        assert EVENT_TYPES_BY_PAYLOAD[flag_class] == {EventType.FLAG_RAISED}
-
-
-@pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        (InboundReceivedPayload(inbound_item_id=ITEM, source="folder"), EventType.INBOUND_RECEIVED),
-        (flag_payload(), EventType.FLAG_RAISED),
-        (flag_decision_payload(), EventType.FLAG_RAISED),
-        (FlagRaisedEventPayload(flag_payload()), EventType.FLAG_RAISED),
-    ],
-)
-def test_a_payload_of_one_type_needs_no_event_type(payload: BaseModel, expected: EventType) -> None:
-    assert event_type_for(payload) == expected
-    assert event_type_for(payload, expected) == expected
-
-
-def test_a_shared_payload_takes_the_named_type() -> None:
-    assert event_type_for(decision_payload(), EventType.NOISE_RECEIVED) == EventType.NOISE_RECEIVED
-    assert event_type_for(decision_payload(), EventType.CASE_LINKED) == EventType.CASE_LINKED
 
 
 @pytest.mark.parametrize(

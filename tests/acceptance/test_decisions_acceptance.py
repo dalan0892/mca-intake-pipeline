@@ -672,9 +672,14 @@ class TestLink:
 
 
 class TestNewCase:
-    def test_response_of_new_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_thread_email(client)
-        response = decide(client, item_id, **new_case())
+    def test_n1_n2_n3_n4_n5_new_case_records_the_whole_outcome(
+        self, client: TestClient, session: Session
+    ) -> None:
+        item_id = post_thread_email(client, source="gmail", sender="anna@broker.example")
+        company = "  marbleton DELI corp.  "
+
+        response = decide(client, item_id, **new_case(company=company))
+
         assert response.status_code == 201
         body = response.json()
         created = body.pop("case_id")
@@ -686,26 +691,24 @@ class TestNewCase:
             "flag_id": None,
             "duplicate": False,
         }
-
-    def test_n1_new_case_takes_its_fields_from_the_email(
-        self, client: TestClient, session: Session
-    ) -> None:
-        item_id = post_thread_email(client, source="gmail", sender="anna@broker.example")
-        company = "  marbleton DELI corp.  "
-        created = decide(client, item_id, **new_case(company=company)).json()["case_id"]
         record = case(session, created)
         assert record.status == "in_progress"
         assert record.source == "gmail"
         assert record.sender == "anna@broker.example"
         assert record.thread_key == THREAD
         assert record.company_name == company
-
-    def test_n2_thread_of_the_email_belongs_to_the_new_case(
-        self, client: TestClient, session: Session
-    ) -> None:
-        item_id = post_thread_email(client, thread_key=THREAD)
-        created = decide(client, item_id, **new_case()).json()["case_id"]
-        assert threads(session, created) == [("folder", THREAD)]
+        assert threads(session, created) == [("gmail", THREAD)]
+        assert sorted(
+            (d.filename, d.sha256, str(d.inbound_item_id)) for d in documents(session, created)
+        ) == [("App.pdf", SHA_A, item_id), ("Oct.pdf", SHA_B, item_id)]
+        item = item_record(session, item_id)
+        assert str(item.case_id) == created
+        assert item.classification == "new_application"
+        [event] = decision_events(session)
+        assert "previous_case_id" in event.payload
+        assert event.payload["previous_case_id"] is None
+        assert event.payload["confidence"] is None
+        assert event.payload["reason"] == ""
 
     def test_n2_email_without_thread_key_gives_no_thread(
         self, client: TestClient, session: Session
@@ -725,15 +728,6 @@ class TestNewCase:
         assert threads(session, created) == [("folder", THREAD)]
         assert threads(session, old) == [("folder", THREAD)]
 
-    def test_n3_attachments_become_documents_of_the_new_case(
-        self, client: TestClient, session: Session
-    ) -> None:
-        item_id = post_thread_email(client)
-        created = decide(client, item_id, **new_case()).json()["case_id"]
-        assert sorted(
-            (d.filename, d.sha256, str(d.inbound_item_id)) for d in documents(session, created)
-        ) == [("App.pdf", SHA_A, item_id), ("Oct.pdf", SHA_B, item_id)]
-
     def test_n3_files_of_the_previous_case_are_still_documents_of_the_new_one(
         self, client: TestClient, session: Session
     ) -> None:
@@ -743,15 +737,6 @@ class TestNewCase:
         created = decide(client, item_id, **new_case(previous_case_id=old)).json()["case_id"]
         assert [d.sha256 for d in documents(session, created)] == [SHA_A]
         assert len(documents(session, old)) == 1
-
-    def test_n4_email_joins_the_new_case_as_a_new_application(
-        self, client: TestClient, session: Session
-    ) -> None:
-        item_id = post_thread_email(client)
-        created = decide(client, item_id, **new_case()).json()["case_id"]
-        record = item_record(session, item_id)
-        assert str(record.case_id) == created
-        assert record.classification == "new_application"
 
     def test_n5_case_created_event_with_previous_case(
         self, client: TestClient, session: Session
@@ -772,25 +757,18 @@ class TestNewCase:
         assert event.payload["confidence"] == pytest.approx(0.85)
         assert event.payload["reason"] == "r"
 
-    def test_n5_case_created_event_without_previous_case(
-        self, client: TestClient, session: Session
-    ) -> None:
-        item_id = post_thread_email(client)
-        decide(client, item_id, **new_case())
-        [event] = decision_events(session)
-        assert "previous_case_id" in event.payload
-        assert event.payload["previous_case_id"] is None
-        assert event.payload["confidence"] is None
-        assert event.payload["reason"] == ""
-
 
 # --- noise: Z1-Z3 --------------------------------------------------------------------------
 
 
 class TestNoise:
-    def test_response_of_noise_without_case(self, client: TestClient) -> None:
+    def test_z1_z3_noise_without_a_case_records_the_whole_outcome(
+        self, client: TestClient, session: Session
+    ) -> None:
         item_id = post_thread_email(client)
+
         response = decide(client, item_id, **noise())
+
         assert response.status_code == 201
         assert response.json() == {
             "inbound_item_id": item_id,
@@ -800,31 +778,26 @@ class TestNoise:
             "flag_id": None,
             "duplicate": False,
         }
-
-    def test_z1_noise_with_a_case_is_attached_to_it(
-        self, client: TestClient, session: Session
-    ) -> None:
-        case_id = company_case(session)
-        item_id = post_thread_email(client)
-        response = decide(client, item_id, **noise(case_id=case_id))
-        assert response.json()["case_id"] == case_id
-        record = item_record(session, item_id)
-        assert record.classification == "noise"
-        assert str(record.case_id) == case_id
-
-    def test_z1_noise_without_a_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_thread_email(client)
-        decide(client, item_id, **noise())
         record = item_record(session, item_id)
         assert record.classification == "noise"
         assert record.case_id is None
+        [event] = decision_events(session)
+        assert event.type == "noise_received"
+        assert event.case_id is None
 
-    def test_z2_noise_changes_no_status_thread_or_document(
+    def test_z1_z2_noise_with_a_case_is_attached_to_it_and_changes_nothing_else(
         self, client: TestClient, session: Session
     ) -> None:
         case_id = company_case(session, status="awaiting_client", thread_key="<older@x>")
         item_id = post_thread_email(client, thread_key=THREAD)
-        assert decide(client, item_id, **noise(case_id=case_id)).status_code == 201
+
+        response = decide(client, item_id, **noise(case_id=case_id))
+
+        assert response.status_code == 201
+        assert response.json()["case_id"] == case_id
+        record = item_record(session, item_id)
+        assert record.classification == "noise"
+        assert str(record.case_id) == case_id
         assert case(session, case_id).status == "awaiting_client"
         assert threads(session, case_id) == [("folder", "<older@x>")]
         assert documents(session, case_id) == []
@@ -841,46 +814,52 @@ class TestNoise:
         assert event.payload["confidence"] is None
         assert event.payload["reason"] == "Auto-Submitted header"
 
-    def test_z3_noise_received_event_without_case(
-        self, client: TestClient, session: Session
-    ) -> None:
-        item_id = post_thread_email(client)
-        decide(client, item_id, **noise())
-        [event] = decision_events(session)
-        assert event.type == "noise_received"
-        assert event.case_id is None
-
 
 # --- flag: F1-F4 ---------------------------------------------------------------------------
 
 
 class TestFlagDecision:
-    def test_response_of_flag(self, client: TestClient, session: Session) -> None:
-        case_id = company_case(session)
-        item_id = post_thread_email(client)
-        response = decide(client, item_id, **flag(case_id=case_id))
+    @pytest.mark.parametrize("classification", ["new_application", "reply"])
+    def test_f1_f3_f4_flag_records_the_whole_outcome(
+        self, client: TestClient, session: Session, classification: str
+    ) -> None:
+        case_id = company_case(session, status="awaiting_client", thread_key="<older@x>")
+        item_id = post_thread_email(client, thread_key=THREAD)
+
+        response = decide(
+            client,
+            item_id,
+            **flag(
+                case_id=case_id, classification=classification, confidence=0.55, reason="unsure"
+            ),
+        )
+
         assert response.status_code == 201
         body = response.json()
         [created] = flags(session)
         assert body == {
             "inbound_item_id": item_id,
             "kind": "flag",
-            "classification": "reply",
+            "classification": classification,
             "case_id": None,
             "flag_id": str(created.id),
             "duplicate": False,
         }
-
-    @pytest.mark.parametrize("classification", ["new_application", "reply"])
-    def test_f1_email_stays_out_of_any_case(
-        self, client: TestClient, session: Session, classification: str
-    ) -> None:
-        case_id = company_case(session)
-        item_id = post_thread_email(client)
-        decide(client, item_id, **flag(case_id=case_id, classification=classification))
         record = item_record(session, item_id)
         assert record.case_id is None
         assert record.classification == classification
+        assert case(session, case_id).status == "awaiting_client"
+        assert threads(session, case_id) == [("folder", "<older@x>")]
+        assert documents(session, case_id) == []
+        [event] = decision_events(session)
+        assert event.type == "flag_raised"
+        assert str(event.case_id) == case_id
+        assert event.payload["inbound_item_id"] == item_id
+        assert event.payload["flag_id"] == body["flag_id"]
+        assert event.payload["kind"] == "company_mismatch"
+        assert event.payload["decided_by"] == "agent"
+        assert event.payload["confidence"] == pytest.approx(0.55)
+        assert event.payload["reason"] == "unsure"
 
     def test_f2_hard_flag_with_the_decision_fields(
         self, client: TestClient, session: Session
@@ -901,12 +880,19 @@ class TestFlagDecision:
         assert created.reason == "company differs"
         assert created.resolved_at is None
 
-    def test_f2_flag_without_a_case(self, client: TestClient, session: Session) -> None:
+    def test_f2_f4_flag_without_a_case_records_flag_and_event(
+        self, client: TestClient, session: Session
+    ) -> None:
         item_id = post_thread_email(client)
+
         decide(client, item_id, **flag())
+
         [created] = flags(session)
         assert created.case_id is None
         assert str(created.inbound_item_id) == item_id
+        [event] = decision_events(session)
+        assert event.type == "flag_raised"
+        assert event.case_id is None
 
     def test_f2_f4_open_flag_that_exists_is_hardened_and_reported(
         self, client: TestClient, session: Session
@@ -971,39 +957,6 @@ class TestFlagDecision:
         assert second.status_code == 200, second.text
         assert second.json() == {**first.json(), "duplicate": True}
         assert snapshot(session) == before
-
-    def test_f3_flag_changes_no_status_thread_or_document(
-        self, client: TestClient, session: Session
-    ) -> None:
-        case_id = company_case(session, status="awaiting_client", thread_key="<older@x>")
-        item_id = post_thread_email(client, thread_key=THREAD)
-        assert decide(client, item_id, **flag(case_id=case_id)).status_code == 201
-        assert case(session, case_id).status == "awaiting_client"
-        assert threads(session, case_id) == [("folder", "<older@x>")]
-        assert documents(session, case_id) == []
-
-    def test_f4_flag_raised_event(self, client: TestClient, session: Session) -> None:
-        case_id = company_case(session)
-        item_id = post_thread_email(client)
-        body = decide(
-            client, item_id, **flag(case_id=case_id, confidence=0.55, reason="unsure")
-        ).json()
-        [event] = decision_events(session)
-        assert event.type == "flag_raised"
-        assert str(event.case_id) == case_id
-        assert event.payload["inbound_item_id"] == item_id
-        assert event.payload["flag_id"] == body["flag_id"]
-        assert event.payload["kind"] == "company_mismatch"
-        assert event.payload["decided_by"] == "agent"
-        assert event.payload["confidence"] == pytest.approx(0.55)
-        assert event.payload["reason"] == "unsure"
-
-    def test_f4_flag_raised_event_without_case(self, client: TestClient, session: Session) -> None:
-        item_id = post_thread_email(client)
-        decide(client, item_id, **flag())
-        [event] = decision_events(session)
-        assert event.type == "flag_raised"
-        assert event.case_id is None
 
 
 # --- the whole call ------------------------------------------------------------------------

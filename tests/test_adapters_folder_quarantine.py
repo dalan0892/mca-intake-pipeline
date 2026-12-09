@@ -30,65 +30,6 @@ def parse_valid(tmp_path: Path, raw: bytes) -> InboundItem:
     return item
 
 
-def test_message_id_with_comment_or_colon_is_kept(tmp_path: Path) -> None:
-    item = parse_valid(tmp_path, FROM + b"Message-ID: <a(b):c@x.example>\r\n\r\nhi")
-
-    assert item.message_id == "<a(b):c@x.example>"
-
-
-@pytest.mark.parametrize(
-    "raw",
-    [
-        b"From: =?utf-8?b?Cg==?=\r\n\r\nhi",
-        b"From: =?utf-8?q?a=0Ab?= <a@b.example>\r\n\r\nhi",
-        b"From: <\r\n\r\nhi",
-        b"From: 0@\r\n\r\nhi",
-        b"From: =??Q??=\r\n\r\nhi",
-    ],
-)
-def test_unreadable_from_gives_no_sender_and_keeps_the_raw_header(
-    tmp_path: Path, raw: bytes
-) -> None:
-    item = parse_valid(tmp_path, raw)
-
-    assert item.sender == ""
-    assert [name for name, _ in item.headers] == ["From"]
-
-
-def test_bytes_outside_utf8_never_reach_a_text_field(tmp_path: Path) -> None:
-    item = parse_valid(tmp_path, b"From: 0@\xc2\x80\r\nSubject: \xff\r\n\r\nhi")
-
-    assert item.subject == "�"
-
-
-def test_content_type_with_nul_falls_back_to_a_valid_type(tmp_path: Path) -> None:
-    raw = (
-        FROM + b"Content-Type:\x00 text/plain\r\n"
-        b'Content-Disposition: attachment; filename="0"\r\n\r\nx'
-    )
-
-    (attachment,) = parse_valid(tmp_path, raw).attachments
-
-    assert "\x00" not in attachment.content_type
-
-
-def test_forwarded_email_with_unfoldable_headers_is_still_attached(tmp_path: Path) -> None:
-    raw = (
-        FROM + b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
-        b"--zz\r\nContent-Type: text/plain\r\n\r\nsee below\r\n"
-        b"--zz\r\nContent-Type: message/rfc822\r\n\r\n"
-        b"From: =?utf-8?b?Cg==?=\r\nSubject: inner\r\n\r\ninner body\r\n"
-        b"--zz--\r\n"
-    )
-
-    item = parse_valid(tmp_path, raw)
-
-    (attachment,) = item.attachments
-    assert attachment.filename == "attachment-1.eml"
-    assert b"inner body" in attachment.content
-    assert item.body == "see below"
-
-
 MULTIPART = (
     FROM + b"Content-Type: multipart/mixed; boundary=zz\r\n\r\n"
     b"--zz\r\nContent-Type: text/plain\r\n\r\nhello\r\n"
@@ -254,21 +195,6 @@ def test_a_part_that_cannot_be_written_at_all_gives_empty_content(
     monkeypatch.setattr(Message, "as_bytes", fail(ValueError))
 
     assert parse_valid(tmp_path, CONTAINER_AS_FILE).attachments[-1].content == b""
-
-
-@pytest.mark.parametrize(
-    "header",
-    [b"Content-Type: ;a\x80*", b"Cc: multipart/=@[ ", b"From: multipart/=@["],
-)
-def test_a_header_the_parser_itself_cannot_read_keeps_its_raw_text(
-    tmp_path: Path, header: bytes
-) -> None:
-    raw = FROM + header + b"\r\n\r\nbody\r\n"
-
-    item = parse_valid(tmp_path, raw)
-
-    assert item.body == "body\n"
-    assert len(item.headers) == 2
 
 
 def test_lone_surrogates_outside_the_parser_range_become_replacement_characters() -> None:

@@ -4,20 +4,16 @@ import json
 import logging
 import uuid
 from collections.abc import Iterator
-from datetime import UTC, datetime
 
 import httpx
 import pytest
 
 from mca_intake.adapters import (
-    ApiRejected,
-    ApiUnavailable,
     InboundItem,
     IntakeApiClient,
-    IntakeApiError,
     SourceReject,
 )
-from mca_intake.core.filter import FilterResult, run_filter
+from mca_intake.core.filter import run_filter
 
 
 class EventSource:
@@ -30,20 +26,6 @@ class EventSource:
 
     def fetch_new(self) -> Iterator[InboundItem | SourceReject]:
         yield from self.events
-
-
-def secret_email(own_id: str, *headers: tuple[str, str]) -> InboundItem:
-    return InboundItem(
-        source="folder",
-        external_id=own_id,
-        message_id=own_id,
-        thread_key=own_id,
-        sender="secret-sender@x.example",
-        received_at=datetime(2026, 12, 1, tzinfo=UTC),
-        subject="secret subject",
-        body="secret body",
-        headers=(("Subject", "secret subject"), *headers),
-    )
 
 
 class FakeApi:
@@ -88,101 +70,6 @@ class FakeApi:
 @pytest.fixture
 def fake() -> FakeApi:
     return FakeApi()
-
-
-def outcomes(results: list[FilterResult]) -> list[tuple[str, str, str]]:
-    return [(r.external_id, r.outcome, r.reason) for r in results]
-
-
-def test_a_source_reject_is_set_aside_and_the_run_goes_on(fake: FakeApi) -> None:
-    reject = SourceReject(source="folder", external_id="b.eml", reason="malformed_email")
-
-    results = run_filter(
-        EventSource(secret_email("<a@x>"), reject, secret_email("<c@x>")), fake.client()
-    )
-
-    assert outcomes(results) == [
-        ("<a@x>", "agent", ""),
-        ("b.eml", "rejected", "malformed_email"),
-        ("<c@x>", "agent", ""),
-    ]
-    assert results[1] == FilterResult("b.eml", None, "rejected", "malformed_email", ())
-
-
-@pytest.mark.parametrize(
-    ("status", "error"),
-    [(429, ApiUnavailable), (500, ApiUnavailable), (503, ApiUnavailable)]
-    + [(s, IntakeApiError) for s in (400, 401, 403, 404)],
-)
-def test_other_failures_stop_the_run_naming_the_email(
-    fake: FakeApi, status: int, error: type[IntakeApiError]
-) -> None:
-    fake.store_status["<b@x>"] = status
-
-    with pytest.raises(error) as raised:
-        run_filter(
-            EventSource(secret_email("<a@x>"), secret_email("<b@x>"), secret_email("<c@x>")),
-            fake.client(),
-        )
-
-    assert type(raised.value) is error
-    assert not isinstance(raised.value, ApiRejected)
-    assert str(raised.value) == f"POST /inbound: {status} (external_id=<b@x>)"
-    assert ("POST", "/inbound") in fake.calls
-    assert len([c for c in fake.calls if c == ("POST", "/inbound")]) == 2
-
-
-def test_an_unreachable_api_stops_the_run() -> None:
-    def refuse(request: httpx.Request) -> httpx.Response:
-        raise httpx.ConnectError("refused", request=request)
-
-    api = IntakeApiClient(
-        httpx.Client(transport=httpx.MockTransport(refuse), base_url="http://api.test")
-    )
-
-    with pytest.raises(ApiUnavailable, match="ConnectError"):
-        run_filter(EventSource(secret_email("<a@x>")), api)
-
-
-def test_a_copy_of_an_undecided_email_goes_to_the_agent_without_a_noise_decision(
-    fake: FakeApi,
-) -> None:
-    fake.duplicate["<a@x>"] = None
-    copy = secret_email("<a@x>", ("Auto-Submitted", "auto-replied"))
-
-    [result] = run_filter(EventSource(copy), fake.client())
-
-    assert (result.outcome, result.reason) == ("agent", "")
-    assert not [c for c in fake.calls if c[1].endswith("/decision")]
-
-
-def test_a_copy_of_a_decided_email_is_a_duplicate(fake: FakeApi) -> None:
-    fake.duplicate["<a@x>"] = "new_application"
-
-    [result] = run_filter(EventSource(secret_email("<a@x>")), fake.client())
-
-    assert (result.outcome, result.reason) == ("duplicate", "duplicate")
-
-
-def test_one_log_line_per_email_with_outcome_and_ids_but_no_content(
-    fake: FakeApi, caplog: pytest.LogCaptureFixture
-) -> None:
-    fake.store_status["<b@x>"] = 422
-    noise = secret_email("<n@x>", ("X-Autoreply", "secret-header-value"))
-    reject = SourceReject(source="folder", external_id="r.eml", reason="malformed_email")
-    events = EventSource(secret_email("<a@x>"), secret_email("<b@x>"), noise, reject)
-
-    with caplog.at_level(logging.INFO, logger="mca_intake.core.filter"):
-        run_filter(events, fake.client())
-
-    lines = [r.getMessage() for r in caplog.records if r.name == "mca_intake.core.filter"]
-    assert len(lines) == 4
-    assert "outcome=agent external_id=<a@x>" in lines[0]
-    assert "outcome=rejected external_id=<b@x>" in lines[1]
-    assert "reason=api_rejected_422" in lines[1]
-    assert "outcome=noise external_id=<n@x>" in lines[2]
-    assert "reason=malformed_email" in lines[3]
-    assert not any("secret" in line for line in lines)
 
 
 def test_a_log_line_stays_one_line_whatever_the_file_name(

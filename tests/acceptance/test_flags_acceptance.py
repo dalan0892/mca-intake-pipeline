@@ -113,7 +113,7 @@ class TestFlagInput:
 
 
 class TestFlagCreated:
-    def test_b4_b5_new_flag_is_201_with_every_field(
+    def test_b4_b5_new_flag_is_201_with_every_field_and_its_event(
         self, client: TestClient, session: Session
     ) -> None:
         case_id = add_case(session)
@@ -145,35 +145,31 @@ class TestFlagCreated:
         assert datetime.fromisoformat(body["created_at"]) == stored.created_at
         assert body["duplicate"] is False
         assert stored.resolved_at is None
-
-    def test_b5_flag_on_an_email_only(self, client: TestClient, session: Session) -> None:
-        item_id = add_email(session)
-        response = raise_flag(client, inbound_item_id=item_id)
-        assert response.status_code == 201, response.text
-        assert response.json()["case_id"] is None
-        [stored] = all_flags(session)
-        assert stored.case_id is None
-        assert str(stored.inbound_item_id) == item_id
-
-    def test_b5_flag_raised_event(self, client: TestClient, session: Session) -> None:
-        case_id = add_case(session)
-        item_id = add_email(session)
-        body = raise_flag(client, case_id=case_id, inbound_item_id=item_id, as_role="human").json()
         [event] = flag_events(session)
         assert str(event.case_id) == case_id
         assert event.payload["flag_id"] == body["id"]
         assert event.payload["inbound_item_id"] == item_id
         assert event.payload["kind"] == "missing_statement"
-        assert event.payload["severity"] == "soft"
-        assert event.payload["created_by"] == "human"
+        assert event.payload["severity"] == "hard"
+        assert event.payload["created_by"] == "agent"
 
-    def test_b5_flag_raised_event_without_case(self, client: TestClient, session: Session) -> None:
+    def test_b5_flag_on_an_email_only_and_its_event(
+        self, client: TestClient, session: Session
+    ) -> None:
         item_id = add_email(session)
-        body = raise_flag(client, inbound_item_id=item_id).json()
+        response = raise_flag(client, inbound_item_id=item_id, as_role="human")
+        assert response.status_code == 201, response.text
+        assert response.json()["case_id"] is None
+        [stored] = all_flags(session)
+        assert stored.case_id is None
+        assert str(stored.inbound_item_id) == item_id
         [event] = flag_events(session)
         assert event.case_id is None
-        assert event.payload["flag_id"] == body["id"]
+        assert event.payload["flag_id"] == response.json()["id"]
         assert event.payload["inbound_item_id"] == item_id
+        assert event.payload["kind"] == "missing_statement"
+        assert event.payload["severity"] == "soft"
+        assert event.payload["created_by"] == "human"
 
     def test_b5_flag_raised_event_on_a_case_only(
         self, client: TestClient, session: Session
