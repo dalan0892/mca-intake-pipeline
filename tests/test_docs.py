@@ -384,46 +384,48 @@ CODERABBIT_CONFIG = (ROOT / ".coderabbit.yaml").read_text(encoding="utf-8")
 AGENTS_MD_TEXT = " ".join(AGENTS_MD.read_text(encoding="utf-8").split())
 
 
-@pytest.mark.parametrize(
-    "block",
-    [
-        pytest.param("reviews:\n  assess_linked_issues: true\n", id="rule1-assess-linked-issues"),
-        pytest.param(
-            "    issue_assessment:\n      mode: error\n", id="rule1-issue-assessment-is-an-error"
-        ),
-        pytest.param(
-            "      - name: Spec rules\n        mode: error\n        uses_linked_issues: true\n",
-            id="rule2-spec-rules-check",
-        ),
-        pytest.param(
-            '    filePatterns:\n      - ".claude/skills/**/SKILL.md"\n', id="rule3-skills-read"
-        ),
-    ],
+CODERABBIT_SPEC_BLOCK = """reviews:
+  assess_linked_issues: true
+  pre_merge_checks:
+    issue_assessment:
+      mode: error
+    custom_checks:
+      - name: Spec rules
+        mode: error
+        uses_linked_issues: true
+"""
+CODERABBIT_FAILS_WHEN = (
+    "Fail when a rule is not implemented, when a rule has no test, or when the diff changes "
+    "behaviour that no rule asks for."
 )
-def test_coderabbit_config_has_the_spec_block(block: str) -> None:
-    assert block in CODERABBIT_CONFIG
+
+
+def test_coderabbit_config_assesses_the_linked_spec_and_fails_on_a_miss() -> None:
+    assert CODERABBIT_SPEC_BLOCK in CODERABBIT_CONFIG
+
+
+def test_spec_rules_check_fails_on_a_missing_untested_or_extra_rule() -> None:
+    assert CODERABBIT_FAILS_WHEN in " ".join(CODERABBIT_CONFIG.split())
 
 
 @pytest.mark.parametrize(
-    "phrase",
-    [
-        "numbered rule",
-        "name the test",
-        "a rule is not implemented",
-        "a rule has no test",
-        "no rule asks for",
-        "review comments within the spec",
-    ],
+    "phrase", ["List every numbered rule", "name the test", "review comments within the spec"]
 )
-def test_spec_rules_check_instructions_name_what_fails(phrase: str) -> None:
-    assert phrase in CODERABBIT_CONFIG
+def test_spec_rules_check_instructions_name_rules_and_tests(phrase: str) -> None:
+    assert phrase in " ".join(CODERABBIT_CONFIG.split())
+
+
+def test_coderabbit_reads_the_skills_as_guidelines() -> None:
+    assert '  code_guidelines:\n    filePatterns:\n      - ".claude/skills/**/SKILL.md"\n' in (
+        CODERABBIT_CONFIG
+    )
 
 
 @pytest.mark.parametrize(
     "phrase",
     [
         "an independent reviewer reads the diff",
-        "once CI, CodeRabbit checks and a rerun of `Spec` pass",
+        "CI and CodeRabbit pass, then a `Spec` rerun passes",
     ],
 )
 def test_agents_md_blocks_the_merge_on_the_spec_checks(phrase: str) -> None:
