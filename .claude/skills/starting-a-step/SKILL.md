@@ -20,15 +20,25 @@ of the issue body. A change of scope needs a new approval comment after the edit
 review comments within the spec belong to the same issue and need none. A step that needs a
 preparatory PR (a lane-map entry before the file it owns, for example) keeps one issue: the
 preparatory PR says `Part of #N` and leaves the issue open, the step's last PR says `Closes #N`.
-No issue or no approval: stop and ask for it. A spec has these sections: why, what changes, numbered rules,
-done when, questions. It names, each in a line:
+No issue or no approval: stop and ask for it.
 
-- what changes: files, tables, interfaces, the lane;
-- numbered rules, each to be checked by at least one acceptance test;
-- open questions (none left when D approves);
-- one phrase each on: rights (role, 401 / 403, the author taken from the key), personal data
-  (only ids in logs and answers), retries and races, errors (transient and quarantine),
-  limits, events and logs, what was checked against the docs of an external system.
+### Spec format
+
+The spec is the step's contract, read by D, the test writer and the implementer. Write it so a
+person reads it once and knows what will change:
+
+- sections in this order: Why, What changes, Rules (numbered), Done when, Not in this step,
+  Questions;
+- plain, short sentences; one idea per rule;
+- each rule says what behaves how, not how the code does it;
+- only what is the contract: behaviour, limits, names the tests check, the lane. Leave out
+  internal function names, line numbers, code and choices the implementer can make alone;
+- a list or a set of cases is a table;
+- each rule is checked by at least one acceptance test; no open questions when D approves;
+- where they apply, one phrase each on: rights (role, 401 / 403, the author taken from the
+  key), personal data (only ids in logs and answers), retries and races, errors (transient
+  and quarantine), limits, events and logs, what was checked against the docs of an external
+  system.
 
 ## 2. Branch
 

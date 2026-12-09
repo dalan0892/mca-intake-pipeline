@@ -42,9 +42,9 @@ and work logs are kept by the owner outside the repository.
 (D) sets goals and approves every spec; the coordinator assigns steps, checks, opens the PRs, merges
 and brings D only finished work; a test writer writes acceptance tests; a lane implements the step.
 
-1. **Spec.** Before any change (a small fix too), a GitHub issue: why, what changes, numbered
-   rules, done when, questions. D's comment `yes`/`да` makes it a contract: build exactly that;
-   new scope needs a new approval, review fixes within the spec none; PRs link it as CI `Spec` says.
+1. **Spec.** Before any change (a small fix too), a GitHub issue in the spec format of the
+   `starting-a-step` skill. D's comment `yes`/`да` makes it a contract: build exactly that; new
+   scope needs a new approval, review fixes within the spec none; PRs link it as CI `Spec` says.
 2. **Branch** off `main`: `feature/[name]` or `fix/[name]` (lowercase, digits, `.`, `_`, `-`).
 3. **Tests and code in parallel; the spec is the only contract.** The test writer writes
    acceptance tests on `tests/[step]` from the spec, reading `main`'s code only for its
